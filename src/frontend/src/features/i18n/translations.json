@@ -497,6 +497,7 @@
           "groupNoCount": "Group",
           "groupUnavailable": "The members of this group are not available. Try again later.",
           "groupEmpty": "No member of this group has an email address",
+          "cancelGroup": "Cancel the group {{name}}",
           "pressEnter_one": "Press Enter to add this address",
           "pressEnter_other": "Press Enter to add these {{count}} addresses",
           "sentFrom": "Invitation will be sent from {{email}}"
@@ -1540,6 +1541,7 @@
           "groupNoCount": "Groupe",
           "groupUnavailable": "Les membres de ce groupe ne sont pas disponibles. Réessayez plus tard.",
           "groupEmpty": "Aucun membre de ce groupe n'a d'adresse email",
+          "cancelGroup": "Annuler le groupe {{name}}",
           "pressEnter_one": "Appuyez sur Entrée pour ajouter cette adresse",
           "pressEnter_other": "Appuyez sur Entrée pour ajouter ces {{count}} adresses",
           "sentFrom": "L'invitation sera envoyée depuis {{email}}"
@@ -2330,6 +2332,7 @@
           "groupNoCount": "Groep",
           "groupUnavailable": "De leden van deze groep zijn niet beschikbaar. Probeer het later opnieuw.",
           "groupEmpty": "Geen enkel lid van deze groep heeft een e-mailadres",
+          "cancelGroup": "Groep {{name}} annuleren",
           "pressEnter_one": "Druk op Enter om dit adres toe te voegen",
           "pressEnter_other": "Druk op Enter om deze {{count}} adressen toe te voegen",
           "sentFrom": "Uitnodiging wordt verzonden vanaf {{email}}"

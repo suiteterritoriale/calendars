@@ -1,4 +1,5 @@
 import {
+  addPeople,
   filterSuggestions,
   isValidEmail,
   parseAttendeeList,
@@ -256,6 +257,29 @@ describe("attendees-utils", () => {
         attendees: [{ email: "a@x.org" }],
         invalid: ['"abc'],
       });
+    });
+  });
+
+  describe("addPeople", () => {
+    const existing = { email: "a@example.com" } as IcsAttendee;
+
+    it("adds new people as attendees that must answer", () => {
+      expect(addPeople([existing], [{ email: "b@example.com", name: "Bob, Jr" }])).toEqual([
+        existing,
+        {
+          email: "b@example.com",
+          name: "Bob Jr",
+          partstat: "NEEDS-ACTION",
+          rsvp: true,
+          role: "REQ-PARTICIPANT",
+        },
+      ]);
+    });
+
+    it("returns the same list when it adds nobody", () => {
+      const attendees = [existing];
+      const people = [{ email: "a@example.com" }, { email: "me@example.com" }];
+      expect(addPeople(attendees, people, "Me@example.com")).toBe(attendees);
     });
   });
 });

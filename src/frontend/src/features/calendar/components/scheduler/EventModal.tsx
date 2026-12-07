@@ -16,6 +16,7 @@ import { addToast, ToasterItem } from "@/features/ui/components/toaster/Toaster"
 import { DeleteEventModal } from "./DeleteEventModal";
 import { RecurringEditModal } from "./RecurringEditModal";
 import { useEventForm } from "./hooks/useEventForm";
+import { useGroupAttendees } from "./hooks/useGroupAttendees";
 import { DateTimeSection } from "./event-modal-sections/DateTimeSection";
 import { RecurrenceSection } from "./event-modal-sections/RecurrenceSection";
 import { LocationSection } from "./event-modal-sections/LocationSection";
@@ -163,6 +164,13 @@ export const EventModal = ({
         ? mergeAttendeeEdits(attendees, form.attendees, organizer, previousOrganizer)
         : attendees,
     );
+  const attendeesOrganizerEmail = organizer?.email ?? user?.email;
+  // A save before the members of a group arrive leaves them out.
+  const groups = useGroupAttendees(shownAttendees, setShownAttendees, attendeesOrganizerEmail);
+  const { cancelAll: cancelAllGroups } = groups;
+  useEffect(() => {
+    if (!isOpen) cancelAllGroups();
+  }, [isOpen, cancelAllGroups]);
 
   // Defensive fallback to keep a valid selection when the caller did
   // not pass one (e.g. "new event" from a context with no default
@@ -426,7 +434,8 @@ export const EventModal = ({
                     !form.title.trim() ||
                     !form.selectedCalendarUrl ||
                     hasInvalidDateRange ||
-                    attendeesPendingInvalid
+                    attendeesPendingInvalid ||
+                    groups.pending.length > 0
                   }
                 >
                   {t("calendar.event.save")}
@@ -454,7 +463,8 @@ export const EventModal = ({
                     form.title.trim() &&
                     form.selectedCalendarUrl &&
                     !hasInvalidDateRange &&
-                    !attendeesPendingInvalid;
+                    !attendeesPendingInvalid &&
+                    groups.pending.length === 0;
                   if (canSave) handleSave();
                 }
               }}
@@ -524,10 +534,11 @@ export const EventModal = ({
               <AttendeesSection
                 attendees={shownAttendees}
                 onChange={setShownAttendees}
-                organizerEmail={organizer?.email ?? user?.email}
+                organizerEmail={attendeesOrganizerEmail}
                 organizer={organizer}
                 lockedEmail={previousOrganizer?.email}
                 onPendingInvalidChange={setAttendeesPendingInvalid}
+                groups={groups}
                 alwaysOpen
               />
               {form.attendees.length > 0 && (

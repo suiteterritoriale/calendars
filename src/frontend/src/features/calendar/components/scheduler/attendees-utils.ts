@@ -33,6 +33,33 @@ export const isValidEmail = (email: string): boolean => {
  */
 export const toAttendeeName = (name: string): string => name.replace(/[":;,\s]+/g, " ").trim();
 
+/**
+ * Add people to an attendee list. A person who is already in the list,
+ * or who is the organizer, is not added. The addresses must be in
+ * lowercase. Returns the same list when nobody is added.
+ */
+export function addPeople(
+  attendees: IcsAttendee[],
+  people: { email: string; name?: string }[],
+  organizerEmail?: string,
+): IcsAttendee[] {
+  const present = new Set(attendees.map((a) => a.email.toLowerCase()));
+  const organizerAddress = organizerEmail?.toLowerCase();
+  const added = people
+    .filter(({ email }) => !present.has(email) && email !== organizerAddress)
+    .map(({ email, name }): IcsAttendee => {
+      const safeName = name && toAttendeeName(name);
+      return {
+        email,
+        partstat: "NEEDS-ACTION",
+        rsvp: true,
+        role: "REQ-PARTICIPANT",
+        ...(safeName && { name: safeName }),
+      };
+    });
+  return added.length === 0 ? attendees : [...attendees, ...added];
+}
+
 interface ParsedAttendee {
   email: string;
   name?: string;
