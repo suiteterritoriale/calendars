@@ -8,11 +8,16 @@
  *
  * Overrides createCalendarObject/updateCalendarObject to include audit
  * columns directly in the INSERT/UPDATE statement (single query).
+ *
+ * Also overrides updateInvites to protect the owner and to reset the
+ * custom share level of each changed sharee.
  */
 
 namespace Calendars\SabreDav;
 
 use Sabre\CalDAV\Backend\PDO;
+use Sabre\DAV\Exception\Forbidden;
+use Sabre\DAV\Sharing\Plugin as SharingPlugin;
 
 class AuditCalDAVBackend extends PDO
 {
@@ -36,6 +41,53 @@ class AuditCalDAVBackend extends PDO
     public function setCurrentChannelId(?string $channelId): void
     {
         $this->currentChannelId = $channelId;
+    }
+
+    /**
+     * Update the sharees of a calendar.
+     *
+     * Refuse a sharee that is the owner. SabreDAV does not find the owner
+     * in the sharees, so it adds the owner as a new sharee.
+     *
+     * Reset the custom share level of each sharee that the request sets.
+     * The level gives rights, such as the share privilege of an "admin".
+     * After a CS:share request, ShareAccessPlugin sets the level from the
+     * request body. A DAV:share-resource request cannot carry a level.
+     *
+     * @param mixed $calendarId
+     * @param \Sabre\DAV\Xml\Element\Sharee[] $sharees
+     */
+    public function updateInvites($calendarId, array $sharees)
+    {
+        if (!is_array($calendarId)) {
+            parent::updateInvites($calendarId, $sharees);
+            return;
+        }
+
+        $stmt = $this->pdo->prepare(
+            'SELECT principaluri FROM ' . $this->calendarInstancesTableName
+            . ' WHERE calendarid = ? AND access = ?'
+        );
+        $stmt->execute([$calendarId[0], SharingPlugin::ACCESS_SHAREDOWNER]);
+        $ownerPrincipal = $stmt->fetchColumn();
+        foreach ($sharees as $sharee) {
+            if (is_string($ownerPrincipal) && is_string($sharee->principal)
+                && strcasecmp(trim($sharee->principal, '/'), trim($ownerPrincipal, '/')) === 0) {
+                throw new Forbidden('The access of the calendar owner cannot change.');
+            }
+        }
+
+        parent::updateInvites($calendarId, $sharees);
+
+        $reset = $this->pdo->prepare(
+            'UPDATE ' . $this->calendarInstancesTableName
+            . ' SET share_access_level = NULL WHERE calendarid = ? AND share_href = ?'
+        );
+        foreach ($sharees as $sharee) {
+            if ($sharee->access !== SharingPlugin::ACCESS_NOACCESS) {
+                $reset->execute([$calendarId[0], $sharee->href]);
+            }
+        }
     }
 
     /**

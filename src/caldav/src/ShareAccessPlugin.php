@@ -172,25 +172,32 @@ class ShareAccessPlugin extends ServerPlugin
         $parts = explode('/', trim($path, '/'));
         if (count($parts) < 4) return;
 
-        $ownerEmail = urldecode($parts[2]);
+        $homeEmail = urldecode($parts[2]);
         $calendarUri = $parts[3];
-        $ownerPrincipal = 'principals/users/' . $ownerEmail;
+        $homePrincipal = 'principals/users/' . $homeEmail;
 
-        // Authorization guard: only the calendar OWNER may reconcile share
-        // levels. SabreDAV's sharing plugin already restricts CS:share to the
-        // owner, but this hook performs its own DB write off the request body
-        // and runs on afterMethod:POST regardless — so it must not depend on
-        // upstream ordering. A sharee (or anyone whose authenticated principal
-        // is not the path owner) must never be able to rewrite share_access_level.
+        // Authorization guard: the principal must post on a calendar of its
+        // own home. The owner posts on the owner instance. A sharee with the
+        // {DAV:}share privilege ("admin" or mailbox sharee) posts on its own
+        // sharee instance. The principal must also have {DAV:}share.
+        // SabreDAV already checks it, but this hook writes to the DB from
+        // the request body, so it must not depend on the plugin order.
         $aclPlugin = $this->server->getPlugin('acl');
         $currentPrincipal = $aclPlugin ? $aclPlugin->getCurrentUserPrincipal() : null;
         if (!is_string($currentPrincipal)
             || strtolower(rtrim($currentPrincipal, '/'))
-                !== strtolower(rtrim($ownerPrincipal, '/'))) {
+                !== strtolower(rtrim($homePrincipal, '/'))) {
             error_log(
                 "[ShareAccessPlugin] Refusing share_access_level write: "
                 . "principal " . var_export($currentPrincipal, true)
-                . " is not the calendar owner " . $ownerPrincipal
+                . " does not own the calendar home " . $homePrincipal
+            );
+            return;
+        }
+        if (!$aclPlugin->checkPrivileges($path, '{DAV:}share', \Sabre\DAVACL\Plugin::R_PARENT, false)) {
+            error_log(
+                "[ShareAccessPlugin] Refusing share_access_level write: "
+                . "no {DAV:}share privilege on " . $path
             );
             return;
         }
@@ -250,7 +257,7 @@ class ShareAccessPlugin extends ServerPlugin
                 }
                 // Bind NULL when there's no override → resets the
                 // column for sharees being moved off freebusy/admin.
-                $update->execute([$level, $href, $ownerPrincipal, $calendarUri]);
+                $update->execute([$level, $href, $homePrincipal, $calendarUri]);
             }
         } catch (\Exception $e) {
             error_log("[ShareAccessPlugin] Failed to save access level: " . $e->getMessage());

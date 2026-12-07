@@ -3749,14 +3749,11 @@ class TestInternalApiCreateMailboxCalendar:
 
 
 class TestNonOwnerCannotReshare:
-    """Only the calendar OWNER may change who a calendar is shared with or at
-    what level. A sharee — even read-write or "admin" — must not be able to
-    re-share the calendar or rewrite another sharee's access level.
+    """A sharee without the "admin" level cannot change the shares.
 
-    Re-sharing is blocked by SabreDAV's sharing ACL (the CS:share POST targets
-    the owner's calendar, which only the owner may modify); the share-access
-    level write is additionally guarded in ShareAccessPlugin::afterPost so it
-    can never run for a non-owner principal regardless of plugin ordering.
+    A sharee cannot post a CS:share on the calendar of the owner. The
+    ShareAccessPlugin::afterPost guard also refuses the share level write
+    for a principal that does not own the calendar home.
     """
 
     def test_readwrite_sharee_cannot_reshare_to_third_party(self):
@@ -3812,6 +3809,213 @@ class TestNonOwnerCannotReshare:
 def _instance_uri(calendar):
     """Return the last path segment of a calendar URL."""
     return unquote(str(calendar.url)).rstrip("/").rsplit("/", maxsplit=1)[-1]
+
+
+def _privileges(client, user_email, cal_uri):
+    """Return the local names of the current-user-privilege-set of a calendar."""
+    body = (
+        '<?xml version="1.0"?>'
+        '<D:propfind xmlns:D="DAV:">'
+        "<D:prop><D:current-user-privilege-set/></D:prop>"
+        "</D:propfind>"
+    )
+    resp = client.generic(
+        "PROPFIND",
+        f"/caldav/calendars/users/{user_email}/{cal_uri}/",
+        data=body,
+        content_type="application/xml",
+        HTTP_DEPTH="0",
+    )
+    assert resp.status_code == 207
+    root = ET.fromstring(resp.content)
+    return {
+        child.tag.split("}")[-1]
+        for privilege in root.iter("{DAV:}privilege")
+        for child in privilege
+    }
+
+
+def _share_resource(client, user_email, cal_uri, sharee_email, access):
+    """Share a calendar with a DAV:share-resource POST (RFC draft format)."""
+    body = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<D:share-resource xmlns:D="DAV:">'
+        "<D:sharee>"
+        f"<D:href>mailto:{sharee_email}</D:href>"
+        f"<D:share-access><D:{access}/></D:share-access>"
+        "</D:sharee>"
+        "</D:share-resource>"
+    )
+    return client.generic(
+        "POST",
+        f"/caldav/calendars/users/{user_email}/{cal_uri}/",
+        data=body,
+        content_type="application/davsharing+xml",
+    )
+
+
+class TestAdminShareeSharing:
+    """An "admin" sharee of a user calendar manages the shares.
+
+    The sharee posts the CS:share on its own instance of the calendar. The
+    sharee cannot change the access of the owner.
+    """
+
+    def _setup(self, prefix):
+        org = factories.OrganizationFactory(external_id=f"admin-share-{prefix}")
+        owner, owner_client, cal_path = _create_user_with_calendar(
+            org, f"owner-{prefix}"
+        )
+        admin, admin_client, _ = _create_user_with_calendar(org, f"admin-{prefix}")
+        cal_id = _get_cal_id(cal_path)
+        admin_cal = _share_and_find(owner_client, owner, cal_id, admin, "admin")
+        return (
+            org,
+            owner,
+            owner_client,
+            cal_id,
+            admin,
+            admin_client,
+            _instance_uri(admin_cal),
+        )
+
+    def test_admin_sharee_has_share_privilege(self):
+        """The instance of an "admin" sharee gives the share privilege."""
+        _, _, _, _, admin, admin_client, admin_uri = self._setup("priv")
+
+        assert "share" in _privileges(admin_client, admin.email, admin_uri)
+
+    def test_editor_sharee_has_no_share_privilege(self):
+        """The instance of an editor sharee does not give the share privilege."""
+        org = factories.OrganizationFactory(external_id="admin-share-editor")
+        owner, owner_client, cal_path = _create_user_with_calendar(org, "owner-ed")
+        editor, editor_client, _ = _create_user_with_calendar(org, "editor-ed")
+        third, _, _ = _create_user_with_calendar(org, "third-ed")
+        cal_id = _get_cal_id(cal_path)
+        editor_cal = _share_and_find(owner_client, owner, cal_id, editor, "read-write")
+        editor_uri = _instance_uri(editor_cal)
+
+        assert "share" not in _privileges(editor_client, editor.email, editor_uri)
+        resp = _share_calendar_via_caldav(
+            editor_client, editor, editor_uri, third.email, "read"
+        )
+        assert resp.status_code == 403
+        assert _read_share_level(owner_client, owner.email, cal_id, third.email) is None
+
+    def test_admin_sharee_shares_with_a_third_user(self):
+        """An "admin" sharee adds a sharee, at any level."""
+        org, owner, owner_client, cal_id, admin, admin_client, admin_uri = self._setup(
+            "add"
+        )
+        reader, _, _ = _create_user_with_calendar(org, "reader-add")
+        other_admin, _, _ = _create_user_with_calendar(org, "other-add")
+
+        resp = _share_calendar_via_caldav(
+            admin_client, admin, admin_uri, reader.email, "read"
+        )
+        assert resp.status_code in (200, 204)
+        resp = _share_calendar_via_caldav(
+            admin_client, admin, admin_uri, other_admin.email, "admin"
+        )
+        assert resp.status_code in (200, 204)
+
+        _assert_share_level(owner_client, owner.email, cal_id, reader.email, "read")
+        _assert_share_level(
+            owner_client, owner.email, cal_id, other_admin.email, "admin"
+        )
+
+    def test_admin_sharee_changes_and_removes_another_admin(self):
+        """An "admin" sharee changes the level of another admin, then removes it."""
+        org, owner, owner_client, cal_id, admin, admin_client, admin_uri = self._setup(
+            "chg"
+        )
+        other, _, _ = _create_user_with_calendar(org, "other-chg")
+        _share_and_find(owner_client, owner, cal_id, other, "admin")
+
+        resp = _share_calendar_via_caldav(
+            admin_client, admin, admin_uri, other.email, "read"
+        )
+        assert resp.status_code in (200, 204)
+        _assert_share_level(owner_client, owner.email, cal_id, other.email, "read")
+
+        resp = _unshare_calendar(admin_client, admin, admin_uri, other.email)
+        assert resp.status_code in (200, 204)
+        assert _read_share_level(owner_client, owner.email, cal_id, other.email) is None
+
+    def test_admin_sharee_cannot_change_the_owner(self):
+        """An "admin" sharee cannot set or remove the access of the owner."""
+        _, owner, owner_client, cal_id, admin, admin_client, admin_uri = self._setup(
+            "own"
+        )
+        owner_urls = _get_calendar_urls(owner)
+
+        resp = _share_calendar_via_caldav(
+            admin_client, admin, admin_uri, owner.email, "read"
+        )
+        assert resp.status_code == 403
+        resp = _unshare_calendar(admin_client, admin, admin_uri, owner.email)
+        assert resp.status_code == 403
+
+        assert _get_calendar_urls(owner) == owner_urls
+        assert "share" in _privileges(owner_client, owner.email, cal_id)
+
+    def test_owner_cannot_share_with_self(self):
+        """A share with the owner does not add a second instance for the owner."""
+        org = factories.OrganizationFactory(external_id="admin-share-self")
+        owner, owner_client, cal_path = _create_user_with_calendar(org, "owner-self")
+        cal_id = _get_cal_id(cal_path)
+        owner_urls = _get_calendar_urls(owner)
+
+        resp = _share_calendar_via_caldav(
+            owner_client, owner, cal_id, owner.email, "read"
+        )
+        assert resp.status_code == 403
+        assert _get_calendar_urls(owner) == owner_urls
+
+    def test_admin_downgraded_to_editor_loses_share_privilege(self):
+        """The owner sets an "admin" sharee to editor. The sharee cannot share."""
+        org, owner, owner_client, cal_id, admin, admin_client, admin_uri = self._setup(
+            "down"
+        )
+        third, _, _ = _create_user_with_calendar(org, "third-down")
+
+        _share_calendar_via_caldav(
+            owner_client, owner, cal_id, admin.email, "read-write"
+        )
+
+        assert "share" not in _privileges(admin_client, admin.email, admin_uri)
+        resp = _share_calendar_via_caldav(
+            admin_client, admin, admin_uri, third.email, "read"
+        )
+        assert resp.status_code == 403
+
+    def test_share_resource_cannot_change_the_owner(self):
+        """The owner guard also applies to a DAV:share-resource request."""
+        _, owner, _, _, admin, admin_client, admin_uri = self._setup("res-own")
+        owner_urls = _get_calendar_urls(owner)
+
+        resp = _share_resource(
+            admin_client, admin.email, admin_uri, owner.email, "read"
+        )
+
+        assert resp.status_code == 403
+        assert _get_calendar_urls(owner) == owner_urls
+
+    def test_share_resource_downgrade_removes_admin_level(self):
+        """A DAV:share-resource request resets the "admin" level."""
+        _, owner, owner_client, cal_id, admin, admin_client, admin_uri = self._setup(
+            "res-down"
+        )
+
+        resp = _share_resource(
+            owner_client, owner.email, cal_id, admin.email, "read-write"
+        )
+        assert resp.status_code in (200, 204)
+
+        _assert_share_level(
+            owner_client, owner.email, cal_id, admin.email, "read-write"
+        )
+        assert "share" not in _privileges(admin_client, admin.email, admin_uri)
 
 
 def _delete_calendar(client, user_email, cal_uri):
