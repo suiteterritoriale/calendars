@@ -7,6 +7,7 @@ django-lasuite (``settings.LASUITE_CONTACT_SEARCH``).
 import logging
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Q
 
 import httpx
@@ -25,6 +26,12 @@ from core.task_utils import register_task
 logger = logging.getLogger(__name__)
 
 INTERACTION_KIND = "event_invite"
+
+# When Contacts does not answer, the reports stop for some time. Each
+# report then ends at once and does not hold a worker until the timeout.
+# The reports of that time are lost: they only rank the contacts.
+REPORTS_PAUSED_KEY = "contact_search:reports_paused"
+REPORTS_PAUSE_SECONDS = 5 * 60
 
 
 class LocalContactSearchBackend(BaseContactSearchBackend):
@@ -63,7 +70,13 @@ class ContactsBackend(LaSuiteContactsBackend):
         return {}
 
     def _report(self, body, headers):
-        """Send one interaction to Contacts. A failure is logged, not raised."""
+        """Send one interaction to Contacts. A failure is logged, not raised.
+
+        A timeout, a network error or a 5xx answer pauses the reports. A 4xx
+        answer does not: Contacts answers, and refuses this report only.
+        """
+        if cache.get(REPORTS_PAUSED_KEY):
+            return
         try:
             response = self.client.post(
                 INTERACTIONS_PATH,
@@ -71,8 +84,22 @@ class ContactsBackend(LaSuiteContactsBackend):
                 headers=headers,
             )
             response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.is_server_error:
+                self._pause_reports(exc)
+            else:
+                logger.warning("Contacts did not record an invitation: %s", exc)
         except httpx.HTTPError as exc:
-            logger.warning("Contacts did not record an invitation: %s", exc)
+            self._pause_reports(exc)
+
+    @staticmethod
+    def _pause_reports(exc):
+        cache.set(REPORTS_PAUSED_KEY, True, REPORTS_PAUSE_SECONDS)
+        logger.warning(
+            "Contacts does not answer, the reports stop for %d seconds: %s",
+            REPORTS_PAUSE_SECONDS,
+            exc,
+        )
 
     def record_share(self, user, emails=(), *, group_ids=(), access_token=None):
         """Report the groups that the user picked, with the token of the user.

@@ -10,12 +10,14 @@ import json
 import time
 from unittest.mock import patch
 
+from django.core.cache import cache
+
 import httpx
 import pytest
 from rest_framework.test import APIClient
 
 from core import factories
-from core.contact_search import report_invitation_task
+from core.contact_search import REPORTS_PAUSED_KEY, report_invitation_task
 from core.services.calendar_invitation_service import CalendarInvitationService
 
 pytestmark = pytest.mark.django_db
@@ -338,3 +340,39 @@ def test_invitation_is_sent_when_the_report_cannot_be_queued(contacts):
 
 def test_report_has_its_own_queue():
     assert report_invitation_task.queue_name == "contacts"
+
+
+def test_reports_pause_when_contacts_does_not_answer(contacts):
+    # No answer is set, so the fake Contacts is not reachable.
+    assert send_invitation() is True
+    assert send_invitation() is True
+
+    assert len(contacts.calls) == 1
+
+
+def test_reports_pause_on_a_server_error(contacts):
+    contacts.answers["POST", INTERACTIONS_PATH] = (503, None)
+
+    send_invitation()
+    send_invitation()
+
+    assert len(contacts.calls) == 1
+
+
+def test_reports_go_on_after_a_refused_report(contacts):
+    contacts.answers["POST", INTERACTIONS_PATH] = (403, {"detail": "Unknown user."})
+
+    send_invitation()
+    send_invitation()
+
+    assert len(contacts.calls) == 2
+
+
+def test_reports_start_again_after_the_pause(contacts):
+    send_invitation()
+    contacts.answers["POST", INTERACTIONS_PATH] = (204, None)
+    cache.delete(REPORTS_PAUSED_KEY)
+
+    send_invitation()
+
+    assert len(contacts.calls) == 2
