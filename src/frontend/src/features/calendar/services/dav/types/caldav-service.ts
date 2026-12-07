@@ -51,6 +51,11 @@ export type CalDavCalendar = {
   /** Owner principal type: "MAILBOX" for mailbox calendars, undefined otherwise */
   ownerType?: string;
   /**
+   * Email of the owner principal, from the ``CS:invite/CS:organizer``
+   * href. It is not set when the calendar has no sharees.
+   */
+  ownerEmail?: string;
+  /**
    * Email of the owning mailbox principal, parsed from the
    * ``CS:invite/CS:organizer`` href returned by SabreDAV. Only set when
    * ``ownerType === "MAILBOX"``. Available immediately on every
@@ -83,6 +88,11 @@ export type CalDavCalendar = {
   sharees?: CalDavSharee[];
   /** The user cannot add or change events in the calendar. */
   readOnly?: boolean;
+  /**
+   * The user has the ``{DAV:}share`` privilege on the calendar: the
+   * user can change who has access to it.
+   */
+  canShare?: boolean;
   resourcetype?: string[];
 };
 

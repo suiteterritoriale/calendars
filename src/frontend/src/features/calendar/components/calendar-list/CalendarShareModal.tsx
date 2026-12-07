@@ -13,6 +13,7 @@ import { addToast, ToasterItem } from "../../../ui/components/toaster/Toaster";
 import { fetchAPI } from "@/features/api/fetchApi";
 import { Info } from "@gouvfr-lasuite/ui-components/icons";
 import { getShareErrorKey, getShareeEmails } from "./utils";
+import { isCalendarOwner } from "../../utils/calendar-ownership";
 
 import type {
   CalDavCalendar,
@@ -82,7 +83,10 @@ export const CalendarShareModal = ({ isOpen, calendar, onClose }: CalendarShareM
   }, [mailboxData]);
 
   const isMailboxAdmin = mailboxData?.role === "admin";
-  const ownerEmail = isMailbox ? mailboxEmail : user?.email;
+  // An "admin" sharee of a user calendar also opens this modal. Then
+  // the owner is not the current user.
+  const isSharee = calendar ? !isCalendarOwner(calendar) : false;
+  const ownerEmail = isMailbox ? mailboxEmail : isSharee ? calendar?.ownerEmail : user?.email;
 
   // Seed/reset the share list when the modal opens or the calendar
   // changes. The initial sharees come from ``calendar.sharees`` —
@@ -131,19 +135,19 @@ export const CalendarShareModal = ({ isOpen, calendar, onClose }: CalendarShareM
           },
         } as ShareAccess;
       });
-    if (isMailbox || !user) return shareeAccesses;
+    if (isMailbox || !ownerEmail) return shareeAccesses;
     const ownerAccess: ShareAccess = {
       id: "owner",
       role: "owner",
       can_delete: false,
       user: {
-        id: user.id,
-        full_name: user.email,
-        email: user.email,
+        id: ownerEmail,
+        full_name: ownerEmail,
+        email: ownerEmail,
       },
     };
     return [ownerAccess, ...shareeAccesses];
-  }, [rawSharees, isMailbox, mailboxUsers, user]);
+  }, [rawSharees, isMailbox, mailboxUsers, ownerEmail]);
 
   const searchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
