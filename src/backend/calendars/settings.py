@@ -106,7 +106,7 @@ class Base(Configuration):
     # Who the attendee field suggests (lasuite.contact_search).
     # The default backend searches the users of the organization of the user.
     # core.contact_search.ContactsBackend searches the contacts and groups of
-    # the user in La Suite Contacts. See docs/contact-search.md.
+    # the user in La Suite Contacts. See docs/contacts.md.
     LASUITE_CONTACT_SEARCH = {
         "BACKEND": values.Value(
             "core.contact_search.LocalContactSearchBackend",
