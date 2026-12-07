@@ -29,7 +29,9 @@ export function useGroupAttendees(
 ): GroupAttendees {
   const [pending, setPending] = useState<GroupSuggestion[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const pendingIds = useRef(new Set<string>());
+  // Each request has its own token. After a cancel and a new pick of the
+  // same group, the answer of the first request must change nothing.
+  const requests = useRef(new Map<string, symbol>());
 
   // The request ends after other changes to the attendees. It must add
   // the members to the list of that time, not to an old one.
@@ -38,16 +40,26 @@ export function useGroupAttendees(
     latest.current = { attendees, setAttendees, organizerEmail };
   });
 
-  const remove = useCallback((groupId: string) => {
-    if (!pendingIds.current.delete(groupId)) return false;
+  const cancel = useCallback((groupId: string) => {
+    if (!requests.current.delete(groupId)) return;
     setPending((groups) => groups.filter((g) => g.id !== groupId));
-    return true;
   }, []);
+
+  // Ends the request. Returns false when the request is no longer current.
+  const end = useCallback(
+    (groupId: string, token: symbol) => {
+      if (requests.current.get(groupId) !== token) return false;
+      cancel(groupId);
+      return true;
+    },
+    [cancel],
+  );
 
   const add = useCallback(
     async (group: GroupSuggestion) => {
-      if (pendingIds.current.has(group.id)) return;
-      pendingIds.current.add(group.id);
+      if (requests.current.has(group.id)) return;
+      const token = Symbol(group.id);
+      requests.current.set(group.id, token);
       setPending((groups) => [...groups, group]);
       setError(null);
 
@@ -55,11 +67,10 @@ export function useGroupAttendees(
       try {
         members = await fetchGroupMembers(group.id);
       } catch {
-        if (remove(group.id)) setError("calendar.attendees.groupUnavailable");
+        if (end(group.id, token)) setError("calendar.attendees.groupUnavailable");
         return;
       }
-      // The user canceled the group.
-      if (!remove(group.id)) return;
+      if (!end(group.id, token)) return;
       if (members.length === 0) {
         setError("calendar.attendees.groupEmpty");
         return;
@@ -76,11 +87,11 @@ export function useGroupAttendees(
       current.attendees = next;
       current.setAttendees(next);
     },
-    [remove],
+    [end],
   );
 
   const cancelAll = useCallback(() => {
-    pendingIds.current.clear();
+    requests.current.clear();
     setPending([]);
     setError(null);
   }, []);
@@ -91,7 +102,7 @@ export function useGroupAttendees(
     pending,
     error,
     add: (group) => void add(group),
-    cancel: remove,
+    cancel,
     cancelAll,
     clearError,
   };

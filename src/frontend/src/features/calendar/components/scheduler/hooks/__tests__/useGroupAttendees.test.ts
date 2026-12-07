@@ -81,6 +81,25 @@ describe("useGroupAttendees", () => {
     expect(hook.current.attendees).toEqual([]);
   });
 
+  it("ignores the answer of a canceled request after a new pick of the group", async () => {
+    const first = deferMembers();
+    const second = deferMembers();
+    const hook = render();
+
+    act(() => hook.current.groups.add(group));
+    act(() => hook.current.groups.cancel(group.id));
+    act(() => hook.current.groups.add(group));
+    await act(async () => first.resolve([member("old@example.com")]));
+
+    expect(hook.current.attendees).toEqual([]);
+    expect(hook.current.groups.pending).toEqual([group]);
+
+    await act(async () => second.resolve([member("new@example.com")]));
+
+    expect(hook.current.attendees.map((a) => a.email)).toEqual(["new@example.com"]);
+    expect(hook.current.groups.pending).toEqual([]);
+  });
+
   it("reports an error when the members are not available", async () => {
     const request = deferMembers();
     const hook = render();
