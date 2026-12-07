@@ -110,19 +110,19 @@ class Base(Configuration):
     LASUITE_CONTACT_SEARCH = {
         "BACKEND": values.Value(
             "core.contact_search.LocalContactSearchBackend",
-            environ_name="CONTACT_SEARCH_BACKEND",
+            environ_name="LASUITE_CONTACT_SEARCH_BACKEND",
             environ_prefix=None,
         ),
         "PARAMETERS": values.DictValue(
             {},
-            environ_name="CONTACT_SEARCH_BACKEND_PARAMETERS",
+            environ_name="LASUITE_CONTACT_SEARCH_PARAMETERS",
             environ_prefix=None,
         ),
         # This backend answers when the main one cannot.
         "FALLBACK": {
             "BACKEND": values.Value(
                 "core.contact_search.LocalContactSearchBackend",
-                environ_name="CONTACT_SEARCH_FALLBACK_BACKEND",
+                environ_name="LASUITE_CONTACT_SEARCH_FALLBACK_BACKEND",
                 environ_prefix=None,
             ),
         },

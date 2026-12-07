@@ -21,8 +21,8 @@ With the Contacts backend:
 ## Configure Calendars
 
 ```shell
-CONTACT_SEARCH_BACKEND=core.contact_search.ContactsBackend
-CONTACT_SEARCH_BACKEND_PARAMETERS={"base_url": "https://contacts.example.org"}
+LASUITE_CONTACT_SEARCH_BACKEND=core.contact_search.ContactsBackend
+LASUITE_CONTACT_SEARCH_PARAMETERS={"base_url": "https://contacts.example.org"}
 
 # The search uses the access token of the user.
 OIDC_STORE_ACCESS_TOKEN=True
@@ -39,7 +39,7 @@ API_USERS_LIST_THROTTLE_RATE_BURST=120/minute
 API_USERS_LIST_THROTTLE_RATE_SUSTAINED=1200/hour
 ```
 
-`CONTACT_SEARCH_BACKEND_PARAMETERS` is a Python dict literal. For its other
+`LASUITE_CONTACT_SEARCH_PARAMETERS` is a Python dict literal. For its other
 keys, see the
 [django-lasuite guide](https://github.com/suitenumerique/django-lasuite/blob/main/documentation/how-to-use-contact-search-backend.md).
 
