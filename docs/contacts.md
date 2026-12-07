@@ -16,7 +16,9 @@ With the Contacts backend:
   is the local backend.
 - After Calendars sends a first invitation, it reports the attendee to
   Contacts. Thus the people that the user invites most come first. A report
-  that fails never stops an invitation.
+  that fails never stops an invitation. The reports go in the `contacts`
+  queue. To keep them away from the emails, run a worker for this queue
+  only (`python worker.py --queues=contacts`) and exclude it from the others.
 
 ## Configure Calendars
 

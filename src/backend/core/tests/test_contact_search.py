@@ -15,6 +15,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from core import factories
+from core.contact_search import report_invitation_task
 from core.services.calendar_invitation_service import CalendarInvitationService
 
 pytestmark = pytest.mark.django_db
@@ -323,3 +324,17 @@ def test_invitation_is_sent_when_contacts_refuses_the_report(contacts):
 
 def test_invitation_is_sent_with_the_default_backend():
     assert send_invitation() is True
+
+
+def test_invitation_is_sent_when_the_report_cannot_be_queued(contacts):
+    with patch(
+        "core.contact_search.report_invitation_task.send", side_effect=ConnectionError
+    ) as send:
+        assert send_invitation() is True
+
+    send.assert_called_once_with("alice@example.com", "bob@example.com")
+    assert contacts.calls == []
+
+
+def test_report_has_its_own_queue():
+    assert report_invitation_task.queue_name == "contacts"

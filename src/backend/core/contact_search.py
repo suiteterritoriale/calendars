@@ -20,6 +20,7 @@ from lasuite.contact_search.backends.lasuite_contacts import (
 )
 
 from core import models
+from core.task_utils import register_task
 
 logger = logging.getLogger(__name__)
 
@@ -112,3 +113,17 @@ def report_invitation(organizer_email, attendee_email):
             record_invitation(organizer_email, attendee_email)
     except Exception:  # pylint: disable=broad-exception-caught
         logger.exception("Failed to report an invitation to the contact search")
+
+
+# A report only ranks the contacts in La Suite Contacts. It has its own
+# queue, so a slow Contacts does not hold the invitations. A failed report
+# is not retried, and a report older than one hour is dropped.
+@register_task(
+    queue="contacts",
+    max_retries=0,
+    max_age=60 * 60 * 1000,
+    store_results=False,
+)
+def report_invitation_task(organizer_email, attendee_email):
+    """Tell La Suite Contacts that the organizer invited an address."""
+    report_invitation(organizer_email, attendee_email)
