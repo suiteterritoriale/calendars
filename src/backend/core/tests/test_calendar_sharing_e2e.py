@@ -3748,7 +3748,7 @@ class TestInternalApiCreateMailboxCalendar:
         assert self._read_color(caller, caller.email, second_caller_uri) == ("#222222")
 
 
-class TestNonOwnerCannotReshare:
+class TestShareeWithoutShareRightCannotReshare:
     """A sharee without the "admin" level cannot change the shares.
 
     A sharee cannot post a CS:share on the calendar of the owner. The
