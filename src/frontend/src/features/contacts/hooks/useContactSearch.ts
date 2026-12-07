@@ -17,11 +17,13 @@ function useDebouncedValue(value: string, delay: number): string {
 /**
  * Search the people and groups to invite.
  * The server sets the minimum length of the query, and answers nothing below it.
+ * `isStale` is true while the results belong to an older query.
  */
 export const useContactSearch = (query: string) => {
-  const debouncedQuery = useDebouncedValue(query.trim(), DEBOUNCE_MS);
+  const trimmedQuery = query.trim();
+  const debouncedQuery = useDebouncedValue(trimmedQuery, DEBOUNCE_MS);
 
-  return useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ["contacts", "search", debouncedQuery],
     queryFn: async () => {
       const response = await fetchAPI("contacts/", {
@@ -31,4 +33,5 @@ export const useContactSearch = (query: string) => {
     },
     enabled: debouncedQuery !== "",
   });
+  return { data, isLoading, isStale: trimmedQuery !== debouncedQuery };
 };

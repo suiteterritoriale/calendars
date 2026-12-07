@@ -54,15 +54,19 @@ export function AttendeesInput({
   // A list of addresses is not a search query.
   const isList =
     /[,;<>]/.test(inputValue) || (inputValue.includes("@") && /\s/.test(inputValue.trim()));
-  const { data: searchResults, isLoading: isSearching } = useContactSearch(
-    isList ? "" : inputValue,
-  );
+  const {
+    data: searchResults,
+    isLoading: isSearching,
+    isStale,
+  } = useContactSearch(isList ? "" : inputValue);
 
   // Filter out already-added attendees and the organizer
   const suggestions = filterSuggestions(searchResults ?? [], attendees, organizerEmail);
 
   const trimmedInput = inputValue.trim();
-  const shouldShowDropdown = showSuggestions && !isList && trimmedInput !== "" && !isSearching;
+  // The results of an older query must not show, or Enter picks one of them.
+  const shouldShowDropdown =
+    showSuggestions && !isList && trimmedInput !== "" && !isSearching && !isStale;
   const hasNoResults =
     shouldShowDropdown &&
     trimmedInput.length >= MIN_NO_RESULTS_LENGTH &&
