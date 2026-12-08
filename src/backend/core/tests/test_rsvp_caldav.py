@@ -2,11 +2,13 @@
 
 An RSVP must not change an event that the organizer cancelled or
 deleted. It must not add back an attendee that the organizer removed.
+An RSVP that changes the answer queues a REPLY email to the organizer.
 """
 
 # pylint: disable=missing-function-docstring,attribute-defined-outside-init
 
 from datetime import timedelta
+from unittest import mock
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
@@ -75,10 +77,25 @@ def _state(ics, recurrence_id=None):
     raise AssertionError(f"No VEVENT for RECURRENCE-ID {recurrence_id}")
 
 
+@pytest.fixture(name="replies")
+def fixture_replies():
+    """Capture the reply emails that the RSVP view queues."""
+    with mock.patch("core.api.viewsets_rsvp.send_invitation_task") as task:
+        yield task.delay
+
+
+def _queued(replies):
+    """Return the arguments of each queued email."""
+    return [c.kwargs for c in replies.call_args_list]
+
+
 @pytest.mark.django_db
 @pytest.mark.xdist_group("caldav")
 class TestRSVPDoesNotRestoreEvents:
-    """RSVP links leave cancelled or removed events untouched."""
+    """RSVP links leave cancelled or removed events untouched.
+
+    An RSVP that changes the answer queues a REPLY email to the organizer.
+    """
 
     @pytest.fixture(autouse=True)
     def _setup(self):
@@ -115,14 +132,14 @@ class TestRSVPDoesNotRestoreEvents:
             content_type="text/calendar" if ics else None,
         )
 
-    def _rsvp(self):
+    def _rsvp(self, answer="accepted", attendee=ATTENDEE):
         token = TimestampSigner(salt="rsvp").sign_object(
             {
                 "u": self.uid,
-                "e": ATTENDEE,
+                "e": attendee,
                 "o": self.organizer.email,
                 "g": str(self.organizer.organization_id),
-                "a": "accepted",
+                "a": answer,
             }
         )
         request = RequestFactory(HTTP_ACCEPT_LANGUAGE="en").post(
@@ -186,7 +203,104 @@ class TestRSVPDoesNotRestoreEvents:
         assert _state(self._caldav("GET", path=path).text) == ("", "ACCEPTED")
         assert _state(self._caldav("GET").text) == ("", "NEEDS-ACTION")
 
-    def test_cancelled_occurrence_stays_cancelled(self):
+    def test_answer_queues_a_reply_to_the_organizer(self, replies):
+        assert self._caldav("PUT", _ics(self._vevent(self.start))).status_code == 201
+
+        assert self._rsvp().status_code == 200
+
+        [reply] = _queued(replies)
+        assert reply["method"] == "REPLY"
+        assert reply["sender_email"] == ATTENDEE
+        assert reply["recipient_email"] == self.organizer.email
+        assert reply["is_mailbox"] is False
+        assert reply["org_id"] == str(self.organizer.organization_id)
+        [vevent] = icalendar.Calendar.from_ical(reply["icalendar_data"]).walk("VEVENT")
+        assert str(vevent["UID"]) == self.uid
+        assert vevent["ATTENDEE"].params["PARTSTAT"] == "ACCEPTED"
+
+    @pytest.mark.parametrize("answer", ["declined", "tentative"])
+    def test_changed_answer_queues_a_reply(self, replies, answer):
+        assert self._caldav("PUT", _ics(self._vevent(self.start))).status_code == 201
+        assert self._rsvp().status_code == 200
+        replies.reset_mock()
+
+        assert self._rsvp(answer).status_code == 200
+
+        assert _state(self._caldav("GET").text) == ("", answer.upper())
+        [reply] = _queued(replies)
+        [vevent] = icalendar.Calendar.from_ical(reply["icalendar_data"]).walk("VEVENT")
+        assert vevent["ATTENDEE"].params["PARTSTAT"] == answer.upper()
+
+    def test_failed_queue_keeps_the_answer(self, replies):
+        assert self._caldav("PUT", _ics(self._vevent(self.start))).status_code == 201
+        replies.side_effect = RuntimeError("broker down")
+
+        assert self._rsvp().status_code == 200
+
+        assert replies.call_count == 1
+        assert _state(self._caldav("GET").text) == ("", "ACCEPTED")
+
+    def test_mailbox_attendee_replies_through_messages(self, replies):
+        mailbox = f"rsvp-mailbox-{uuid4().hex[:8]}@example.com"
+        resp = CalDAVHTTPClient().internal_request(
+            "POST",
+            self.organizer,
+            "internal-api/calendars/",
+            json={
+                "email": mailbox,
+                "name": mailbox,
+                "calendar_user_type": "MAILBOX",
+                "org_id": str(self.organizer.organization_id),
+            },
+        )
+        assert resp.status_code in (200, 201), resp.text
+        vevent = self._vevent(
+            self.start,
+            f"ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:{mailbox}",
+            attendee=False,
+        )
+        assert self._caldav("PUT", _ics(vevent)).status_code == 201
+
+        assert self._rsvp(attendee=mailbox).status_code == 200
+
+        [reply] = _queued(replies)
+        assert reply["sender_email"] == mailbox
+        assert reply["is_mailbox"] is True
+
+    def test_occurrence_without_master_queues_its_reply(self, replies):
+        """The organizer invited the attendee to one occurrence only."""
+        occurrence = self.start + timedelta(days=1)
+        override = self._vevent(occurrence, f"RECURRENCE-ID:{_fmt(occurrence)}")
+        assert self._caldav("PUT", _ics(override)).status_code == 201
+
+        assert self._rsvp().status_code == 200
+
+        assert _state(self._caldav("GET").text, occurrence) == ("", "ACCEPTED")
+        [reply] = _queued(replies)
+        [vevent] = icalendar.Calendar.from_ical(reply["icalendar_data"]).walk("VEVENT")
+        assert vevent["RECURRENCE-ID"].dt == occurrence
+        assert vevent["ATTENDEE"].params["PARTSTAT"] == "ACCEPTED"
+
+    def test_same_answer_queues_no_reply_even_when_forced(self, replies):
+        ics = _ics(self._vevent(self.start)).replace(
+            "ORGANIZER:", "ORGANIZER;SCHEDULE-FORCE-SEND=REPLY:"
+        )
+        assert self._caldav("PUT", ics).status_code == 201
+        assert self._rsvp().status_code == 200
+        replies.reset_mock()
+
+        assert self._rsvp().status_code == 200
+
+        assert not replies.called
+
+    def test_cancelled_event_queues_no_reply(self, replies):
+        self._caldav("PUT", _ics(self._vevent(self.start, "STATUS:CANCELLED")))
+
+        assert self._rsvp().status_code == 400
+
+        assert not replies.called
+
+    def test_cancelled_occurrence_stays_cancelled(self, replies):
         cancelled = self.start + timedelta(days=1)
         # The override comes first. The RSVP must still target the master.
         override = self._vevent(
@@ -201,6 +315,8 @@ class TestRSVPDoesNotRestoreEvents:
         stored = self._caldav("GET").text
         assert _state(stored) == ("", "ACCEPTED")
         assert _state(stored, cancelled) == ("CANCELLED", "NEEDS-ACTION")
+        [reply] = _queued(replies)
+        assert reply["method"] == "REPLY"
 
 
 @pytest.mark.django_db

@@ -488,6 +488,8 @@ class InternalApiPlugin extends ServerPlugin
      * Find an event by UID across all calendars owned by a given email
      * (both principals/users/ and principals/mailboxes/) and update an
      * attendee's PARTSTAT. The given email must organize the event.
+     * When the PARTSTAT changes, the response has the iTIP REPLY for the
+     * organizer in "replies". Django sends the email.
      *
      * Body: {
      *   "organizer_email": "contact@company.com",
@@ -547,6 +549,7 @@ class InternalApiPlugin extends ServerPlugin
             // example after a move to a calendar with another identity. Only
             // the event that the principal organizes takes the reply.
             $row = null;
+            $oldIcal = null;
             $vcalendar = null;
             $vevent = null;
             foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $candidate) {
@@ -555,10 +558,12 @@ class InternalApiPlugin extends ServerPlugin
                     $ical = stream_get_contents($ical);
                 }
                 $calendar = \Sabre\VObject\Reader::read($ical);
+                // Without a master, for example one invited occurrence,
+                // the first VEVENT takes the reply.
                 $event = $calendar->getBaseComponent('VEVENT') ?? $calendar->VEVENT;
                 $organizer = strtolower(preg_replace('/^mailto:/i', '', trim((string) $event?->ORGANIZER)));
                 if ($organizer === $email) {
-                    [$row, $vcalendar, $vevent] = [$candidate, $calendar, $event];
+                    [$row, $oldIcal, $vcalendar, $vevent] = [$candidate, $ical, $calendar, $event];
                     break;
                 }
             }
@@ -580,17 +585,20 @@ class InternalApiPlugin extends ServerPlugin
                 return false;
             }
 
-            $found = false;
+            $attendeeHref = null;
+            $changed = false;
             foreach ($vevent->ATTENDEE as $attendee) {
                 $mailto = strtolower(preg_replace('/^mailto:/i', '', trim((string) $attendee->getValue())));
                 if ($mailto === $attendeeEmail) {
+                    $old = isset($attendee['PARTSTAT']) ? (string) $attendee['PARTSTAT'] : 'NEEDS-ACTION';
+                    $changed = strtoupper($old) !== $partstat;
                     $attendee['PARTSTAT'] = $partstat;
-                    $found = true;
+                    $attendeeHref = $attendee->getNormalizedValue();
                     break;
                 }
             }
 
-            if (!$found) {
+            if (!$attendeeHref) {
                 $this->pdo->rollBack();
                 $response->setStatus(404);
                 $response->setHeader('Content-Type', 'application/json');
@@ -622,13 +630,113 @@ class InternalApiPlugin extends ServerPlugin
             return false;
         }
 
+        // An unchanged answer gives no reply, also with
+        // SCHEDULE-FORCE-SEND=REPLY.
+        $replies = $changed ? $this->rsvpReplies($vcalendar, $vevent, $oldIcal, $attendeeHref) : [];
+
         $response->setStatus(200);
         $response->setHeader('Content-Type', 'application/json');
         $response->setBody(json_encode([
             'updated' => true,
             'summary' => $summary,
+            'replies' => $replies,
         ]));
         return false;
+    }
+
+    /**
+     * Make the iTIP REPLY of a web RSVP for the organizer.
+     *
+     * A direct backend write does not go through scheduling, so the iTIP
+     * broker makes the messages here. $vevent is the updated VEVENT of
+     * $calendar. A failure gives no reply. It does not undo the saved
+     * RSVP.
+     *
+     * "is_mailbox" is true when the sender is a mailbox principal. Django
+     * then sends the email through Messages.
+     *
+     * @return list<array{method: string, sender: string, recipient: string, is_mailbox: bool, icalendar: string}>
+     */
+    private function rsvpReplies(
+        VObject\Component\VCalendar $calendar,
+        VObject\Component\VEvent $vevent,
+        string $oldIcal,
+        string $attendeeHref
+    ): array {
+        try {
+            $recurrenceId = $this->recurrenceId($vevent);
+            $messages = (new VObject\ITip\Broker())->parseEvent(
+                $this->onlyComponent($calendar, $recurrenceId),
+                $attendeeHref,
+                $this->onlyComponent(VObject\Reader::read($oldIcal), $recurrenceId)
+            );
+            $replies = [];
+            foreach ($messages as $message) {
+                if (!$message->significantChange
+                    || strncasecmp($message->sender, 'mailto:', 7) !== 0
+                    || strncasecmp($message->recipient, 'mailto:', 7) !== 0
+                ) {
+                    continue;
+                }
+                $sender = substr($message->sender, 7);
+                $replies[] = [
+                    'method' => $message->method,
+                    'sender' => $sender,
+                    'recipient' => substr($message->recipient, 7),
+                    'is_mailbox' => $this->isMailbox(strtolower($sender)),
+                    'icalendar' => $message->message->serialize(),
+                ];
+            }
+            return $replies;
+        } catch (\Throwable $e) {
+            error_log('[InternalApiPlugin] RSVP reply failed: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    private function isMailbox(string $email): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT 1 FROM principals WHERE uri = ?');
+        $stmt->execute(['principals/mailboxes/' . $email]);
+        return (bool) $stmt->fetchColumn();
+    }
+
+    /**
+     * Return a copy of the calendar with one VEVENT only.
+     *
+     * $recurrenceId selects the VEVENT. Null selects the VEVENT without a
+     * RECURRENCE-ID. The copy keeps the other components, for example
+     * VTIMEZONE.
+     *
+     * A web RSVP changes one VEVENT. The broker keeps one status for the
+     * full event and sets it from each component in turn, so the order
+     * of the components matters. A cancelled override can suppress the
+     * REPLY of the master.
+     */
+    private function onlyComponent(
+        VObject\Component\VCalendar $calendar,
+        ?string $recurrenceId
+    ): VObject\Component\VCalendar {
+        $copy = clone $calendar;
+        foreach ($copy->select('VEVENT') as $vevent) {
+            if ($this->recurrenceId($vevent) !== $recurrenceId) {
+                $copy->remove($vevent);
+            }
+        }
+        return $copy;
+    }
+
+    /**
+     * Return the RECURRENCE-ID of a VEVENT as a UTC timestamp, or null.
+     */
+    private function recurrenceId(VObject\Component\VEvent $vevent): ?string
+    {
+        if (!isset($vevent->{'RECURRENCE-ID'})) {
+            return null;
+        }
+        return $vevent->{'RECURRENCE-ID'}->getDateTime()
+            ->setTimezone(new \DateTimeZone('UTC'))
+            ->format('Ymd\THis\Z');
     }
 
     /**

@@ -15,7 +15,7 @@ Frontend (EventModal)
             → RSVP link or iTIP client response
               → RSVPConfirmView (Django) or CalDAV REPLY
                 → PARTSTAT updated in event
-                  → Organizer notified (CalDAV REPLY path only)
+                  → REPLY email to the organizer
 ```
 
 ## Creating an event with attendees
@@ -116,11 +116,15 @@ Attendee clicks Accept / Maybe / Decline link in the email.
 2. `POST /rsvp/` checks the token signature (salt="rsvp")
 3. The view calls `POST /internal-api/rsvp/` on SabreDAV. SabreDAV
    sets the attendee's `PARTSTAT` to ACCEPTED, TENTATIVE or DECLINED
-4. The view renders a confirmation page
+4. If the `PARTSTAT` changes, SabreDAV returns the REPLY in its
+   response. The view queues the reply email to the organizer with
+   `send_invitation_task`
+5. The view renders a confirmation page
 
-The internal API writes the event directly to the CalDAV backend.
-SabreDAV scheduling does not run. As a result, SabreDAV sends no
-REPLY and the organizer gets no email.
+The internal API writes the event directly to the CalDAV backend, so
+SabreDAV scheduling does not run. The internal API makes the REPLY
+itself, with the iTIP broker. An unchanged answer gives no reply. A
+failed reply does not undo the saved answer.
 
 ### iTIP client response
 
