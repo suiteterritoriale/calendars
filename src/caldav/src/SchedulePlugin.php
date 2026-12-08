@@ -37,6 +37,7 @@ use Sabre\HTTP\RequestInterface;
 use Sabre\HTTP\ResponseInterface;
 use Sabre\Uri;
 use Sabre\VObject\Component\VCalendar;
+use Sabre\VObject\ITip;
 use Sabre\VObject\ITip\Broker;
 use Sabre\VObject\Reader;
 
@@ -95,6 +96,34 @@ class SchedulePlugin extends Plugin
         $this->processICalendarChange($old, $vCal, $addresses, [], $modified);
 
         $old?->destroy();
+    }
+
+    /**
+     * Delivers a message to a mailbox before a user with the same address.
+     *
+     * The users collection creates an empty user principal for an unknown
+     * address, so the lookup stops there. That principal has no calendar,
+     * and the event goes into no calendar. Here the mailbox collection is
+     * searched first, so the event goes into the mailbox calendar. Sharing
+     * keeps the usual order.
+     */
+    public function scheduleLocalDelivery(ITip\Message $iTipMessage)
+    {
+        $aclPlugin = $this->server->getPlugin('acl');
+        if (!$aclPlugin) {
+            parent::scheduleLocalDelivery($iTipMessage);
+            return;
+        }
+
+        $collections = $aclPlugin->principalCollectionSet;
+        $aclPlugin->principalCollectionSet = array_values(array_unique(
+            ['principals/mailboxes', ...$collections]
+        ));
+        try {
+            parent::scheduleLocalDelivery($iTipMessage);
+        } finally {
+            $aclPlugin->principalCollectionSet = $collections;
+        }
     }
 
     public function beforeUnbind($path)
