@@ -459,7 +459,10 @@ class TestMoveChangesOrganizer:
         calendar has an accepted copy. Messages gives the copy the name of the
         meeting, and the event form sends "Overwrite: F". The copy can also
         have another name. The meeting replaces the copy in the two cases, and
-        the mailbox sends no reply."""
+        the mailbox sends no reply.
+
+        SCHEDULE-AGENT=CLIENT stops the delivery of the invitation to the
+        mailbox, as for a copy that Messages made before this delivery."""
         user = factories.UserFactory(email=f"user-{secrets.token_hex(4)}@{DOMAIN}")
         mailbox = f"attendee-{secrets.token_hex(4)}@{DOMAIN}"
         mailbox_url = _add_mailbox_calendar(user, mailbox)
@@ -475,18 +478,62 @@ class TestMoveChangesOrganizer:
         client.request(
             url,
             "PUT",
-            _event(uid, user.email, mailbox),
+            _event(uid, user.email, mailbox).replace(
+                "ATTENDEE;", "ATTENDEE;SCHEDULE-AGENT=CLIENT;"
+            ),
             {"Content-Type": "text/calendar; charset=utf-8"},
         )
         event = client.calendar(url=personal_url).event_by_url(url)
         client.calendar(url=mailbox_url).save_event(
             _event(uid, user.email, mailbox, partstat="ACCEPTED")
         )
-        _wait_for_callbacks(callbacks, expected_count=2)
+        _wait_for_callbacks(callbacks, expected_count=1)
         callbacks["requests"].clear()
 
         _, resp = _move(client, event, mailbox_url, overwrite=False)
         assert resp.status == (204 if same_name else 201)
+        time.sleep(1)
+        assert not callbacks["requests"]
+
+        assert not _events(client, personal_url, uid)
+        events = _events(client, mailbox_url, uid)
+        assert len(events) == 1
+        assert f"ORGANIZER:mailto:{mailbox}" in events[0]
+        assert f"ATTENDEE;PARTSTAT=ACCEPTED:mailto:{user.email}" in events[0]
+
+    def test_move_replaces_delivered_copy_in_mailbox(self, callbacks):
+        """The server delivers the invitation to the mailbox calendar, and
+        the mailbox accepts in this copy. The meeting replaces the copy, and
+        the mailbox sends no reply."""
+        user = factories.UserFactory(email=f"user-{secrets.token_hex(4)}@{DOMAIN}")
+        mailbox = f"attendee-{secrets.token_hex(4)}@{DOMAIN}"
+        mailbox_url = _add_mailbox_calendar(user, mailbox)
+        service = CalendarService()
+        personal_url = service._calendar_url(
+            service.create_calendar(user, name="Personal")
+        )
+        client = service._get_client(user)
+        uid = f"identity-{secrets.token_hex(6)}"
+
+        event = client.calendar(url=personal_url).save_event(
+            _event(uid, user.email, mailbox)
+        )
+        [delivered] = [
+            e
+            for e in client.calendar(url=mailbox_url).events()
+            if f"UID:{uid}" in e.data
+        ]
+        client.request(
+            str(delivered.url),
+            "PUT",
+            _event(uid, user.email, mailbox, partstat="ACCEPTED"),
+            {"Content-Type": "text/calendar; charset=utf-8"},
+        )
+        _wait_for_callbacks(callbacks, expected_count=2)
+        callbacks["requests"].clear()
+
+        _, resp = _move(client, event, mailbox_url, overwrite=False)
+        assert resp.status == 201
         time.sleep(1)
         assert not callbacks["requests"]
 
