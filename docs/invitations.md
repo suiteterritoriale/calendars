@@ -121,18 +121,10 @@ Attendee clicks Accept / Maybe / Decline link in the email.
    organizer
 5. The view renders a confirmation page
 
-The internal API writes the event directly to the CalDAV backend.
-SabreDAV scheduling does not run for this write. The internal API
-makes the REPLY with the iTIP broker, as scheduling does for a change
-by the attendee. The callback flow and the reply email are the same
-as for an iTIP client response. The reply is best effort: a failed
-reply does not roll back the saved RSVP. An unchanged answer normally
-sends no additional reply. `SCHEDULE-FORCE-SEND=REPLY` on the
-`ORGANIZER` forces one. The RSVP changes the master. When the event
-has no master, for example one invited occurrence, the RSVP changes
-that occurrence. The REPLY covers only the changed component. A
-cancelled occurrence does not stop the REPLY of the master. A
-cancelled event gets no change and no REPLY.
+The internal API writes the event directly to the CalDAV backend, so
+SabreDAV scheduling does not run. The internal API makes the REPLY
+itself, with the iTIP broker. The reply email is the same as for an
+iTIP client response. A failed reply does not undo the saved answer.
 
 ### iTIP client response
 
