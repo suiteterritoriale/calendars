@@ -488,7 +488,8 @@ class InternalApiPlugin extends ServerPlugin
      * Find an event by UID across all calendars owned by a given email
      * (both principals/users/ and principals/mailboxes/) and update an
      * attendee's PARTSTAT. The given email must organize the event.
-     * When the PARTSTAT changes, try to send a REPLY to the organizer.
+     * When the PARTSTAT changes, the response has the iTIP REPLY for the
+     * organizer in "replies". Django sends the email.
      *
      * Body: {
      *   "organizer_email": "contact@company.com",
@@ -585,9 +586,12 @@ class InternalApiPlugin extends ServerPlugin
             }
 
             $attendeeHref = null;
+            $changed = false;
             foreach ($vevent->ATTENDEE as $attendee) {
                 $mailto = strtolower(preg_replace('/^mailto:/i', '', trim((string) $attendee->getValue())));
                 if ($mailto === $attendeeEmail) {
+                    $old = isset($attendee['PARTSTAT']) ? (string) $attendee['PARTSTAT'] : 'NEEDS-ACTION';
+                    $changed = strtoupper($old) !== $partstat;
                     $attendee['PARTSTAT'] = $partstat;
                     $attendeeHref = $attendee->getNormalizedValue();
                     break;
@@ -626,53 +630,75 @@ class InternalApiPlugin extends ServerPlugin
             return false;
         }
 
-        $this->sendRsvpReply($vcalendar, $vevent, $oldIcal, $attendeeHref);
+        // An unchanged answer gives no reply, also with
+        // SCHEDULE-FORCE-SEND=REPLY.
+        $replies = $changed ? $this->rsvpReplies($vcalendar, $vevent, $oldIcal, $attendeeHref) : [];
 
         $response->setStatus(200);
         $response->setHeader('Content-Type', 'application/json');
         $response->setBody(json_encode([
             'updated' => true,
             'summary' => $summary,
+            'replies' => $replies,
         ]));
         return false;
     }
 
     /**
-     * Try to send the reply of a web RSVP to the organizer.
+     * Make the iTIP REPLY of a web RSVP for the organizer.
      *
-     * A direct backend write does not go through scheduling. The iTIP
-     * broker makes the messages, and the iMIP plugin forwards them.
-     * The broker makes no REPLY for an unchanged PARTSTAT, unless the
-     * ORGANIZER has SCHEDULE-FORCE-SEND=REPLY.
-     * $vevent is the updated VEVENT of $calendar.
-     * Delivery is best effort. A failed reply does not roll back the
-     * saved RSVP.
+     * A direct backend write does not go through scheduling, so the iTIP
+     * broker makes the messages here. $vevent is the updated VEVENT of
+     * $calendar. A failure gives no reply. It does not undo the saved
+     * RSVP.
+     *
+     * "is_mailbox" is true when the sender is a mailbox principal. Django
+     * then sends the email through Messages.
+     *
+     * @return list<array{method: string, sender: string, recipient: string, is_mailbox: bool, icalendar: string}>
      */
-    private function sendRsvpReply(
+    private function rsvpReplies(
         VObject\Component\VCalendar $calendar,
         VObject\Component\VEvent $vevent,
         string $oldIcal,
         string $attendeeHref
-    ) {
-        $imipPlugin = $this->server->getPlugin('imip');
-        if (!$imipPlugin) {
-            return;
-        }
-
+    ): array {
         try {
             $recurrenceId = $this->recurrenceId($vevent);
-            $broker = new VObject\ITip\Broker();
-            $messages = $broker->parseEvent(
+            $messages = (new VObject\ITip\Broker())->parseEvent(
                 $this->onlyComponent($calendar, $recurrenceId),
                 $attendeeHref,
                 $this->onlyComponent(VObject\Reader::read($oldIcal), $recurrenceId)
             );
+            $replies = [];
             foreach ($messages as $message) {
-                $imipPlugin->schedule($message);
+                if (!$message->significantChange
+                    || strncasecmp($message->sender, 'mailto:', 7) !== 0
+                    || strncasecmp($message->recipient, 'mailto:', 7) !== 0
+                ) {
+                    continue;
+                }
+                $sender = substr($message->sender, 7);
+                $replies[] = [
+                    'method' => $message->method,
+                    'sender' => $sender,
+                    'recipient' => substr($message->recipient, 7),
+                    'is_mailbox' => $this->isMailbox(strtolower($sender)),
+                    'icalendar' => $message->message->serialize(),
+                ];
             }
+            return $replies;
         } catch (\Throwable $e) {
             error_log('[InternalApiPlugin] RSVP reply failed: ' . $e->getMessage());
+            return [];
         }
+    }
+
+    private function isMailbox(string $email): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT 1 FROM principals WHERE uri = ?');
+        $stmt->execute(['principals/mailboxes/' . $email]);
+        return (bool) $stmt->fetchColumn();
     }
 
     /**

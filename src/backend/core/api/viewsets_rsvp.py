@@ -23,6 +23,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from core.services.caldav_service import CalDAVHTTPClient
 from core.services.translation_service import TranslationService
+from core.tasks import send_invitation_task
 
 logger = logging.getLogger(__name__)
 
@@ -247,7 +248,27 @@ def _process_rsvp(request, payload, action, lang):
         return _render_error(request, t("rsvp.error.updateFailed", lang), lang)
 
     body = resp.json() if resp.text else {}
+    _queue_replies(body.get("replies", []), payload["org_id"])
     return body.get("summary", "")
+
+
+def _queue_replies(replies, org_id):
+    """Queue the reply emails that the CalDAV server made for the RSVP.
+
+    A failure does not undo the saved answer.
+    """
+    for reply in replies:
+        try:
+            send_invitation_task.delay(
+                sender_email=reply["sender"],
+                recipient_email=reply["recipient"],
+                method=reply["method"],
+                icalendar_data=reply["icalendar"],
+                is_mailbox=reply["is_mailbox"],
+                org_id=org_id,
+            )
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.exception("Failed to queue the RSVP reply email")
 
 
 class _MailboxPrincipalProxy:
