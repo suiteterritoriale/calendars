@@ -532,102 +532,113 @@ class InternalApiPlugin extends ServerPlugin
             return false;
         }
 
-        $this->pdo->beginTransaction();
-        try {
-            $stmt = $this->pdo->prepare(
-                'SELECT co.calendarid, ci.id AS instanceid, co.calendardata,'
-                . ' co.uri AS event_uri'
-                . ' FROM calendarobjects co'
-                . ' JOIN calendarinstances ci ON ci.calendarid = co.calendarid AND ci.access = 1'
-                . ' JOIN principals p ON p.uri = ci.principaluri'
-                . ' WHERE co.uid = ? AND lower(p.email) = ?'
-                . ' FOR UPDATE'
-            );
-            $stmt->execute([$uid, $email]);
+        // Alice and Bob can answer the meeting of each other at the same
+        // time. Each RSVP then waits for the calendar of the other, and
+        // PostgreSQL stops one with a deadlock. This RSVP runs once more.
+        // The reply comes after the commit, so it is not made twice.
+        for ($attempt = 1; ; $attempt++) {
+            $this->pdo->beginTransaction();
+            try {
+                $stmt = $this->pdo->prepare(
+                    'SELECT co.calendarid, ci.id AS instanceid, co.calendardata,'
+                    . ' co.uri AS event_uri'
+                    . ' FROM calendarobjects co'
+                    . ' JOIN calendarinstances ci ON ci.calendarid = co.calendarid AND ci.access = 1'
+                    . ' JOIN principals p ON p.uri = ci.principaluri'
+                    . ' WHERE co.uid = ? AND lower(p.email) = ?'
+                    . ' FOR UPDATE'
+                );
+                $stmt->execute([$uid, $email]);
 
-            // The principal can also own an attendee copy of the meeting, for
-            // example after a move to a calendar with another identity. Only
-            // the event that the principal organizes takes the reply.
-            $row = null;
-            $oldIcal = null;
-            $vcalendar = null;
-            $vevent = null;
-            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $candidate) {
-                $ical = $candidate['calendardata'];
-                if (is_resource($ical)) {
-                    $ical = stream_get_contents($ical);
+                // The principal can also own an attendee copy of the meeting, for
+                // example after a move to a calendar with another identity. Only
+                // the event that the principal organizes takes the reply.
+                $row = null;
+                $oldIcal = null;
+                $vcalendar = null;
+                $vevent = null;
+                foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $candidate) {
+                    $ical = $candidate['calendardata'];
+                    if (is_resource($ical)) {
+                        $ical = stream_get_contents($ical);
+                    }
+                    $calendar = \Sabre\VObject\Reader::read($ical);
+                    // Without a master, for example one invited occurrence,
+                    // the first VEVENT takes the reply.
+                    $event = $calendar->getBaseComponent('VEVENT') ?? $calendar->VEVENT;
+                    $organizer = strtolower(preg_replace('/^mailto:/i', '', trim((string) $event?->ORGANIZER)));
+                    if ($organizer === $email) {
+                        [$row, $oldIcal, $vcalendar, $vevent] = [$candidate, $ical, $calendar, $event];
+                        break;
+                    }
                 }
-                $calendar = \Sabre\VObject\Reader::read($ical);
-                // Without a master, for example one invited occurrence,
-                // the first VEVENT takes the reply.
-                $event = $calendar->getBaseComponent('VEVENT') ?? $calendar->VEVENT;
-                $organizer = strtolower(preg_replace('/^mailto:/i', '', trim((string) $event?->ORGANIZER)));
-                if ($organizer === $email) {
-                    [$row, $oldIcal, $vcalendar, $vevent] = [$candidate, $ical, $calendar, $event];
-                    break;
-                }
-            }
 
-            if (!$row) {
+                if (!$row) {
+                    $this->pdo->rollBack();
+                    $response->setStatus(404);
+                    $response->setHeader('Content-Type', 'application/json');
+                    $response->setBody(json_encode(['error' => 'Event not found']));
+                    return false;
+                }
+
+                // The organizer cancelled the event. A reply must not change it.
+                if (strtoupper((string) $vevent->STATUS) === 'CANCELLED') {
+                    $this->pdo->rollBack();
+                    $response->setStatus(410);
+                    $response->setHeader('Content-Type', 'application/json');
+                    $response->setBody(json_encode(['error' => 'Event cancelled']));
+                    return false;
+                }
+
+                $attendeeHref = null;
+                $changed = false;
+                foreach ($vevent->ATTENDEE as $attendee) {
+                    $mailto = strtolower(preg_replace('/^mailto:/i', '', trim((string) $attendee->getValue())));
+                    if ($mailto === $attendeeEmail) {
+                        $old = isset($attendee['PARTSTAT']) ? (string) $attendee['PARTSTAT'] : 'NEEDS-ACTION';
+                        $changed = strtoupper($old) !== $partstat;
+                        $attendee['PARTSTAT'] = $partstat;
+                        $attendeeHref = $attendee->getNormalizedValue();
+                        break;
+                    }
+                }
+
+                if (!$attendeeHref) {
+                    $this->pdo->rollBack();
+                    $response->setStatus(404);
+                    $response->setHeader('Content-Type', 'application/json');
+                    $response->setBody(json_encode(['error' => 'Attendee not found in event']));
+                    return false;
+                }
+
+                $updated = $vcalendar->serialize();
+                $summary = isset($vevent->SUMMARY) ? (string) $vevent->SUMMARY : '';
+
+                // The request authenticates as the organizer, but the attendee
+                // makes this change.
+                if ($this->caldavBackend instanceof AuditCalDAVBackend) {
+                    $this->caldavBackend->setCurrentPrincipal($attendeeEmail);
+                }
+                $this->caldavBackend->updateCalendarObject(
+                    [(int) $row['calendarid'], (int) $row['instanceid']],
+                    $row['event_uri'],
+                    $updated
+                );
+                $this->updateAttendeeCopies($uid, $email, $attendeeEmail, $partstat, $this->recurrenceId($vevent));
+
+                $this->pdo->commit();
+            } catch (\Exception $e) {
                 $this->pdo->rollBack();
-                $response->setStatus(404);
+                if ($attempt === 1 && $e instanceof \PDOException && $e->getCode() === '40P01') {
+                    continue;
+                }
+                error_log('[InternalApiPlugin] RSVP failed: ' . $e->getMessage());
+                $response->setStatus(500);
                 $response->setHeader('Content-Type', 'application/json');
-                $response->setBody(json_encode(['error' => 'Event not found']));
+                $response->setBody(json_encode(['error' => 'Failed to process RSVP']));
                 return false;
             }
-
-            // The organizer cancelled the event. A reply must not change it.
-            if (strtoupper((string) $vevent->STATUS) === 'CANCELLED') {
-                $this->pdo->rollBack();
-                $response->setStatus(410);
-                $response->setHeader('Content-Type', 'application/json');
-                $response->setBody(json_encode(['error' => 'Event cancelled']));
-                return false;
-            }
-
-            $attendeeHref = null;
-            $changed = false;
-            foreach ($vevent->ATTENDEE as $attendee) {
-                $mailto = strtolower(preg_replace('/^mailto:/i', '', trim((string) $attendee->getValue())));
-                if ($mailto === $attendeeEmail) {
-                    $old = isset($attendee['PARTSTAT']) ? (string) $attendee['PARTSTAT'] : 'NEEDS-ACTION';
-                    $changed = strtoupper($old) !== $partstat;
-                    $attendee['PARTSTAT'] = $partstat;
-                    $attendeeHref = $attendee->getNormalizedValue();
-                    break;
-                }
-            }
-
-            if (!$attendeeHref) {
-                $this->pdo->rollBack();
-                $response->setStatus(404);
-                $response->setHeader('Content-Type', 'application/json');
-                $response->setBody(json_encode(['error' => 'Attendee not found in event']));
-                return false;
-            }
-
-            $updated = $vcalendar->serialize();
-            $summary = isset($vevent->SUMMARY) ? (string) $vevent->SUMMARY : '';
-
-            // The request authenticates as the organizer, but the attendee
-            // makes this change.
-            if ($this->caldavBackend instanceof AuditCalDAVBackend) {
-                $this->caldavBackend->setCurrentPrincipal($attendeeEmail);
-            }
-            $this->caldavBackend->updateCalendarObject(
-                [(int) $row['calendarid'], (int) $row['instanceid']],
-                $row['event_uri'],
-                $updated
-            );
-
-            $this->pdo->commit();
-        } catch (\Exception $e) {
-            $this->pdo->rollBack();
-            error_log('[InternalApiPlugin] RSVP failed: ' . $e->getMessage());
-            $response->setStatus(500);
-            $response->setHeader('Content-Type', 'application/json');
-            $response->setBody(json_encode(['error' => 'Failed to process RSVP']));
-            return false;
+            break;
         }
 
         // An unchanged answer gives no reply, also with
@@ -641,6 +652,123 @@ class InternalApiPlugin extends ServerPlugin
             'summary' => $summary,
             'replies' => $replies,
         ]));
+        return false;
+    }
+
+    /**
+     * Set the answer of a web RSVP in the copies of the attendee.
+     *
+     * The answer comes from a link, not from a client of the attendee, so
+     * the copies of the attendee do not change by themselves. Each principal
+     * with the attendee email is a user, a mailbox or a resource. As in
+     * SabreDAV scheduling, the copy of a principal is the event with the UID
+     * in a calendar that the principal owns. At most one copy per principal
+     * changes. In this copy, only the VEVENT with the UID, the organizer and
+     * the RECURRENCE-ID of the RSVP changes. A copy that does not match
+     * stays as it is. This is a direct backend write, so scheduling sends
+     * no other message.
+     *
+     * The copy changes only when the row lock finds it. The lock holds until
+     * the commit. Thus an edit between the read and the write of this RSVP
+     * does not go away.
+     */
+    private function updateAttendeeCopies(
+        string $uid,
+        string $organizerEmail,
+        string $attendeeEmail,
+        string $partstat,
+        ?string $recurrenceId
+    ): void {
+        $lock = null;
+        foreach ($this->principalsWithEmail($attendeeEmail) as $principalUri) {
+            $path = $this->caldavBackend->getCalendarObjectByUID($principalUri, $uid);
+            if (!$path) {
+                continue;
+            }
+            [$calendarUri, $objectUri] = explode('/', $path, 2);
+            $calendarId = null;
+            foreach ($this->caldavBackend->getCalendarsForUser($principalUri) as $calendar) {
+                if ($calendar['uri'] === $calendarUri) {
+                    $calendarId = $calendar['id'];
+                    break;
+                }
+            }
+            if (!$calendarId) {
+                continue;
+            }
+
+            $lock ??= $this->pdo->prepare(
+                'SELECT 1 FROM calendarobjects WHERE calendarid = ? AND uri = ? FOR UPDATE'
+            );
+            $lock->execute([$calendarId[0], $objectUri]);
+            if (!$lock->fetchColumn()) {
+                continue;
+            }
+            $object = $this->caldavBackend->getCalendarObject($calendarId, $objectUri);
+            $copy = VObject\Reader::read($object['calendardata']);
+            if (!$this->setCopyPartstat($copy, $uid, $organizerEmail, $attendeeEmail, $partstat, $recurrenceId)) {
+                continue;
+            }
+            $this->caldavBackend->updateCalendarObject($calendarId, $objectUri, $copy->serialize());
+        }
+    }
+
+    /**
+     * Return the principals with the email, one per principal collection.
+     */
+    private function principalsWithEmail(string $email): array
+    {
+        $principals = [];
+        foreach ($this->server->getPlugin('acl')->principalCollectionSet as $collection) {
+            $node = $this->server->tree->getNodeForPath($collection);
+            if (!$node instanceof \Sabre\DAVACL\IPrincipalCollection) {
+                continue;
+            }
+            $principal = $node->findByUri('mailto:' . $email);
+            if ($principal) {
+                $principals[] = $principal;
+            }
+        }
+        return $principals;
+    }
+
+    /**
+     * Set the PARTSTAT of the attendee in one VEVENT of a copy.
+     *
+     * Returns true when the copy changed. The VEVENT must have the UID and
+     * the organizer of the RSVP. Else it is the copy of another meeting,
+     * for example after a change of organizer, and it does not change.
+     */
+    private function setCopyPartstat(
+        VObject\Component\VCalendar $calendar,
+        string $uid,
+        string $organizerEmail,
+        string $attendeeEmail,
+        string $partstat,
+        ?string $recurrenceId
+    ): bool {
+        foreach ($calendar->select('VEVENT') as $vevent) {
+            if ($this->recurrenceId($vevent) !== $recurrenceId) {
+                continue;
+            }
+            $organizer = strtolower(preg_replace('/^mailto:/i', '', trim((string) $vevent->ORGANIZER)));
+            if ((string) $vevent->UID !== $uid || $organizer !== $organizerEmail) {
+                return false;
+            }
+            foreach ($vevent->ATTENDEE ?? [] as $attendee) {
+                $mailto = strtolower(preg_replace('/^mailto:/i', '', trim((string) $attendee->getValue())));
+                if ($mailto !== $attendeeEmail) {
+                    continue;
+                }
+                if ((string) $attendee['PARTSTAT'] === $partstat) {
+                    return false;
+                }
+                $attendee['PARTSTAT'] = $partstat;
+                unset($attendee['RSVP']);
+                return true;
+            }
+            return false;
+        }
         return false;
     }
 

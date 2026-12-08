@@ -22,6 +22,7 @@ import pytest
 from core import factories
 from core.api.viewsets_rsvp import RSVPConfirmView
 from core.services.caldav_service import CalDAVHTTPClient, CalendarService
+from core.tests.test_caldav_scheduling_identity import _add_mailbox_calendar
 
 ATTENDEE = "rsvp-attendee@external-domain.com"
 
@@ -572,3 +573,129 @@ class TestOccurrenceOverride:
         assert self._occurrences(self.organizer, self.calendar) == expected
         attendee_calendar = self._attendee_href().rsplit("/", 1)[0] + "/"
         assert self._occurrences(self.attendee, attendee_calendar) == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.xdist_group("caldav")
+class TestAttendeeCopy:
+    """A web RSVP also sets the answer in the copy of the attendee.
+
+    SabreDAV delivers the invitation to the calendar of a local attendee.
+    The RSVP link changes the event of the organizer directly, so the copy
+    of the attendee must change too.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _setup(self):
+        suffix = uuid4().hex[:8]
+        self.organizer = factories.UserFactory(email=f"copy-org-{suffix}@example.com")
+        self.attendee = factories.UserFactory(email=f"copy-att-{suffix}@example.com")
+        self.email = self.attendee.email
+        service = CalendarService()
+        service.ensure_default_calendar(self.attendee)
+        self.calendar = service.create_calendar(self.organizer, name="Copy")
+        self.uid = f"copy-{uuid4()}"
+        self.start = (timezone.now() + timedelta(days=7)).replace(microsecond=0)
+
+    def _vevent(self, start, *extra):
+        return [
+            f"UID:{self.uid}",
+            "DTSTAMP:20260101T000000Z",
+            f"DTSTART:{_fmt(start)}",
+            f"DTEND:{_fmt(start + timedelta(hours=1))}",
+            "SUMMARY:Copy",
+            f"ORGANIZER:mailto:{self.organizer.email}",
+            f"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{self.email}",
+            *extra,
+        ]
+
+    def _organizer_put(self, *vevents):
+        response = CalDAVHTTPClient().request(
+            "PUT",
+            self.organizer,
+            f"{self.calendar}{self.uid}.ics",
+            data=_ics(*vevents).encode(),
+            content_type="text/calendar",
+        )
+        assert response.status_code in (201, 204)
+
+    def _attendee_copy(self):
+        ics, _, _ = CalDAVHTTPClient().find_event_by_uid(self.attendee, self.uid)
+        assert ics, "SabreDAV did not deliver the invitation to the attendee"
+        return ics
+
+    def _partstat(self, ics, recurrence_id=None):
+        for vevent in icalendar.Calendar.from_ical(ics).walk("VEVENT"):
+            rid = vevent.get("RECURRENCE-ID")
+            if (rid.dt if rid else None) == recurrence_id:
+                return vevent["ATTENDEE"].params.get("PARTSTAT")
+        raise AssertionError(f"No VEVENT for RECURRENCE-ID {recurrence_id}")
+
+    def _rsvp(self, answer="accepted"):
+        token = TimestampSigner(salt="rsvp").sign_object(
+            {
+                "u": self.uid,
+                "e": self.email,
+                "o": self.organizer.email,
+                "g": str(self.organizer.organization_id),
+                "a": answer,
+            }
+        )
+        request = RequestFactory(HTTP_ACCEPT_LANGUAGE="en").post(
+            "/rsvp/", {"token": token}
+        )
+        return RSVPConfirmView.as_view()(request)
+
+    def test_answer_changes_the_copy_of_the_attendee(self, replies):
+        self._organizer_put(self._vevent(self.start))
+        assert self._partstat(self._attendee_copy()) == "NEEDS-ACTION"
+
+        assert self._rsvp().status_code == 200
+
+        assert self._partstat(self._attendee_copy()) == "ACCEPTED"
+        assert [r["method"] for r in _queued(replies)] == ["REPLY"]
+
+    def test_answer_changes_the_copy_of_a_mailbox(self):
+        """The attendee is a mailbox. The copy in the mailbox calendar
+        changes."""
+        self.email = f"copy-mbx-{uuid4().hex[:8]}@example.com"
+        mailbox_url = _add_mailbox_calendar(self.attendee, self.email)
+        self._organizer_put(self._vevent(self.start))
+
+        assert self._rsvp().status_code == 200
+
+        client = CalendarService()._get_client(self.attendee)  # pylint: disable=protected-access
+        [copy] = [
+            e.data
+            for e in client.calendar(url=mailbox_url).events()
+            if f"UID:{self.uid}" in e.data
+        ]
+        assert self._partstat(copy) == "ACCEPTED"
+
+    def test_answer_leaves_a_copy_with_another_organizer(self):
+        """The copy of the attendee has another organizer than the RSVP. The
+        copy does not change."""
+        self._organizer_put(self._vevent(self.start))
+        self.organizer = factories.UserFactory(
+            email=f"copy-other-{uuid4().hex[:8]}@example.com"
+        )
+        self.calendar = CalendarService().create_calendar(self.organizer, name="Other")
+        self._organizer_put(
+            [
+                line.replace("RSVP=TRUE:", "RSVP=TRUE;SCHEDULE-AGENT=CLIENT:")
+                for line in self._vevent(self.start)
+            ]
+        )
+
+        assert self._rsvp().status_code == 200
+
+        assert self._partstat(self._attendee_copy()) == "NEEDS-ACTION"
+
+    def test_answer_for_one_occurrence_changes_this_occurrence(self):
+        occurrence = self.start + timedelta(days=1)
+        override = self._vevent(occurrence, f"RECURRENCE-ID:{_fmt(occurrence)}")
+        self._organizer_put(override)
+
+        assert self._rsvp("declined").status_code == 200
+
+        assert self._partstat(self._attendee_copy(), occurrence) == "DECLINED"
