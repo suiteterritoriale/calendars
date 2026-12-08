@@ -1,8 +1,9 @@
 # La Suite Contacts
 
-The attendee field of an event suggests people while the user types. The
-suggestions come from the contact search of django-lasuite
-(`lasuite.contact_search`).
+Calendars can use La Suite Contacts to suggest the attendees of an event.
+This is optional. By default, the attendee field suggests the users of the
+organization. The contact search of django-lasuite
+(`lasuite.contact_search`) selects the source of the suggestions.
 
 | Backend | Suggests | Shortest query |
 |---|---|---|
