@@ -4001,6 +4001,19 @@ class TestAdminShareeSharing:
         assert resp.status_code == 403
         assert _get_calendar_urls(owner) == owner_urls
 
+    def test_share_resource_keeps_freebusy_level(self):
+        """A DAV:share-resource request does not remove the "freebusy" level."""
+        org = factories.OrganizationFactory(external_id="admin-share-res-fb")
+        owner, owner_client, cal_path = _create_user_with_calendar(org, "owner-res-fb")
+        viewer, _, _ = _create_user_with_calendar(org, "viewer-res-fb")
+        cal_id = _get_cal_id(cal_path)
+        _share_and_find(owner_client, owner, cal_id, viewer, "freebusy")
+
+        resp = _share_resource(owner_client, owner.email, cal_id, viewer.email, "read")
+        assert resp.status_code in (200, 204)
+
+        _assert_share_level(owner_client, owner.email, cal_id, viewer.email, "freebusy")
+
     def test_share_resource_downgrade_removes_admin_level(self):
         """A DAV:share-resource request resets the "admin" level."""
         _, owner, owner_client, cal_id, admin, admin_client, admin_uri = self._setup(

@@ -9,8 +9,8 @@
  * Overrides createCalendarObject/updateCalendarObject to include audit
  * columns directly in the INSERT/UPDATE statement (single query).
  *
- * Also overrides updateInvites to protect the owner and to reset the
- * custom share level of each changed sharee.
+ * Also overrides updateInvites to protect the owner and to remove the
+ * "admin" level of each changed sharee.
  */
 
 namespace Calendars\SabreDav;
@@ -49,10 +49,12 @@ class AuditCalDAVBackend extends PDO
      * Refuse a sharee that is the owner. SabreDAV does not find the owner
      * in the sharees, so it adds the owner as a new sharee.
      *
-     * Reset the custom share level of each sharee that the request sets.
-     * The level gives rights, such as the share privilege of an "admin".
-     * After a CS:share request, ShareAccessPlugin sets the level from the
-     * request body. A DAV:share-resource request cannot carry a level.
+     * Remove the "admin" level of each sharee that the request sets. This
+     * level gives the share privilege. After a CS:share request,
+     * ShareAccessPlugin sets the level from the request body. A
+     * DAV:share-resource request cannot carry a level. The reset keeps
+     * "freebusy": if ShareAccessPlugin fails, the sharee keeps the most
+     * restricted level, not full read access.
      *
      * @param mixed $calendarId
      * @param \Sabre\DAV\Xml\Element\Sharee[] $sharees
@@ -81,7 +83,8 @@ class AuditCalDAVBackend extends PDO
 
         $reset = $this->pdo->prepare(
             'UPDATE ' . $this->calendarInstancesTableName
-            . ' SET share_access_level = NULL WHERE calendarid = ? AND share_href = ?'
+            . ' SET share_access_level = NULL'
+            . " WHERE calendarid = ? AND share_href = ? AND share_access_level = 'admin'"
         );
         foreach ($sharees as $sharee) {
             if ($sharee->access !== SharingPlugin::ACCESS_NOACCESS) {
