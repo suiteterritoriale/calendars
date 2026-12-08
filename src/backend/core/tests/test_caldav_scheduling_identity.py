@@ -744,3 +744,149 @@ class TestMoveChangesOrganizer:
         assert methods == ["REQUEST"] * 4 + ["CANCEL"]
         sequences = [_sequence(r) for r in to_external]
         assert sequences == sorted(set(sequences))
+
+
+ALARM = (
+    "BEGIN:VALARM\r\n"
+    "ACTION:DISPLAY\r\n"
+    "DESCRIPTION:Reminder\r\n"
+    "TRIGGER:-PT15M\r\n"
+    "END:VALARM\r\n"
+)
+
+
+def _copy(client, uid):
+    """Return the only event with the UID in the calendars of the client."""
+    [event] = [
+        e
+        for c in client.principal().calendars()
+        for e in c.events()
+        if f"UID:{uid}" in e.data
+    ]
+    return event
+
+
+def _put(client, url, ics):
+    resp = client.request(
+        str(url), "PUT", ics, {"Content-Type": "text/calendar; charset=utf-8"}
+    )
+    assert resp.status in (201, 204), resp.status
+
+
+def _unfold(data):
+    return data.replace("\r\n ", "").replace("\n ", "")
+
+
+@pytest.mark.django_db
+@pytest.mark.xdist_group("caldav")
+class TestLocalDelivery:
+    """Local delivery finds the event of the recipient.
+
+    A user and a mailbox can have the same address. A message for an event
+    that the user home holds goes to this home. A new invitation goes to the
+    mailbox.
+    """
+
+    def test_reply_goes_to_the_user_calendar_of_the_organizer(self):
+        """The meeting is in the user calendar. The reply of the guest goes
+        there, not to the mailbox with the same address."""
+        organizer = factories.UserFactory(email=f"both-{secrets.token_hex(4)}@{DOMAIN}")
+        _add_mailbox_calendar(organizer, organizer.email)
+        guest = factories.UserFactory(email=f"guest-{secrets.token_hex(4)}@{DOMAIN}")
+        service = CalendarService()
+        personal_url = service._calendar_url(
+            service.create_calendar(organizer, name="Personal")
+        )
+        service.create_calendar(guest, name="Personal")
+        organizer_client = service._get_client(organizer)
+        guest_client = service._get_client(guest)
+        uid = f"local-{secrets.token_hex(6)}"
+
+        organizer_client.calendar(url=personal_url).save_event(
+            _event(uid, organizer.email, guest.email)
+        )
+        copy = _copy(guest_client, uid)
+        _put(
+            guest_client,
+            copy.url,
+            _unfold(copy.data).replace("PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED"),
+        )
+
+        [event] = _events(organizer_client, personal_url, uid)
+        accepted = rf"ATTENDEE;PARTSTAT=ACCEPTED[^:]*:mailto:{re.escape(guest.email)}"
+        assert re.search(accepted, _unfold(event))
+
+    def test_update_and_cancel_go_to_the_copy_in_the_user_calendar(self):
+        """The copy came before the mailbox. No second copy goes into the
+        mailbox calendar."""
+        organizer = factories.UserFactory(email=f"org-{secrets.token_hex(4)}@{DOMAIN}")
+        guest = factories.UserFactory(email=f"both-{secrets.token_hex(4)}@{DOMAIN}")
+        service = CalendarService()
+        organizer_url = service._calendar_url(
+            service.create_calendar(organizer, name="Personal")
+        )
+        service.create_calendar(guest, name="Personal")
+        organizer_client = service._get_client(organizer)
+        guest_client = service._get_client(guest)
+        uid = f"local-{secrets.token_hex(6)}"
+
+        event = organizer_client.calendar(url=organizer_url).save_event(
+            _event(uid, organizer.email, guest.email)
+        )
+        _copy(guest_client, uid)
+        mailbox_url = _add_mailbox_calendar(guest, guest.email)
+
+        _put(
+            organizer_client,
+            event.url,
+            _event(uid, organizer.email, guest.email).replace(
+                "SUMMARY:Identity test", "SUMMARY:Moved\r\nSEQUENCE:1"
+            ),
+        )
+        assert "SUMMARY:Moved" in _copy(guest_client, uid).data
+        assert not _events(guest_client, mailbox_url, uid)
+
+        organizer_client.request(str(event.url), "DELETE")
+        assert "STATUS:CANCELLED" in _copy(guest_client, uid).data
+        assert not _events(guest_client, mailbox_url, uid)
+
+    def test_update_keeps_the_alarm_of_the_mailbox_copy(self):
+        """The mailbox adds an alarm to its copy. An update from the
+        organizer keeps it."""
+        member = factories.UserFactory(email=f"member-{secrets.token_hex(4)}@{DOMAIN}")
+        mailbox = f"mailbox-{secrets.token_hex(4)}@{DOMAIN}"
+        mailbox_url = _add_mailbox_calendar(member, mailbox)
+        organizer = factories.UserFactory(email=f"org-{secrets.token_hex(4)}@{DOMAIN}")
+        service = CalendarService()
+        organizer_url = service._calendar_url(
+            service.create_calendar(organizer, name="Personal")
+        )
+        organizer_client = service._get_client(organizer)
+        member_client = service._get_client(member)
+        uid = f"local-{secrets.token_hex(6)}"
+
+        event = organizer_client.calendar(url=organizer_url).save_event(
+            _event(uid, organizer.email, mailbox)
+        )
+        [delivered] = [
+            e
+            for e in member_client.calendar(url=mailbox_url).events()
+            if f"UID:{uid}" in e.data
+        ]
+        _put(
+            member_client,
+            delivered.url,
+            _unfold(delivered.data).replace("END:VEVENT", f"{ALARM}END:VEVENT"),
+        )
+
+        _put(
+            organizer_client,
+            event.url,
+            _event(uid, organizer.email, mailbox).replace(
+                "SUMMARY:Identity test", "SUMMARY:Moved\r\nSEQUENCE:1"
+            ),
+        )
+
+        [copy] = _events(member_client, mailbox_url, uid)
+        assert "SUMMARY:Moved" in copy
+        assert "TRIGGER:-PT15M" in copy

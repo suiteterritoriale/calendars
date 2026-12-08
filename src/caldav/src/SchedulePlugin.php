@@ -31,6 +31,7 @@ use Sabre\CalDAV\ICalendarObject;
 use Sabre\CalDAV\Schedule\ISchedulingObject;
 use Sabre\CalDAV\Schedule\Plugin;
 use Sabre\DAV\Exception\Forbidden;
+use Sabre\DAV\Exception\NotFound;
 use Sabre\DAV\INode;
 use Sabre\DAV\Server;
 use Sabre\HTTP\RequestInterface;
@@ -68,10 +69,12 @@ class SchedulePlugin extends Plugin
      * A significant change sends an email update to the attendees. The
      * changes that SabreDAV treats as significant by default stay
      * significant. The app keeps the visio link in URL.
+     *
+     * An update from the organizer keeps the alarms of the attendee copy.
      */
     protected function createITipBroker(): Broker
     {
-        $broker = parent::createITipBroker();
+        $broker = new AlarmKeepingBroker();
         array_push($broker->significantChangeProperties, 'SUMMARY', 'LOCATION', 'DESCRIPTION', 'URL');
         return $broker;
     }
@@ -99,13 +102,16 @@ class SchedulePlugin extends Plugin
     }
 
     /**
-     * Delivers a message to a mailbox before a user with the same address.
+     * Delivers a message to the home that holds the event.
      *
-     * The users collection creates an empty user principal for an unknown
-     * address, so the lookup stops there. That principal has no calendar,
-     * and the event goes into no calendar. Here the mailbox collection is
-     * searched first, so the event goes into the mailbox calendar. Sharing
-     * keeps the usual order.
+     * A user and a mailbox can have the same address. SabreDAV takes the
+     * first principal with the address, and looks for the event in its home
+     * only. The users collection also gives an empty principal for an
+     * unknown address, and that principal has no calendar.
+     *
+     * When only the user home holds the event, the usual order applies.
+     * Else the mailboxes come first, so a new invitation goes into the
+     * mailbox calendar. Sharing keeps the usual order.
      */
     public function scheduleLocalDelivery(ITip\Message $iTipMessage)
     {
@@ -116,13 +122,54 @@ class SchedulePlugin extends Plugin
         }
 
         $collections = $aclPlugin->principalCollectionSet;
-        $aclPlugin->principalCollectionSet = array_values(array_unique(
-            ['principals/mailboxes', ...$collections]
-        ));
+        $mailboxFirst = array_values(array_unique(['principals/mailboxes', ...$collections]));
+        $order = !$this->holdsEvent($mailboxFirst, $iTipMessage) && $this->holdsEvent($collections, $iTipMessage)
+            ? $collections
+            : $mailboxFirst;
+
+        $aclPlugin->principalCollectionSet = $order;
         try {
             parent::scheduleLocalDelivery($iTipMessage);
         } finally {
             $aclPlugin->principalCollectionSet = $collections;
+        }
+    }
+
+    /**
+     * Tells if the home of the recipient holds the event, when the lookup
+     * searches the principal collections in this order.
+     */
+    private function holdsEvent(array $collections, ITip\Message $iTipMessage): bool
+    {
+        $aclPlugin = $this->server->getPlugin('acl');
+        $saved = $aclPlugin->principalCollectionSet;
+        $aclPlugin->principalCollectionSet = $collections;
+        try {
+            $principalUri = $aclPlugin->getPrincipalByUri($iTipMessage->recipient);
+        } finally {
+            $aclPlugin->principalCollectionSet = $saved;
+        }
+        if (!$principalUri) {
+            return false;
+        }
+
+        // As in SabreDAV, the ACL check of the properties does not apply.
+        $homeSet = '{urn:ietf:params:xml:ns:caldav}calendar-home-set';
+        $this->server->removeListener('propFind', [$aclPlugin, 'propFind']);
+        try {
+            $home = $this->server->getProperties($principalUri, [$homeSet])[$homeSet] ?? null;
+        } finally {
+            $this->server->on('propFind', [$aclPlugin, 'propFind'], 20);
+        }
+        if (!$home) {
+            return false;
+        }
+
+        try {
+            return (bool) $this->server->tree->getNodeForPath($home->getHref())
+                ->getCalendarObjectByUID($iTipMessage->uid);
+        } catch (NotFound) {
+            return false;
         }
     }
 
