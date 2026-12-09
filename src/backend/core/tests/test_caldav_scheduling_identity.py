@@ -816,6 +816,41 @@ class TestLocalDelivery:
         accepted = rf"ATTENDEE;PARTSTAT=ACCEPTED[^:]*:mailto:{re.escape(guest.email)}"
         assert re.search(accepted, _unfold(event))
 
+    def test_reply_prefers_the_user_calendar_when_both_hold_the_event(self):
+        """The mailbox calendar holds a duplicate of the meeting. The reply
+        of the guest goes to the meeting in the user calendar only."""
+        organizer = factories.UserFactory(email=f"both-{secrets.token_hex(4)}@{DOMAIN}")
+        mailbox_url = _add_mailbox_calendar(organizer, organizer.email)
+        guest = factories.UserFactory(email=f"guest-{secrets.token_hex(4)}@{DOMAIN}")
+        service = CalendarService()
+        personal_url = service._calendar_url(
+            service.create_calendar(organizer, name="Personal")
+        )
+        service.create_calendar(guest, name="Personal")
+        organizer_client = service._get_client(organizer)
+        guest_client = service._get_client(guest)
+        uid = f"local-{secrets.token_hex(6)}"
+
+        organizer_client.calendar(url=personal_url).save_event(
+            _event(uid, organizer.email, guest.email)
+        )
+        duplicate = _event(uid, organizer.email, guest.email).replace(
+            "RSVP=TRUE:", "RSVP=TRUE;SCHEDULE-AGENT=CLIENT:"
+        )
+        _put(organizer_client, f"{mailbox_url}{uid}.ics", duplicate)
+        copy = _copy(guest_client, uid)
+        _put(
+            guest_client,
+            copy.url,
+            _unfold(copy.data).replace("PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED"),
+        )
+
+        accepted = rf"ATTENDEE;PARTSTAT=ACCEPTED[^:]*:mailto:{re.escape(guest.email)}"
+        [meeting] = _events(organizer_client, personal_url, uid)
+        assert re.search(accepted, _unfold(meeting))
+        [stale] = _events(organizer_client, mailbox_url, uid)
+        assert "PARTSTAT=NEEDS-ACTION" in _unfold(stale)
+
     def test_update_and_cancel_go_to_the_copy_in_the_user_calendar(self):
         """The copy came before the mailbox. No second copy goes into the
         mailbox calendar."""
@@ -852,7 +887,7 @@ class TestLocalDelivery:
 
     def test_update_keeps_the_alarm_of_the_mailbox_copy(self):
         """The mailbox adds an alarm to its copy. An update from the
-        organizer keeps it."""
+        organizer with its own alarm does not replace it."""
         member = factories.UserFactory(email=f"member-{secrets.token_hex(4)}@{DOMAIN}")
         mailbox = f"mailbox-{secrets.token_hex(4)}@{DOMAIN}"
         mailbox_url = _add_mailbox_calendar(member, mailbox)
@@ -882,11 +917,12 @@ class TestLocalDelivery:
         _put(
             organizer_client,
             event.url,
-            _event(uid, organizer.email, mailbox).replace(
-                "SUMMARY:Identity test", "SUMMARY:Moved\r\nSEQUENCE:1"
-            ),
+            _event(uid, organizer.email, mailbox)
+            .replace("SUMMARY:Identity test", "SUMMARY:Moved\r\nSEQUENCE:1")
+            .replace("END:VEVENT", f"{ALARM.replace('-PT15M', '-PT5M')}END:VEVENT"),
         )
 
         [copy] = _events(member_client, mailbox_url, uid)
         assert "SUMMARY:Moved" in copy
         assert "TRIGGER:-PT15M" in copy
+        assert "TRIGGER:-PT5M" not in copy

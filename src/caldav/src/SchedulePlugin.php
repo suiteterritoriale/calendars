@@ -109,9 +109,11 @@ class SchedulePlugin extends Plugin
      * only. The users collection also gives an empty principal for an
      * unknown address, and that principal has no calendar.
      *
-     * When only the user home holds the event, the usual order applies.
-     * Else the mailboxes come first, so a new invitation goes into the
-     * mailbox calendar. Sharing keeps the usual order.
+     * When the home of the usual order holds the event, the usual order
+     * applies. This is also true when the mailbox home holds the event too:
+     * the user home was there first, so its copy is the reference. Else the
+     * mailboxes come first, so a new invitation goes into the mailbox
+     * calendar. Sharing keeps the usual order.
      */
     public function scheduleLocalDelivery(ITip\Message $iTipMessage)
     {
@@ -123,9 +125,7 @@ class SchedulePlugin extends Plugin
 
         $collections = $aclPlugin->principalCollectionSet;
         $mailboxFirst = array_values(array_unique(['principals/mailboxes', ...$collections]));
-        $order = !$this->holdsEvent($mailboxFirst, $iTipMessage) && $this->holdsEvent($collections, $iTipMessage)
-            ? $collections
-            : $mailboxFirst;
+        $order = $this->holdsEvent($collections, $iTipMessage) ? $collections : $mailboxFirst;
 
         $aclPlugin->principalCollectionSet = $order;
         try {

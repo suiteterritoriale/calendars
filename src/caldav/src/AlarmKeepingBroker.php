@@ -3,9 +3,10 @@
  * iTIP broker that keeps the alarms of an attendee copy.
  *
  * An update from the organizer replaces all the components of the copy, so
- * the alarms that the attendee added go away. This broker puts them back in
- * each event of the update that has no alarm. The events match by
- * RECURRENCE-ID.
+ * the alarms of the attendee go away. This broker gives each event of the
+ * update the alarms of the matching event of the copy, also when the copy
+ * has no alarm. The events match by RECURRENCE-ID. A new occurrence takes
+ * the alarms of the master of the copy.
  */
 
 namespace Calendars\SabreDav;
@@ -28,13 +29,20 @@ class AlarmKeepingBroker extends Broker
         }
 
         $result = parent::processMessageRequest($itipMessage, $existingObject);
+        if (!$alarms) {
+            return $result;
+        }
 
         foreach ($result->select('VEVENT') as $vevent) {
-            if (isset($vevent->VALARM)) {
+            $kept = $alarms[$this->recurrenceKey($vevent)] ?? $alarms[''] ?? null;
+            if (null === $kept) {
                 continue;
             }
-            foreach ($alarms[$this->recurrenceKey($vevent)] ?? [] as $alarm) {
-                $vevent->add($alarm);
+            foreach ($vevent->select('VALARM') as $alarm) {
+                $vevent->remove($alarm);
+            }
+            foreach ($kept as $alarm) {
+                $vevent->add(clone $alarm);
             }
         }
         return $result;
