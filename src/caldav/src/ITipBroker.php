@@ -1,0 +1,67 @@
+<?php
+/**
+ * iTIP broker of the app.
+ *
+ * A change to SUMMARY, LOCATION, DESCRIPTION or URL is also significant.
+ * A significant change can send an email update to the attendees. The
+ * changes that SabreDAV treats as significant by default stay significant.
+ * The app keeps the visio link in URL.
+ *
+ * An update from the organizer replaces all the components of the attendee
+ * copy, so the alarms of the attendee go away. This broker gives each event
+ * of the update the alarms of the matching event of the copy, also when the
+ * copy has no alarm. The events match by the instant of RECURRENCE-ID. A new
+ * occurrence takes the alarms of the master of the copy, if the copy has a
+ * master.
+ */
+
+namespace Calendars\SabreDav;
+
+use Sabre\VObject\Component\VCalendar;
+use Sabre\VObject\Component\VEvent;
+use Sabre\VObject\ITip\Broker;
+use Sabre\VObject\ITip\Message;
+
+class ITipBroker extends Broker
+{
+    public function __construct()
+    {
+        array_push($this->significantChangeProperties, 'SUMMARY', 'LOCATION', 'DESCRIPTION', 'URL');
+    }
+
+    protected function processMessageRequest(Message $itipMessage, ?VCalendar $existingObject = null)
+    {
+        $alarms = [];
+        foreach ($existingObject?->select('VEVENT') ?? [] as $vevent) {
+            $alarms[$this->recurrenceKey($vevent)] = array_map(
+                fn ($alarm) => clone $alarm,
+                $vevent->select('VALARM')
+            );
+        }
+
+        $result = parent::processMessageRequest($itipMessage, $existingObject);
+        if (!$alarms) {
+            return $result;
+        }
+
+        foreach ($result->select('VEVENT') as $vevent) {
+            $kept = $alarms[$this->recurrenceKey($vevent)] ?? $alarms[''] ?? null;
+            if (null === $kept) {
+                continue;
+            }
+            $vevent->remove('VALARM');
+            foreach ($kept as $alarm) {
+                $vevent->add(clone $alarm);
+            }
+        }
+        return $result;
+    }
+
+    private function recurrenceKey(VEvent $vevent): string
+    {
+        if (!isset($vevent->{'RECURRENCE-ID'})) {
+            return '';
+        }
+        return $vevent->{'RECURRENCE-ID'}->getDateTime()->format('U');
+    }
+}
