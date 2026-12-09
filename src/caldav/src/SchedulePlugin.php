@@ -90,22 +90,21 @@ class SchedulePlugin extends Plugin
     }
 
     /**
-     * Delivers an iTIP message to the user home or to the mailbox home.
+     * Overrides SabreDAV to deliver to a mailbox home.
      *
-     * A user and a mailbox can have the same address. SabreDAV searches the
-     * principal collections in order and takes the first principal with the
-     * address. Then it looks for the event in the home of this principal
-     * only. The order of the collections thus selects the home.
+     * SabreDAV takes the first principal with the recipient address, and
+     * looks for the event in the home of this principal only. The users
+     * collection comes first. It gives a principal for any address, also
+     * for an address that is not a user, and this principal has no
+     * calendar. Thus SabreDAV never delivers to a mailbox. Also, a user and
+     * a mailbox can have the same address.
      *
+     * This override puts the mailboxes first for this delivery only, except
+     * when the user home holds the event:
      * - If the user home holds the event, it gets the message, also when
      *   the mailbox home holds the event too.
      * - Else the mailbox home gets the message. Thus a new invitation goes
      *   into the mailbox calendar.
-     *
-     * The users collection gives a principal for any address, also for an
-     * address that is not a user. This principal has no calendar, so the
-     * mailboxes must come first to get the mailbox home. The change of
-     * order applies to this delivery only.
      */
     public function scheduleLocalDelivery(ITip\Message $iTipMessage)
     {
