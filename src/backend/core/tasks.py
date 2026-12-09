@@ -82,7 +82,7 @@ def _retry_when_not_sent(retries, exception):
 @register_task(
     queue="default",
     retry_when=_retry_when_not_sent,
-    min_backoff=60_000,
+    min_backoff=30_000,
     store_results=False,
 )
 def send_invitation_task(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-positional-arguments
