@@ -82,7 +82,7 @@ if [ "$TABLES_EXIST" -gt "0" ]; then
     for migration in "$MIGRATIONS_DIR"/*.sql; do
       if [ -f "$migration" ]; then
         echo "Running migration: $(basename "$migration")"
-        psql -f "$migration"
+        psql -v ON_ERROR_STOP=1 -f "$migration"
       fi
     done
     echo "Migrations complete."

@@ -112,15 +112,18 @@ class PrincipalBackend extends BasePDO
      */
     public function findByUri($uri, $principalPrefix)
     {
-        $result = parent::findByUri($uri, $principalPrefix);
+        if (!str_starts_with($uri, 'mailto:')) {
+            return parent::findByUri($uri, $principalPrefix);
+        }
+        $email = substr($uri, 7);
+        if ($email === '') {
+            return null;
+        }
+
+        $result = $this->findByEmail($email, $principalPrefix);
         if ($result) {
             return $result;
         }
-
-        if (!str_starts_with($uri, 'mailto:')) {
-            return null;
-        }
-        $email = substr($uri, 7);
 
         // Before falling through to auto-create, check whether this
         // email already belongs to a principal in ANY collection. If
@@ -138,8 +141,46 @@ class PrincipalBackend extends BasePDO
             return null;
         }
 
-        $principal = $this->ensurePrincipal($email);
+        // A user principal path is always in lowercase. The login uses
+        // the lowercase email, so a path in another case makes a second
+        // principal that the user never sees. strtolower changes only
+        // A-Z, as the backend does.
+        $principal = $this->ensurePrincipal(strtolower($email));
         return $principal['uri'] ?? null;
+    }
+
+    /**
+     * Return the path of the first principal of the collection with the
+     * given email.
+     *
+     * The parent compares with SQL lower(), which maps some non-ASCII
+     * letters onto ASCII (U+212A KELVIN SIGN gives k). This comparison
+     * lowercases only A-Z.
+     */
+    private function findByEmail(string $email, string $principalPrefix): ?string
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT uri FROM ' . $this->tableName
+            . ' WHERE ' . self::asciiLowerSql('email') . ' = ' . self::asciiLowerSql('?')
+            . ' ORDER BY id'
+        );
+        $stmt->execute([$email]);
+
+        while ($uri = $stmt->fetchColumn()) {
+            [$prefix] = \Sabre\Uri\split($uri);
+            if ($prefix === $principalPrefix) {
+                return $uri;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Return an SQL expression that lowercases only A-Z in $expression.
+     */
+    private static function asciiLowerSql(string $expression): string
+    {
+        return "translate($expression, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')";
     }
 
     /**
@@ -153,7 +194,7 @@ class PrincipalBackend extends BasePDO
         try {
             $stmt = $this->pdo->prepare(
                 'SELECT 1 FROM ' . $this->tableName
-                . ' WHERE lower(email) = lower(?)'
+                . ' WHERE ' . self::asciiLowerSql('email') . ' = ' . self::asciiLowerSql('?')
                 . ' AND uri NOT LIKE \'principals/mailboxes/%\''
                 . ' LIMIT 1'
             );
