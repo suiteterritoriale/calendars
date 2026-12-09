@@ -62,21 +62,9 @@ class SchedulePlugin extends Plugin
         $server->on('afterMove', [$this, 'afterMove']);
     }
 
-    /**
-     * Returns a broker that also treats a change to SUMMARY, LOCATION,
-     * DESCRIPTION or URL as significant.
-     *
-     * A significant change sends an email update to the attendees. The
-     * changes that SabreDAV treats as significant by default stay
-     * significant. The app keeps the visio link in URL.
-     *
-     * An update from the organizer keeps the alarms of the attendee copy.
-     */
     protected function createITipBroker(): Broker
     {
-        $broker = new AlarmKeepingBroker();
-        array_push($broker->significantChangeProperties, 'SUMMARY', 'LOCATION', 'DESCRIPTION', 'URL');
-        return $broker;
+        return new ITipBroker();
     }
 
     public function calendarObjectChange(RequestInterface $request, ResponseInterface $response, VCalendar $vCal, $calendarPath, &$modified, $isNew)
