@@ -43,6 +43,14 @@ describe("unanswered invitation class", () => {
     expect(classesFor(icsEvent, "box@example.com")).toBeUndefined();
   });
 
+  it("does not mark a cancelled event", () => {
+    const icsEvent = {
+      ...event([{ email: "box@example.com", partstat: "NEEDS-ACTION" }]),
+      status: "CANCELLED" as const,
+    };
+    expect(classesFor(icsEvent, "box@example.com")).toBeUndefined();
+  });
+
   it("does not mark an event that the identity organizes", () => {
     const icsEvent = event(
       [{ email: "guest@example.com", partstat: "NEEDS-ACTION" }],
