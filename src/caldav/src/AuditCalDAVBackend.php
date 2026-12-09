@@ -55,11 +55,15 @@ class AuditCalDAVBackend extends PDO
      * the sharee that sends the request. That instance has the personal
      * name and color of the sharee, and the same request can remove it.
      *
-     * Write the shares and the levels in one transaction. A CS:share
-     * request carries a level for each sharee (see ShareRequest). A
-     * DAV:share-resource request carries no level: then only the "admin"
-     * level is removed, because it gives the share privilege. The
-     * "freebusy" level stays, because it is the most restricted level.
+     * Accept only the read, read-write and no-access states. The other
+     * states give the rights of the owner.
+     *
+     * Write the shares and the levels in one transaction. A level must
+     * agree with the access: "freebusy" with read, "admin" with
+     * read-write. A CS:share request carries a level for each sharee (see
+     * LeveledSharee). Another request carries no level. Then a read
+     * access keeps "freebusy", the most restricted level, and a
+     * read-write access removes the level.
      *
      * @param mixed $calendarId
      * @param \Sabre\DAV\Xml\Element\Sharee[] $sharees
@@ -69,6 +73,16 @@ class AuditCalDAVBackend extends PDO
         if (!is_array($calendarId)) {
             parent::updateInvites($calendarId, $sharees);
             return;
+        }
+
+        foreach ($sharees as $sharee) {
+            if (!in_array($sharee->access, [
+                SharingPlugin::ACCESS_READ,
+                SharingPlugin::ACCESS_READWRITE,
+                SharingPlugin::ACCESS_NOACCESS,
+            ], true)) {
+                throw new Forbidden('A sharee can only get the read or read-write access.');
+            }
         }
 
         $stmt = $this->pdo->prepare(
@@ -126,16 +140,32 @@ class AuditCalDAVBackend extends PDO
             if ($sharee->access === SharingPlugin::ACCESS_NOACCESS) {
                 continue;
             }
-            if (array_key_exists(ShareAccessPlugin::SHARE_ACCESS_PROP, $sharee->properties)) {
+            if ($sharee instanceof LeveledSharee) {
                 $set->execute([
-                    $sharee->properties[ShareAccessPlugin::SHARE_ACCESS_PROP],
+                    self::levelForAccess($sharee->shareLevel, $sharee->access),
                     $calendarId,
                     $sharee->href,
                 ]);
-            } else {
+            } elseif ($sharee->access === SharingPlugin::ACCESS_READ) {
                 $removeAdmin->execute([$calendarId, $sharee->href]);
+            } else {
+                $set->execute([null, $calendarId, $sharee->href]);
             }
         }
+    }
+
+    /**
+     * Return the level if it agrees with the access, else null.
+     */
+    private static function levelForAccess(?string $level, int $access): ?string
+    {
+        if ($level === 'freebusy' && $access === SharingPlugin::ACCESS_READ) {
+            return $level;
+        }
+        if ($level === 'admin' && $access === SharingPlugin::ACCESS_READWRITE) {
+            return $level;
+        }
+        return null;
     }
 
     /**

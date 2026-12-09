@@ -2,10 +2,9 @@
 /**
  * ShareRequest - CS:share request body that also reads LS:share-access.
  *
- * Each sharee of a CS:set gets the share access level in its properties,
- * under ShareAccessPlugin::SHARE_ACCESS_PROP. The value is "freebusy",
- * "admin" or null. AuditCalDAVBackend::updateInvites stores it in the same
- * transaction as the share.
+ * Each CS:set gives a LeveledSharee with the share access level.
+ * AuditCalDAVBackend::updateInvites stores it in the same transaction as
+ * the share.
  */
 
 namespace Calendars\SabreDav;
@@ -41,11 +40,11 @@ class ShareRequest extends Share
                 continue;
             }
 
-            $properties = [ShareAccessPlugin::SHARE_ACCESS_PROP => self::level($value)];
+            $properties = [];
             if (isset($value[$cs . 'common-name'])) {
                 $properties['{DAV:}displayname'] = $value[$cs . 'common-name'];
             }
-            $sharees[] = new Sharee([
+            $sharee = new LeveledSharee([
                 'href' => $value['{DAV:}href'],
                 'properties' => $properties,
                 'access' => array_key_exists($cs . 'read-write', $value)
@@ -53,6 +52,8 @@ class ShareRequest extends Share
                     : SharingPlugin::ACCESS_READ,
                 'comment' => $value[$cs . 'summary'] ?? null,
             ]);
+            $sharee->shareLevel = self::level($value);
+            $sharees[] = $sharee;
         }
 
         return new self($sharees);

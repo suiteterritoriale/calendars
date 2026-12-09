@@ -4082,6 +4082,79 @@ class TestAdminShareeSharing:
         _assert_share_level(owner_client, owner.email, cal_id, reader.email, "read")
         assert _read_share_level(owner_client, owner.email, cal_id, admin.email) is None
 
+    @pytest.mark.parametrize("access", ["shared-owner", "not-shared"])
+    def test_share_resource_cannot_give_owner_access(self, access):
+        """No sharee can get an access state of the owner."""
+        org, owner, owner_client, cal_id, admin, admin_client, admin_uri = self._setup(
+            f"res-{access}"
+        )
+        third, _, _ = _create_user_with_calendar(org, f"third-res-{access}")
+        third_urls = _get_calendar_urls(third)
+
+        resp = _share_resource(
+            admin_client, admin.email, admin_uri, third.email, access
+        )
+
+        assert resp.status_code == 403
+        assert _get_calendar_urls(third) == third_urls
+        assert _read_share_level(owner_client, owner.email, cal_id, third.email) is None
+
+    def test_share_resource_prop_cannot_set_the_level(self):
+        """LS:share-access in a DAV:share-resource prop sets no level."""
+        org, owner, owner_client, cal_id, _, _, _ = self._setup("res-prop")
+        editor, editor_client, _ = _create_user_with_calendar(org, "editor-res-prop")
+        uris_before = set(_home_listing(editor_client, editor.email))
+        body = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<D:share-resource xmlns:D="DAV:"'
+            ' xmlns:LS="http://lasuite.numerique.gouv.fr/ns/">'
+            f"<D:sharee><D:href>mailto:{editor.email}</D:href>"
+            "<D:prop><LS:share-access>admin</LS:share-access></D:prop>"
+            "<D:share-access><D:read-write/></D:share-access></D:sharee>"
+            "</D:share-resource>"
+        )
+
+        resp = owner_client.generic(
+            "POST",
+            f"/caldav/calendars/users/{owner.email}/{cal_id}/",
+            data=body,
+            content_type="application/davsharing+xml",
+        )
+        assert resp.status_code in (200, 204)
+
+        _assert_share_level(
+            owner_client, owner.email, cal_id, editor.email, "read-write"
+        )
+        new_uris = set(_home_listing(editor_client, editor.email)) - uris_before
+        assert len(new_uris) == 1
+        editor_uri = new_uris.pop()
+        assert "share" not in _privileges(editor_client, editor.email, editor_uri)
+
+    def test_share_resource_write_access_removes_freebusy(self):
+        """A read-write DAV:share-resource request removes "freebusy"."""
+        org = factories.OrganizationFactory(external_id="admin-share-res-fbw")
+        owner, owner_client, cal_path = _create_user_with_calendar(org, "owner-fbw")
+        viewer, viewer_client, _ = _create_user_with_calendar(org, "viewer-fbw")
+        cal_id = _get_cal_id(cal_path)
+        _put_event(owner_client, owner.email, cal_id, "fbw-event", "Board meeting")
+        viewer_uri = _instance_uri(
+            _share_and_find(owner_client, owner, cal_id, viewer, "freebusy")
+        )
+
+        resp = _share_resource(
+            owner_client, owner.email, cal_id, viewer.email, "read-write"
+        )
+        assert resp.status_code in (200, 204)
+
+        _assert_share_level(
+            owner_client, owner.email, cal_id, viewer.email, "read-write"
+        )
+        resp = _get_event(viewer_client, viewer.email, viewer_uri, "fbw-event")
+        assert resp.status_code == 200
+        assert "Board meeting" in resp.content.decode()
+        resp = _put_event(viewer_client, viewer.email, viewer_uri, "fbw-new")
+        assert resp.status_code == 201
+
     def test_admin_with_plus_in_email_sets_the_level(self):
         """An "admin" sharee with a "+" in the email sets a level."""
         org = factories.OrganizationFactory(external_id="admin-share-plus")
