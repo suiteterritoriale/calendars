@@ -110,7 +110,7 @@ dependencies = [
     { name = "djangorestframework" },
     { name = "djangorestframework-api-key" },
     { name = "dramatiq", extra = ["redis"] },
-    { name = "dramatiq-crontab", extra = ["redis", "sentry"] },
+    { name = "dramatiq-crontab", extra = ["sentry"] },
     { name = "drf-spectacular" },
     { name = "drf-standardized-errors" },
     { name = "factory-boy" },
@@ -170,7 +170,7 @@ requires-dist = [
     { name = "djangorestframework", specifier = "==3.18.3" },
     { name = "djangorestframework-api-key", specifier = "==3.1.0" },
     { name = "dramatiq", extras = ["redis"], specifier = "==2.2.1" },
-    { name = "dramatiq-crontab", extras = ["redis", "sentry"], specifier = "==1.1.1" },
+    { name = "dramatiq-crontab", extras = ["sentry"], specifier = "==1.1.1" },
     { name = "drf-spectacular", specifier = "==0.29.0" },
     { name = "drf-spectacular-sidecar", marker = "extra == 'dev'", specifier = "==2025.12.1" },
     { name = "drf-standardized-errors", specifier = "==0.15.0" },
@@ -664,9 +664,6 @@ wheels = [
 ]
 
 [package.optional-dependencies]
-redis = [
-    { name = "redis" },
-]
 sentry = [
     { name = "sentry-sdk" },
 ]
