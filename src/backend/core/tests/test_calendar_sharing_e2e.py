@@ -4030,6 +4030,58 @@ class TestAdminShareeSharing:
         )
         assert "share" not in _privileges(admin_client, admin.email, admin_uri)
 
+    def test_new_share_copies_the_owner_instance(self):
+        """A share from an "admin" sharee does not copy its personal name."""
+        org, owner, owner_client, cal_id, admin, admin_client, admin_uri = self._setup(
+            "copy"
+        )
+        reader, _, _ = _create_user_with_calendar(org, "reader-copy")
+        body = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop>'
+            "<D:displayname>Personal name</D:displayname>"
+            "</D:prop></D:set></D:propertyupdate>"
+        )
+        resp = admin_client.generic(
+            "PROPPATCH",
+            f"/caldav/calendars/users/{admin.email}/{admin_uri}/",
+            data=body,
+            content_type="application/xml",
+        )
+        assert _proppatch_status(resp) == 200
+
+        reader_cal = _share_and_find(admin_client, admin, admin_uri, reader, "read")
+
+        assert reader_cal.get_display_name() == "owner-copy's Calendar"
+        _assert_share_level(owner_client, owner.email, cal_id, reader.email, "read")
+
+    def test_admin_leaves_and_adds_a_sharee_in_one_request(self):
+        """An "admin" sharee removes itself and adds a sharee in one request."""
+        org, owner, owner_client, cal_id, admin, admin_client, admin_uri = self._setup(
+            "leave"
+        )
+        reader, _, _ = _create_user_with_calendar(org, "reader-leave")
+        urls_before = _get_calendar_urls(reader)
+        body = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<CS:share xmlns:D="DAV:" xmlns:CS="http://calendarserver.org/ns/">'
+            f"<CS:remove><D:href>mailto:{admin.email}</D:href></CS:remove>"
+            f"<CS:set><D:href>mailto:{reader.email}</D:href><CS:read/></CS:set>"
+            "</CS:share>"
+        )
+
+        resp = admin_client.generic(
+            "POST",
+            f"/caldav/calendars/users/{admin.email}/{admin_uri}/",
+            data=body,
+            content_type="application/xml",
+        )
+        assert resp.status_code in (200, 204)
+
+        assert len(_get_calendar_urls(reader) - urls_before) == 1
+        _assert_share_level(owner_client, owner.email, cal_id, reader.email, "read")
+        assert _read_share_level(owner_client, owner.email, cal_id, admin.email) is None
+
     def test_admin_with_plus_in_email_sets_the_level(self):
         """An "admin" sharee with a "+" in the email sets a level."""
         org = factories.OrganizationFactory(external_id="admin-share-plus")

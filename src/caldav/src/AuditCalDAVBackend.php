@@ -51,6 +51,10 @@ class AuditCalDAVBackend extends PDO
      * the owner is allowed: SabreDAV sends it to unshare all, and the
      * parent does not remove the owner instance.
      *
+     * Copy a new share from the owner instance, not from the instance of
+     * the sharee that sends the request. That instance has the personal
+     * name and color of the sharee, and the same request can remove it.
+     *
      * Write the shares and the levels in one transaction. A CS:share
      * request carries a level for each sharee (see ShareRequest). A
      * DAV:share-resource request carries no level: then only the "admin"
@@ -67,7 +71,16 @@ class AuditCalDAVBackend extends PDO
             return;
         }
 
-        $this->refuseOwner($calendarId[0], $sharees);
+        $stmt = $this->pdo->prepare(
+            'SELECT id, principaluri FROM ' . $this->calendarInstancesTableName
+            . ' WHERE calendarid = ? AND access = ?'
+        );
+        $stmt->execute([$calendarId[0], SharingPlugin::ACCESS_SHAREDOWNER]);
+        $owner = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($owner) {
+            $this->refuseOwner($owner['principaluri'], $sharees);
+            $calendarId = [$calendarId[0], (int) $owner['id']];
+        }
 
         $this->pdo->beginTransaction();
         try {
@@ -83,18 +96,8 @@ class AuditCalDAVBackend extends PDO
     /**
      * @param \Sabre\DAV\Xml\Element\Sharee[] $sharees
      */
-    private function refuseOwner($calendarId, array $sharees): void
+    private function refuseOwner(string $ownerPrincipal, array $sharees): void
     {
-        $stmt = $this->pdo->prepare(
-            'SELECT principaluri FROM ' . $this->calendarInstancesTableName
-            . ' WHERE calendarid = ? AND access = ?'
-        );
-        $stmt->execute([$calendarId, SharingPlugin::ACCESS_SHAREDOWNER]);
-        $ownerPrincipal = $stmt->fetchColumn();
-        if (!is_string($ownerPrincipal)) {
-            return;
-        }
-
         foreach ($sharees as $sharee) {
             if ($sharee->access !== SharingPlugin::ACCESS_NOACCESS
                 && is_string($sharee->principal)
