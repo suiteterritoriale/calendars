@@ -107,10 +107,13 @@ without the `is_sync_managed` flag). When a Messages share targets the
 same user and calendar as a manual share, the sync takes over that
 share: it sets the access and the `is_sync_managed` flag.
 
-**Recurring background sync**: schedule `sync_all_mailbox_acls` via cron
-(or call the management command periodically). It iterates users with
-an email and resyncs their mailbox shares. With `--enqueue`, the
-management command sends this task to the worker and exits.
+**Recurring background sync**: the worker sends `sync_all_mailbox_acls`
+every 15 minutes. It iterates users with an email and resyncs their
+mailbox shares. Each worker runs a scheduler process, but a Redis lock
+lets only one of them send the task. The lock uses the broker Redis,
+or `DRAMATIQ_CRONTAB_REDIS_URL` when it is set. Start a worker with
+`--no-scheduler` to keep it out of the scheduling. With `--enqueue`,
+the management command sends this task to the worker and exits.
 
 **Sync commands**:
 
