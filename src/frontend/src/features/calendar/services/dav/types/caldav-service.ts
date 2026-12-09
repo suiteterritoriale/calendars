@@ -52,7 +52,7 @@ export type CalDavCalendar = {
   ownerType?: string;
   /**
    * Email of the owner principal, from the ``CS:invite/CS:organizer``
-   * href. It is not set when the calendar has no sharees.
+   * href. It is not set when no organizer href can be parsed.
    */
   ownerEmail?: string;
   /**
@@ -89,8 +89,8 @@ export type CalDavCalendar = {
   /** The user cannot add or change events in the calendar. */
   readOnly?: boolean;
   /**
-   * The user has the ``{DAV:}share`` privilege on the calendar: the
-   * user can change who has access to it.
+   * The server gives the user the ``{DAV:}share`` privilege on the
+   * calendar. The server can still refuse a share request.
    */
   canShare?: boolean;
   resourcetype?: string[];
