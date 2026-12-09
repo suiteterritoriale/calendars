@@ -116,7 +116,11 @@ Attendee clicks Accept / Maybe / Decline link in the email.
 2. `POST /rsvp/` checks the token signature (salt="rsvp")
 3. The view calls `POST /internal-api/rsvp/` on SabreDAV. SabreDAV
    sets the attendee's `PARTSTAT` to ACCEPTED, TENTATIVE or DECLINED
-4. If the `PARTSTAT` changes, SabreDAV returns the REPLY in its
+   in the event of the organizer. It also updates at most one existing
+   copy per attendee principal, and only the VEVENT with the UID, the
+   organizer and the RECURRENCE-ID of the RSVP. A copy that does not
+   match stays as it is
+4. If the `PARTSTAT` changes, SabreDAV can return a REPLY in its
    response. The view queues the reply email to the organizer with
    `send_invitation_task`
 5. The view renders a confirmation page
