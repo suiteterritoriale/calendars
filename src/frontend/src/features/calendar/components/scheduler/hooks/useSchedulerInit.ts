@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 import type { MutableRefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { useAuth } from "@/features/auth/Auth";
 import {
   createCalendar,
   destroyCalendar,
@@ -84,7 +85,10 @@ export const useSchedulerInit = ({
   onEventsLoaded,
 }: UseSchedulerInitProps) => {
   const { t, i18n } = useTranslation();
+  const { user } = useAuth();
   const { locale, firstDayOfWeek, formatDayHeader } = useCalendarLocale();
+  const userEmailRef = useRef(user?.email);
+  userEmailRef.current = user?.email;
 
   // Capture initial scroll time only once on first render
   const initialScrollTimeRef = useRef<string>(getCurrentTimeString());
@@ -300,6 +304,7 @@ export const useSchedulerInit = ({
 
                 return adapter.toEventCalendarEvents(enrichedData as typeof result.data, {
                   calendarColors,
+                  identity: calendar.mailboxEmail ?? userEmailRef.current,
                 });
               });
 

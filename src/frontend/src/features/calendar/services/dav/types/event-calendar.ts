@@ -419,6 +419,11 @@ export type CalDavToEventCalendarOptions = {
   extendedPropsExtractor?: (event: unknown) => Record<string, unknown>;
   /** Map calendar URLs to colors */
   calendarColors?: Map<string, string>;
+  /**
+   * Address that the calendar answers for: the mailbox of a mailbox
+   * calendar, else the user.
+   */
+  identity?: string;
 };
 
 export type EventCalendarToCalDavOptions = {
