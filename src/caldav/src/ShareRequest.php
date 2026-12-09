@@ -60,12 +60,12 @@ class ShareRequest extends Share
     }
 
     /**
-     * Return the level of a CS:set. A missing, empty or unknown level
-     * gives null.
+     * Return the trimmed LS:share-access text of a CS:set. A missing or
+     * empty level gives null.
      */
     private static function level(array $set): ?string
     {
         $level = trim((string) ($set[ShareAccessPlugin::SHARE_ACCESS_PROP] ?? ''));
-        return in_array($level, ShareAccessPlugin::ALLOWED_LEVELS, true) ? $level : null;
+        return $level === '' ? null : $level;
     }
 }

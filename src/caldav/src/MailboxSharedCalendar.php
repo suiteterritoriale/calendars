@@ -6,9 +6,10 @@
  * read-only shares via standard CS:share. ReshareableCalendar gives
  * them the {DAV:}share privilege.
  *
- * Security: MailboxPlugin.restrictSharing() still enforces that only
- * read-only shares are allowed on MAILBOX calendars via CalDAV. Write
- * access must come through the Messages ACL sync (internal API).
+ * Security: MailboxPlugin::restrictSharing() allows only read-only
+ * shares in a CS:share request on a MAILBOX calendar. It does not check
+ * the DAV:share-resource format. Write access must come through the
+ * Messages ACL sync (internal API).
  */
 
 namespace Calendars\SabreDav;

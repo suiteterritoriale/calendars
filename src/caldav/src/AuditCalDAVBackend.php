@@ -46,10 +46,12 @@ class AuditCalDAVBackend extends PDO
     /**
      * Update the sharees of a calendar and their share access levels.
      *
-     * Refuse a sharee that is the owner. SabreDAV does not find the owner
-     * in the sharees, so it adds the owner as a new sharee. A removal of
-     * the owner is allowed: SabreDAV sends it to unshare all, and the
-     * parent does not remove the owner instance.
+     * Refuse a change to the access of the owner principal. SabreDAV
+     * finds an existing sharee by its href. The owner has its principal
+     * URI as href, so a share with the owner email adds a new instance.
+     * A removal of the owner is allowed: the legacy "unshare all"
+     * PROPPATCH sends it, and the parent does not remove the owner
+     * instance.
      *
      * Copy a new share from the owner instance, not from the instance of
      * the sharee that sends the request. That instance has the personal
@@ -155,7 +157,9 @@ class AuditCalDAVBackend extends PDO
     }
 
     /**
-     * Return the level if it agrees with the access, else null.
+     * Return the level to store for a sharee. Only "freebusy" with read and
+     * "admin" with read-write are valid. Any other level gives null, so
+     * the column never holds an unknown value.
      */
     private static function levelForAccess(?string $level, int $access): ?string
     {

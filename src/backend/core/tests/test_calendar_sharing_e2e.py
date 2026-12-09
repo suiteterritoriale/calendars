@@ -70,10 +70,9 @@ def _share_calendar_via_caldav(owner_client, owner, cal_id, sharee_email, privil
       sabre/dav has no ``<CS:admin/>`` element and silently demotes
       anything other than ``<CS:read-write/>`` to read.
     - The actual logical level is carried by an ``<LS:share-access>``
-      marker. The element is ALWAYS emitted (empty for plain
-      ``read``/``read-write``) so the backend can reset any prior
-      override — without that, a sharee being moved off ``freebusy``
-      would stay pinned to it forever.
+      marker. The helper always sends it, as the frontend does. It is
+      empty for plain ``read``/``read-write``. On a ``CS:set``, a missing
+      or empty level also removes the level.
     """
     privilege_xml = {
         "freebusy": "<CS:read/>",
@@ -3751,9 +3750,8 @@ class TestInternalApiCreateMailboxCalendar:
 class TestShareeWithoutShareRightCannotReshare:
     """A sharee without the "admin" level cannot change the shares.
 
-    A sharee cannot post a CS:share on the calendar of the owner. The
-    ShareAccessPlugin::afterPost guard also refuses the share level write
-    for a principal that does not own the calendar home.
+    An editor of a user calendar does not have the {DAV:}share privilege.
+    The editor cannot share the calendar again.
     """
 
     def test_readwrite_sharee_cannot_reshare_to_third_party(self):
@@ -4002,7 +4000,7 @@ class TestAdminShareeSharing:
         assert _get_calendar_urls(owner) == owner_urls
 
     def test_share_resource_keeps_freebusy_level(self):
-        """A DAV:share-resource request does not remove the "freebusy" level."""
+        """A DAV:share-resource read update keeps the "freebusy" level."""
         org = factories.OrganizationFactory(external_id="admin-share-res-fb")
         owner, owner_client, cal_path = _create_user_with_calendar(org, "owner-res-fb")
         viewer, _, _ = _create_user_with_calendar(org, "viewer-res-fb")

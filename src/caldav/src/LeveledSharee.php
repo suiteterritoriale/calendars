@@ -2,7 +2,8 @@
 /**
  * LeveledSharee - a CS:share sharee with its share access level.
  *
- * Only ShareRequest creates it. The level is "freebusy", "admin" or null.
+ * Only ShareRequest creates it. The level is the LS:share-access text of
+ * the request, or null. AuditCalDAVBackend decides which level it stores.
  * A sharee from another request format has no level, even if a client
  * puts LS:share-access in its properties.
  */
