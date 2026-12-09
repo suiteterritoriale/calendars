@@ -339,9 +339,26 @@ export class EventCalendarAdapter {
       title: icsEvent.summary ?? "",
       backgroundColor,
       textColor,
+      ...(this.isUnanswered(extendedProps, opts.identity) && { classNames: ["ec-unanswered"] }),
       editable: true,
       extendedProps,
     };
+  }
+
+  /**
+   * Tell if the identity is an attendee that did not answer yet. A missing
+   * PARTSTAT means NEEDS-ACTION. The organizer has nothing to answer, and
+   * nobody answers a cancelled event.
+   */
+  private isUnanswered(
+    event: Pick<CalDavExtendedProps, "organizer" | "attendees" | "status">,
+    identity?: string,
+  ): boolean {
+    if (!identity || event.status === "CANCELLED") return false;
+    const me = identity.toLowerCase();
+    if (event.organizer?.email.toLowerCase() === me) return false;
+    const attendee = event.attendees?.find((att) => att.email.toLowerCase() === me);
+    return !!attendee && (attendee.status ?? "NEEDS-ACTION") === "NEEDS-ACTION";
   }
 
   /**
