@@ -787,34 +787,25 @@ class TestLocalDelivery:
     mailbox.
     """
 
-    def test_reply_goes_to_the_user_calendar_of_the_organizer(self):
-        """The meeting is in the user calendar. The reply of the guest goes
-        there, not to the mailbox with the same address."""
-        organizer = factories.UserFactory(email=f"both-{secrets.token_hex(4)}@{DOMAIN}")
-        _add_mailbox_calendar(organizer, organizer.email)
-        guest = factories.UserFactory(email=f"guest-{secrets.token_hex(4)}@{DOMAIN}")
+    def test_invitation_goes_into_the_mailbox_calendar(self):
+        """An invitation to a mailbox address goes into the mailbox
+        calendar."""
+        member = factories.UserFactory(email=f"member-{secrets.token_hex(4)}@{DOMAIN}")
+        mailbox = f"mailbox-{secrets.token_hex(4)}@{DOMAIN}"
+        mailbox_url = _add_mailbox_calendar(member, mailbox)
+        organizer = factories.UserFactory(email=f"org-{secrets.token_hex(4)}@{DOMAIN}")
         service = CalendarService()
-        personal_url = service._calendar_url(
+        organizer_url = service._calendar_url(
             service.create_calendar(organizer, name="Personal")
         )
-        service.create_calendar(guest, name="Personal")
-        organizer_client = service._get_client(organizer)
-        guest_client = service._get_client(guest)
         uid = f"local-{secrets.token_hex(6)}"
 
-        organizer_client.calendar(url=personal_url).save_event(
-            _event(uid, organizer.email, guest.email)
-        )
-        copy = _copy(guest_client, uid)
-        _put(
-            guest_client,
-            copy.url,
-            _unfold(copy.data).replace("PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED"),
+        service._get_client(organizer).calendar(url=organizer_url).save_event(
+            _event(uid, organizer.email, mailbox)
         )
 
-        [event] = _events(organizer_client, personal_url, uid)
-        accepted = rf"ATTENDEE;PARTSTAT=ACCEPTED[^:]*:mailto:{re.escape(guest.email)}"
-        assert re.search(accepted, _unfold(event))
+        [copy] = _events(service._get_client(member), mailbox_url, uid)
+        assert f"mailto:{mailbox}" in _unfold(copy)
 
     def test_reply_prefers_the_user_calendar_when_both_hold_the_event(self):
         """The mailbox calendar holds a duplicate of the meeting. The reply
