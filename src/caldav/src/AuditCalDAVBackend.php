@@ -9,8 +9,8 @@
  * Overrides createCalendarObject/updateCalendarObject to include audit
  * columns directly in the INSERT/UPDATE statement (single query).
  *
- * Also overrides updateInvites to protect the owner and to remove the
- * "admin" level of each changed sharee.
+ * Also overrides updateInvites to protect the owner and to store the
+ * share access level of each sharee.
  */
 
 namespace Calendars\SabreDav;
@@ -44,17 +44,18 @@ class AuditCalDAVBackend extends PDO
     }
 
     /**
-     * Update the sharees of a calendar.
+     * Update the sharees of a calendar and their share access levels.
      *
      * Refuse a sharee that is the owner. SabreDAV does not find the owner
-     * in the sharees, so it adds the owner as a new sharee.
+     * in the sharees, so it adds the owner as a new sharee. A removal of
+     * the owner is allowed: SabreDAV sends it to unshare all, and the
+     * parent does not remove the owner instance.
      *
-     * Remove the "admin" level of each sharee that the request sets. This
-     * level gives the share privilege. After a CS:share request,
-     * ShareAccessPlugin sets the level from the request body. A
-     * DAV:share-resource request cannot carry a level. The reset keeps
-     * "freebusy": if ShareAccessPlugin fails, the sharee keeps the most
-     * restricted level, not full read access.
+     * Write the shares and the levels in one transaction. A CS:share
+     * request carries a level for each sharee (see ShareRequest). A
+     * DAV:share-resource request carries no level: then only the "admin"
+     * level is removed, because it gives the share privilege. The
+     * "freebusy" level stays, because it is the most restricted level.
      *
      * @param mixed $calendarId
      * @param \Sabre\DAV\Xml\Element\Sharee[] $sharees
@@ -66,29 +67,70 @@ class AuditCalDAVBackend extends PDO
             return;
         }
 
+        $this->refuseOwner($calendarId[0], $sharees);
+
+        $this->pdo->beginTransaction();
+        try {
+            parent::updateInvites($calendarId, $sharees);
+            $this->updateShareLevels($calendarId[0], $sharees);
+            $this->pdo->commit();
+        } catch (\Throwable $e) {
+            $this->pdo->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * @param \Sabre\DAV\Xml\Element\Sharee[] $sharees
+     */
+    private function refuseOwner($calendarId, array $sharees): void
+    {
         $stmt = $this->pdo->prepare(
             'SELECT principaluri FROM ' . $this->calendarInstancesTableName
             . ' WHERE calendarid = ? AND access = ?'
         );
-        $stmt->execute([$calendarId[0], SharingPlugin::ACCESS_SHAREDOWNER]);
+        $stmt->execute([$calendarId, SharingPlugin::ACCESS_SHAREDOWNER]);
         $ownerPrincipal = $stmt->fetchColumn();
+        if (!is_string($ownerPrincipal)) {
+            return;
+        }
+
         foreach ($sharees as $sharee) {
-            if (is_string($ownerPrincipal) && is_string($sharee->principal)
+            if ($sharee->access !== SharingPlugin::ACCESS_NOACCESS
+                && is_string($sharee->principal)
                 && strcasecmp(trim($sharee->principal, '/'), trim($ownerPrincipal, '/')) === 0) {
                 throw new Forbidden('The access of the calendar owner cannot change.');
             }
         }
+    }
 
-        parent::updateInvites($calendarId, $sharees);
-
-        $reset = $this->pdo->prepare(
-            'UPDATE ' . $this->calendarInstancesTableName
-            . ' SET share_access_level = NULL'
+    /**
+     * @param \Sabre\DAV\Xml\Element\Sharee[] $sharees
+     */
+    private function updateShareLevels($calendarId, array $sharees): void
+    {
+        $table = $this->calendarInstancesTableName;
+        $set = $this->pdo->prepare(
+            'UPDATE ' . $table . ' SET share_access_level = ?'
+            . ' WHERE calendarid = ? AND share_href = ?'
+        );
+        $removeAdmin = $this->pdo->prepare(
+            'UPDATE ' . $table . ' SET share_access_level = NULL'
             . " WHERE calendarid = ? AND share_href = ? AND share_access_level = 'admin'"
         );
+
         foreach ($sharees as $sharee) {
-            if ($sharee->access !== SharingPlugin::ACCESS_NOACCESS) {
-                $reset->execute([$calendarId[0], $sharee->href]);
+            if ($sharee->access === SharingPlugin::ACCESS_NOACCESS) {
+                continue;
+            }
+            if (array_key_exists(ShareAccessPlugin::SHARE_ACCESS_PROP, $sharee->properties)) {
+                $set->execute([
+                    $sharee->properties[ShareAccessPlugin::SHARE_ACCESS_PROP],
+                    $calendarId,
+                    $sharee->href,
+                ]);
+            } else {
+                $removeAdmin->execute([$calendarId, $sharee->href]);
             }
         }
     }

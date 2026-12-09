@@ -22,7 +22,8 @@
  *   PROPFIND response on the shared calendar instance:
  *     <LS:share-access>freebusy</LS:share-access>
  *
- * Storage: calendarinstances.share_access_level column.
+ * Storage: calendarinstances.share_access_level column. ShareRequest reads
+ * the level and AuditCalDAVBackend::updateInvites stores it with the share.
  *
  * This deliberately avoids CS:summary (a human-readable field in the
  * CalendarServer spec) to keep the standard protocol clean and prevent
@@ -89,9 +90,6 @@ class ShareAccessPlugin extends ServerPlugin
     /** @var Server */
     protected $server;
 
-    /** @var string|null Cached POST body for afterPost */
-    private $postBody = null;
-
     public function __construct(\PDO $pdo)
     {
         $this->pdo = $pdo;
@@ -105,8 +103,9 @@ class ShareAccessPlugin extends ServerPlugin
     public function initialize(Server $server)
     {
         $this->server = $server;
-        $server->on('beforeMethod:POST', [$this, 'cachePostBody'], 50);
-        $server->on('afterMethod:POST', [$this, 'afterPost'], 200);
+        // CalDAV\SharingPlugin registers its own parser first. This one
+        // also reads LS:share-access.
+        $server->xml->elementMap['{http://calendarserver.org/ns/}share'] = ShareRequest::class;
         $server->on('propFind', [$this, 'propFindShareAccess'], 200);
         $server->on('propFind', [$this, 'propFindShareAccessMap'], 200);
         $server->on('propFind', [$this, 'propFindOwnerType'], 200);
@@ -134,133 +133,6 @@ class ShareAccessPlugin extends ServerPlugin
             $propPatch->handle($prop, function () {
                 return 403;
             });
-        }
-    }
-
-    public function cachePostBody($request, $response)
-    {
-        $this->postBody = $request->getBodyAsString();
-        $request->setBody($this->postBody);
-    }
-
-    /**
-     * After a CS:share POST, reconcile LS:share-access for every sharee
-     * mentioned in the request body.
-     *
-     * Critically this runs even when the body has NO ``LS:share-access``
-     * elements: a sharee may be transitioning from ``freebusy`` (or any
-     * other custom level) back to a regular CS:read share, in which
-     * case we must clear the previously-stored level — otherwise the
-     * stale row pins the sharee at ``freebusy`` forever and the
-     * frontend reads it back at the wrong level.
-     *
-     * Uses SabreDAV's XML parser (same as CalDAV\SharingPlugin) to parse
-     * the CS:share body. The LS:share-access element is captured as part
-     * of the KeyValue parsing of each CS:set block.
-     */
-    public function afterPost($request, $response)
-    {
-        $body = $this->postBody ?? '';
-        // Cheap pre-filter: only CS:share bodies are interesting. Other
-        // POSTs (ICS imports, MKCALENDAR followups, …) reach this hook
-        // too and we don't want to parse them.
-        if (!$body || strpos($body, ':share') === false) {
-            return;
-        }
-
-        $path = $request->getPath();
-        $parts = explode('/', trim($path, '/'));
-        if (count($parts) < 4) return;
-
-        $homeEmail = urldecode($parts[2]);
-        $calendarUri = $parts[3];
-        $homePrincipal = 'principals/users/' . $homeEmail;
-
-        // Authorization guard: the principal must post on a calendar of its
-        // own home. The owner posts on the owner instance. A sharee with the
-        // {DAV:}share privilege ("admin" or mailbox sharee) posts on its own
-        // sharee instance. The principal must also have {DAV:}share.
-        // SabreDAV already checks it, but this hook writes to the DB from
-        // the request body, so it must not depend on the plugin order.
-        $aclPlugin = $this->server->getPlugin('acl');
-        $currentPrincipal = $aclPlugin ? $aclPlugin->getCurrentUserPrincipal() : null;
-        if (!is_string($currentPrincipal)
-            || strtolower(rtrim($currentPrincipal, '/'))
-                !== strtolower(rtrim($homePrincipal, '/'))) {
-            error_log(
-                "[ShareAccessPlugin] Refusing share_access_level write: "
-                . "principal " . var_export($currentPrincipal, true)
-                . " does not own the calendar home " . $homePrincipal
-            );
-            return;
-        }
-        if (!$aclPlugin->checkPrivileges($path, '{DAV:}share', \Sabre\DAVACL\Plugin::R_PARENT, false)) {
-            error_log(
-                "[ShareAccessPlugin] Refusing share_access_level write: "
-                . "no {DAV:}share privilege on " . $path
-            );
-            return;
-        }
-
-        try {
-            // Parse with a fresh XML service (not the server's, which has
-            // element maps that transform CS:share into a Share object).
-            // Using KeyValue for CS:set gives us all child elements by
-            // Clark notation, including our custom LS:share-access.
-            $xml = new \Sabre\Xml\Service();
-            $cs = '{http://calendarserver.org/ns/}';
-            $xml->elementMap[$cs . 'share'] = function (\Sabre\Xml\Reader $reader) use ($cs) {
-                return $reader->parseGetElements([
-                    $cs . 'set' => \Sabre\Xml\Element\KeyValue::class,
-                ]);
-            };
-            $result = $xml->parse($body);
-
-            if (!is_array($result)) return;
-
-            // Resolve calendarid once for the path. The same statement
-            // is reused inside the loop with the right param shape.
-            $update = $this->pdo->prepare(
-                'UPDATE calendarinstances SET share_access_level = ? '
-                . 'WHERE share_href = ? AND calendarid = ('
-                . '  SELECT calendarid FROM calendarinstances '
-                . '  WHERE principaluri = ? AND uri = ?'
-                . ')'
-            );
-
-            foreach ($result as $elem) {
-                if ($elem['name'] !== $cs . 'set' || !is_array($elem['value'])) {
-                    continue;
-                }
-
-                $setValues = $elem['value'];
-                $href = $setValues['{DAV:}href'] ?? null;
-                if (!$href) {
-                    continue;
-                }
-                $rawLevel = $setValues[self::SHARE_ACCESS_PROP] ?? null;
-                $level = ($rawLevel !== null) ? trim($rawLevel) : null;
-                if ($level === '') {
-                    $level = null;
-                }
-                // Coerce anything outside the allowlist to NULL. The
-                // privacy plugin only acts on ``'freebusy'`` and the
-                // frontend only badges ``'freebusy'`` / ``'admin'`` —
-                // any other value is meaningless today and storing it
-                // would create a future-bug primitive.
-                if ($level !== null && !in_array($level, self::ALLOWED_LEVELS, true)) {
-                    error_log(
-                        "[ShareAccessPlugin] Coercing unknown share_access_level "
-                        . "to NULL: " . $level
-                    );
-                    $level = null;
-                }
-                // Bind NULL when there's no override → resets the
-                // column for sharees being moved off freebusy/admin.
-                $update->execute([$level, $href, $homePrincipal, $calendarUri]);
-            }
-        } catch (\Exception $e) {
-            error_log("[ShareAccessPlugin] Failed to save access level: " . $e->getMessage());
         }
     }
 

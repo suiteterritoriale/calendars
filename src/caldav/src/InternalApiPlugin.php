@@ -1073,7 +1073,7 @@ class InternalApiPlugin extends ServerPlugin
                 $ph = implode(',', array_fill(0, count($ownerPrincipals), '?'));
                 // INVARIANT: sync-managed rows must only ever land under
                 // a MAILBOX-owned calendar. ``MailboxPlugin::restrictSharing``
-                // and ``ShareAccessPlugin::afterPost`` rely on this — if a
+                // and ``AuditCalDAVBackend::updateInvites`` rely on this — if a
                 // sync-managed row existed on an INDIVIDUAL calendar, manual
                 // CS:share/CS:remove ops would silently overwrite it. We
                 // enforce the invariant at the source by JOINing on the

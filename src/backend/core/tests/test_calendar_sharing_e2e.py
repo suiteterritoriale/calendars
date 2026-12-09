@@ -71,9 +71,9 @@ def _share_calendar_via_caldav(owner_client, owner, cal_id, sharee_email, privil
       anything other than ``<CS:read-write/>`` to read.
     - The actual logical level is carried by an ``<LS:share-access>``
       marker. The element is ALWAYS emitted (empty for plain
-      ``read``/``read-write``) so the backend's ``afterPost`` hook can
-      reset any prior override — without that, a sharee being moved
-      off ``freebusy`` would stay pinned to it forever.
+      ``read``/``read-write``) so the backend can reset any prior
+      override — without that, a sharee being moved off ``freebusy``
+      would stay pinned to it forever.
     """
     privilege_xml = {
         "freebusy": "<CS:read/>",
@@ -3953,8 +3953,8 @@ class TestAdminShareeSharing:
             admin_client, admin, admin_uri, owner.email, "read"
         )
         assert resp.status_code == 403
-        resp = _unshare_calendar(admin_client, admin, admin_uri, owner.email)
-        assert resp.status_code == 403
+        # A removal of the owner does not change the owner instance.
+        _unshare_calendar(admin_client, admin, admin_uri, owner.email)
 
         assert _get_calendar_urls(owner) == owner_urls
         assert "share" in _privileges(owner_client, owner.email, cal_id)
@@ -4029,6 +4029,84 @@ class TestAdminShareeSharing:
             owner_client, owner.email, cal_id, admin.email, "read-write"
         )
         assert "share" not in _privileges(admin_client, admin.email, admin_uri)
+
+    def test_admin_with_plus_in_email_sets_the_level(self):
+        """An "admin" sharee with a "+" in the email sets a level."""
+        org = factories.OrganizationFactory(external_id="admin-share-plus")
+        owner, owner_client, cal_path = _create_user_with_calendar(org, "owner-plus")
+        third, _, _ = _create_user_with_calendar(org, "third-plus")
+        cal_id = _get_cal_id(cal_path)
+        # The CalDAV Python library cannot create a calendar for this email,
+        # so the proxy gives the URI of the shared instance.
+        admin = factories.UserFactory(
+            email="admin+work-plus@share-test.com", organization=org
+        )
+        admin_client = APIClient()
+        admin_client.force_login(admin)
+        resp = _share_calendar_via_caldav(
+            owner_client, owner, cal_id, admin.email, "admin"
+        )
+        assert resp.status_code in (200, 204)
+        listing = _home_listing(admin_client, admin.email)
+        assert len(listing) == 1
+        admin_uri = next(iter(listing))
+
+        resp = _share_calendar_via_caldav(
+            admin_client, admin, admin_uri, third.email, "freebusy"
+        )
+        assert resp.status_code in (200, 204)
+
+        _assert_share_level(owner_client, owner.email, cal_id, third.email, "freebusy")
+
+    def test_cs_share_in_the_default_namespace_keeps_the_level(self):
+        """A CS:share body without a prefix keeps the "admin" level."""
+        _, owner, owner_client, cal_id, admin, _, _ = self._setup("nons")
+        body = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<share xmlns="http://calendarserver.org/ns/">'
+            f'<set><href xmlns="DAV:">mailto:{admin.email}</href>'
+            '<share-access xmlns="http://lasuite.numerique.gouv.fr/ns/">admin'
+            "</share-access><read-write/></set>"
+            "</share>"
+        )
+
+        resp = owner_client.generic(
+            "POST",
+            f"/caldav/calendars/users/{owner.email}/{cal_id}/",
+            data=body,
+            content_type="application/xml",
+        )
+        assert resp.status_code in (200, 204)
+
+        _assert_share_level(owner_client, owner.email, cal_id, admin.email, "admin")
+
+    def test_owner_unshares_all_with_resourcetype(self):
+        """The legacy PROPPATCH of DAV:resourcetype removes all the sharees."""
+        org, owner, owner_client, cal_id, admin, _, _ = self._setup("unall")
+        reader, _, _ = _create_user_with_calendar(org, "reader-unall")
+        _share_and_find(owner_client, owner, cal_id, reader, "read")
+        body = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<D:propertyupdate xmlns:D="DAV:"'
+            ' xmlns:C="urn:ietf:params:xml:ns:caldav">'
+            "<D:set><D:prop><D:resourcetype><D:collection/><C:calendar/>"
+            "</D:resourcetype></D:prop></D:set>"
+            "</D:propertyupdate>"
+        )
+
+        resp = owner_client.generic(
+            "PROPPATCH",
+            f"/caldav/calendars/users/{owner.email}/{cal_id}/",
+            data=body,
+            content_type="application/xml",
+        )
+        assert resp.status_code == 207
+        assert _proppatch_status(resp) == 200
+
+        assert _read_share_level(owner_client, owner.email, cal_id, admin.email) is None
+        assert (
+            _read_share_level(owner_client, owner.email, cal_id, reader.email) is None
+        )
 
 
 def _delete_calendar(client, user_email, cal_uri):
