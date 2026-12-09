@@ -420,8 +420,8 @@ export type CalDavToEventCalendarOptions = {
   /** Map calendar URLs to colors */
   calendarColors?: Map<string, string>;
   /**
-   * Address that the calendar answers for: the mailbox of a mailbox
-   * calendar, else the user.
+   * Address to look for in the attendees: the mailbox of a mailbox
+   * calendar, else the signed-in user.
    */
   identity?: string;
 };

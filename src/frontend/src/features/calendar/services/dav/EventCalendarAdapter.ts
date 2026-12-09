@@ -351,7 +351,7 @@ export class EventCalendarAdapter {
    * nobody answers a cancelled event.
    */
   private isUnanswered(
-    event: { organizer?: ExtendedOrganizer; attendees?: ExtendedAttendee[]; status?: string },
+    event: Pick<CalDavExtendedProps, "organizer" | "attendees" | "status">,
     identity?: string,
   ): boolean {
     if (!identity || event.status === "CANCELLED") return false;
