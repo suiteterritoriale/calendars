@@ -97,11 +97,11 @@ class SchedulePlugin extends Plugin
      * only. The users collection also gives an empty principal for an
      * unknown address, and that principal has no calendar.
      *
-     * When the home of the usual order holds the event, the usual order
-     * applies. This is also true when the mailbox home holds the event too:
-     * the user home was there first, so its copy is the reference. Else the
-     * mailboxes come first, so a new invitation goes into the mailbox
-     * calendar. Sharing keeps the usual order.
+     * When the home of the usual order holds the UID, the usual order
+     * applies. If both homes hold the UID, the user home wins. This keeps
+     * the routing of the existing events. Else the mailboxes come first, so
+     * a new invitation goes into the mailbox calendar. Sharing keeps the
+     * usual order.
      */
     public function scheduleLocalDelivery(ITip\Message $iTipMessage)
     {
@@ -112,10 +112,11 @@ class SchedulePlugin extends Plugin
         }
 
         $collections = $aclPlugin->principalCollectionSet;
-        $mailboxFirst = array_values(array_unique(['principals/mailboxes', ...$collections]));
-        $order = $this->holdsEvent($collections, $iTipMessage) ? $collections : $mailboxFirst;
-
-        $aclPlugin->principalCollectionSet = $order;
+        if (!$this->holdsEvent($iTipMessage)) {
+            $aclPlugin->principalCollectionSet = array_values(
+                array_unique(['principals/mailboxes', ...$collections])
+            );
+        }
         try {
             parent::scheduleLocalDelivery($iTipMessage);
         } finally {
@@ -124,24 +125,19 @@ class SchedulePlugin extends Plugin
     }
 
     /**
-     * Tells if the home of the recipient holds the event, when the lookup
-     * searches the principal collections in this order.
+     * Tells if the home of the recipient holds the UID. The lookup uses the
+     * current order of the principal collections.
      */
-    private function holdsEvent(array $collections, ITip\Message $iTipMessage): bool
+    private function holdsEvent(ITip\Message $iTipMessage): bool
     {
         $aclPlugin = $this->server->getPlugin('acl');
-        $saved = $aclPlugin->principalCollectionSet;
-        $aclPlugin->principalCollectionSet = $collections;
-        try {
-            $principalUri = $aclPlugin->getPrincipalByUri($iTipMessage->recipient);
-        } finally {
-            $aclPlugin->principalCollectionSet = $saved;
-        }
+        $principalUri = $aclPlugin->getPrincipalByUri($iTipMessage->recipient);
         if (!$principalUri) {
             return false;
         }
 
-        // As in SabreDAV, the ACL check of the properties does not apply.
+        // The ACL listener stops for the read of the home property only, as
+        // in SabreDAV. The delivery still checks the privileges on the inbox.
         $homeSet = '{urn:ietf:params:xml:ns:caldav}calendar-home-set';
         $this->server->removeListener('propFind', [$aclPlugin, 'propFind']);
         try {
