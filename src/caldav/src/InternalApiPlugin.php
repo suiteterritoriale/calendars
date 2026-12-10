@@ -1297,9 +1297,11 @@ class InternalApiPlugin extends ServerPlugin
             // mailbox can back several calendars (the second create
             // allocates a UUID URI) and Messages tracks access at the
             // mailbox level, not per calendar.
-            $mailboxEmails = array_unique(
+            // PDO needs consecutive keys for the ``?`` parameters.
+            // array_unique() keeps the keys of the first items.
+            $mailboxEmails = array_values(array_unique(
                 array_filter(array_column($shares, 'mailbox_email'))
-            );
+            ));
             $ownerCalendarsByMailbox = []; // mailbox_email → [row, ...]
             if ($mailboxEmails) {
                 $ownerPrincipals = array_map(
@@ -1333,10 +1335,10 @@ class InternalApiPlugin extends ServerPlugin
             }
 
             // 2. Collect all involved user emails
-            $allUserEmails = array_unique(array_merge(
+            $allUserEmails = array_values(array_unique(array_merge(
                 array_filter(array_column($shares, 'user_email')),
                 array_keys($fullSyncUsers)
-            ));
+            )));
             if (empty($allUserEmails)) {
                 $this->pdo->commit();
                 $response->setStatus(200);
