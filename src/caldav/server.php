@@ -367,7 +367,7 @@ $server->addPlugin(new FreeBusyOrgScopePlugin($pdo));
 
 // Add CalDAV scheduling support
 // See https://sabre.io/dav/scheduling/
-$schedulePlugin = new SchedulePlugin();
+$schedulePlugin = new SchedulePlugin($caldavBackend);
 $server->addPlugin($schedulePlugin);
 
 // Resource principal management: auto-scheduling + MKCALENDAR blocking
