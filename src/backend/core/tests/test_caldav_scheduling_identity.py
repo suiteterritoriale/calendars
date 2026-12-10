@@ -38,6 +38,7 @@ def _add_mailbox_calendar(user, mailbox_email):
         },
     )
     assert resp.status_code in (200, 201), resp.text
+    calendar_uri = resp.json()["calendar_uri"]
 
     dav = http.get_dav_client(user)
     before = {str(c.url) for c in dav.principal().calendars()}
@@ -50,7 +51,7 @@ def _add_mailbox_calendar(user, mailbox_email):
                 {
                     "user_email": user.email,
                     "mailbox_email": mailbox_email,
-                    "calendar_uri": "default",
+                    "calendar_uri": calendar_uri,
                     "privilege": "read-write",
                 }
             ],
