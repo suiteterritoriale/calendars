@@ -29,6 +29,7 @@ from django.utils import timezone
 
 import icalendar
 
+from core.contact_search import report_invitation_task
 from core.models import User
 from core.services.translation_service import TranslationService
 
@@ -570,7 +571,7 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
                         event.uid,
                     )
                     return False
-                return self._send_via_messages(
+                sent = self._send_via_messages(
                     mailbox_email=sender,
                     to_email=recipient,
                     subject=subject,
@@ -581,18 +582,23 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
                     event_uid=event.uid,
                     email_date=email_date,
                 )
-
-            return self._send_email(
-                from_email=sender,
-                to_email=recipient,
-                subject=subject,
-                text_body=text_body,
-                html_body=html_body,
-                ics_content=ics_content,
-                ics_method=method,
-                event_uid=event.uid,
-                email_date=email_date,
-            )
+            else:
+                sent = self._send_email(
+                    from_email=sender,
+                    to_email=recipient,
+                    subject=subject,
+                    text_body=text_body,
+                    html_body=html_body,
+                    ics_content=ics_content,
+                    ics_method=method,
+                    event_uid=event.uid,
+                    email_date=email_date,
+                )
+            # Only a first invitation counts. A mailbox can have the address
+            # of a user, so an invitation from a mailbox is reported too.
+            if sent and method == self.METHOD_REQUEST and not is_update:
+                self._report_invitation(sender, recipient)
+            return sent
 
         except InvitationNotSentError:
             raise
@@ -601,6 +607,20 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
                 "Failed to send calendar invitation to %s: %s", recipient, e
             )
             return False
+
+    @staticmethod
+    def _report_invitation(organizer_email, attendee_email):
+        """Queue the report of a sent invitation to La Suite Contacts.
+
+        The email is already sent, so a failure is logged, not raised. A
+        raise makes the task send the email again.
+        """
+        if not settings.CONTACTS_CHANNEL_ID or not settings.CONTACTS_CHANNEL_API_KEY:
+            return
+        try:
+            report_invitation_task.send(organizer_email, attendee_email)
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.exception("Failed to queue the report of an invitation")
 
     @staticmethod
     def _format_event_dates(event: "EventDetails", lang: str) -> tuple:
