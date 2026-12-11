@@ -50,6 +50,7 @@ import {
   parseInviteSharees,
   isReadOnlyShareAccess,
   parseInviteOrganizerEmail,
+  hasSharePrivilege,
   parseCalendarOrder,
   getCalendarUrlFromEventUrl,
   asResult,
@@ -244,15 +245,15 @@ export class CalDavService {
     // email and the sharee list both come back with the standard
     // calendar fetch — no second PROPFIND, no dependency on
     // useMailboxSync hydration.
-    const rawInvite = (props as Record<string, unknown> | undefined)?.invite;
-    const rawAccessMap =
-      (props as Record<string, unknown> | undefined)?.shareAccessMap ??
-      (props as Record<string, unknown> | undefined)?.["share-access-map"];
+    const rawInvite = props?.invite;
+    const rawAccessMap = props?.shareAccessMap ?? props?.["share-access-map"];
     const sharees = parseInviteSharees(rawInvite, rawAccessMap);
-    const mailboxEmail = ownerType === "MAILBOX" ? parseInviteOrganizerEmail(rawInvite) : undefined;
+    const ownerEmail = parseInviteOrganizerEmail(rawInvite);
+    const mailboxEmail = ownerType === "MAILBOX" ? ownerEmail : undefined;
     const syncManaged = props?.calendarSyncManaged === "true";
     const hidden = props?.calendarHidden === "true";
     const readOnly = isReadOnlyShareAccess(props?.shareAccess);
+    const canShare = hasSharePrivilege(props?.currentUserPrivilegeSet);
 
     const displayname = (props as Record<string, unknown> | undefined)?.displayname;
     const displayName =
@@ -270,10 +271,12 @@ export class CalDavService {
       order,
       includeInAvailability: !isTransparent,
       ownerType,
+      ownerEmail,
       mailboxEmail,
       syncManaged,
       hidden,
       readOnly,
+      canShare,
       sharees,
       ctag: (props as Record<string, string | undefined> | undefined)?.getctag,
       syncToken: (props as Record<string, string | undefined> | undefined)?.syncToken,

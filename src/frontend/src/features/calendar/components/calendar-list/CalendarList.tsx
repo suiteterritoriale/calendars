@@ -242,7 +242,9 @@ export const CalendarList = () => {
                     : undefined
                 }
                 onHide={handleHide}
-                onShare={isUsersCalendar(calendar) ? handleOpenShareModal : undefined}
+                onShare={
+                  isUsersCalendar(calendar) || calendar.canShare ? handleOpenShareModal : undefined
+                }
                 onImport={handleOpenImportModal}
                 onSubscription={handleOpenSubscriptionModal}
                 onMoveUp={idx > 0 ? handleMoveUp : undefined}

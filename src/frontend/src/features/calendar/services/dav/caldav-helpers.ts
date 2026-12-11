@@ -216,6 +216,17 @@ export function isReadOnlyShareAccess(shareAccess: unknown): boolean {
   return typeof shareAccess === "object" && shareAccess !== null && ShareAccess.READ in shareAccess;
 }
 
+/**
+ * Tells if a ``{DAV:}current-user-privilege-set`` value contains the
+ * ``{DAV:}share`` privilege.
+ */
+export function hasSharePrivilege(privilegeSet: unknown): boolean {
+  if (typeof privilegeSet !== "object" || privilegeSet === null) return false;
+  const raw = (privilegeSet as { privilege?: unknown }).privilege;
+  const privileges = Array.isArray(raw) ? raw : [raw];
+  return privileges.some((p) => typeof p === "object" && p !== null && "share" in p);
+}
+
 export type ShareeXmlParams = {
   href: string;
   displayName?: string;
@@ -353,6 +364,9 @@ export function buildCalendarQueryXml(params: CalendarQueryParams = {}): string 
  *
  * ``LS:calendar-hidden`` marks a calendar that the user hid (see
  * ``CalDavCalendar.hidden``).
+ *
+ * ``D:current-user-privilege-set`` tells if the user can share the
+ * calendar (see ``CalDavCalendar.canShare``).
  */
 export const CALENDAR_PROPS = {
   [`${NS.CALDAV}:calendar-description`]: {},
@@ -367,6 +381,7 @@ export const CALENDAR_PROPS = {
   [`${NS.CALDAV}:schedule-calendar-transp`]: {},
   [`${NS.CALENDAR_SERVER}:invite`]: {},
   [`${NS.DAV}:share-access`]: {},
+  [`${NS.DAV}:current-user-privilege-set`]: {},
   "LS:calendar-owner-type": {},
   "LS:share-access-map": {},
   "LS:calendar-sync-managed": {},
