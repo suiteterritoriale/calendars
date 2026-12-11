@@ -46,11 +46,12 @@ until pg_isready -q -h "$PGHOST" -p "$PGPORT" -U "$PGUSER"; do
   sleep 1
 done
 
-# Ensure the target database exists. Connect to the 'postgres' maintenance
-# DB and create PGDATABASE if missing. Safe to run repeatedly.
+# Ensure the target database exists. If PGDATABASE does not accept a
+# connection, connect to the 'postgres' maintenance DB and create it if
+# missing. Safe to run repeatedly.
 # shellcheck disable=SC2097,SC2098
 TARGET_DB="$PGDATABASE"
-if ! PGDATABASE=postgres psql -tAc \
+if ! psql -tAc "SELECT 1" >/dev/null 2>&1 && ! PGDATABASE=postgres psql -tAc \
     "SELECT 1 FROM pg_database WHERE datname = '${TARGET_DB//\'/\'\'}'" \
     | grep -q 1; then
   echo "Creating database ${TARGET_DB}..."
