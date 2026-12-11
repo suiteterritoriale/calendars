@@ -1545,6 +1545,30 @@ class TestResourceAutoSchedule:
             f"Body: {body[:1000]}"
         )
 
+    def test_resource_auto_accepts_booking_with_capitalized_email(self):
+        """A booking to the resource address in capitals reaches the resource."""
+        org = factories.OrganizationFactory(external_id="res-autosched-upper")
+        user, client, _ = _create_user_with_calendar(org, "user-resupper")
+
+        resource = ResourceService().create_resource(user, "Upper Room", "ROOM")
+        resource_id = resource["id"]
+        resource_email = resource.get("email", f"{resource_id}@resource.local")
+
+        ical = self._make_booking_ical(
+            "res-upper-booking", "Upper", user.email, resource_email.upper()
+        )
+        CalDAVHTTPClient().get_dav_client(user).principal().calendars()[0].save_event(
+            ical
+        )
+
+        report = self._report_resource_calendar(
+            client, resource_id, props="<D:getetag/><C:calendar-data/>"
+        )
+        assert report.status_code == HTTP_207_MULTI_STATUS
+        body = report.content.decode("utf-8", errors="ignore")
+        assert "res-upper-booking" in body
+        assert "PARTSTAT=ACCEPTED" in body
+
     def test_resource_decline_does_not_deliver_to_resource_calendar(self):
         """A booking that conflicts with an existing one on the same
         resource must be auto-DECLINED, and the declined message must
