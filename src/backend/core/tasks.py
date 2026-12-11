@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from django.conf import settings
 
 from dramatiq.middleware import CurrentMessage
+from dramatiq_crontab import cron
 
 from core.services.calendar_invitation_service import (
     InvitationNotSentError,
@@ -137,6 +138,7 @@ def send_invitation_task(  # noqa: PLR0913  # pylint: disable=too-many-arguments
 # With a short limit, this can occur at each run, and the same users can
 # stay out of sync.
 # Two runs can overlap. The next successful sync corrects the shares.
+@cron("*/15 * * * *")
 @register_task(
     queue="sync",
     time_limit=60 * 60 * 1000,
@@ -147,8 +149,8 @@ def send_invitation_task(  # noqa: PLR0913  # pylint: disable=too-many-arguments
 def sync_all_mailbox_acls():
     """Sync Messages mailbox ACLs for all users.
 
-    Scheduled externally (cron). Iterates all users with an email and
-    syncs their mailbox shares via the Messages API.
+    The worker scheduler sends it every 15 minutes. Iterates all users
+    with an email and syncs their mailbox shares via the Messages API.
     """
     if not settings.FEATURE_MESSAGES_INTEGRATION:
         logger.info("sync_all_mailbox_acls: Messages integration disabled, skipping")
