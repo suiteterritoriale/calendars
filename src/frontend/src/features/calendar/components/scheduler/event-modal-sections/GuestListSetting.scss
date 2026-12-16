@@ -1,0 +1,20 @@
+.guest-list-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0 0 8px 36px;
+
+  &__help,
+  &__warning {
+    margin: 0;
+    font-size: 0.75rem;
+  }
+
+  &__help {
+    color: var(--c--contextuals--content--semantic--neutral--secondary);
+  }
+
+  &__warning {
+    color: var(--c--contextuals--content--semantic--warning--primary);
+  }
+}

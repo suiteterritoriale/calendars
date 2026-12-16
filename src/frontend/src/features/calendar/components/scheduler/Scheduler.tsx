@@ -386,6 +386,7 @@ export const Scheduler = ({ defaultCalendarUrl }: SchedulerProps) => {
         mode={modalState.mode}
         event={modalState.event}
         calendarUrl={modalState.calendarUrl}
+        publicInOtherOccurrences={modalState.publicInOtherOccurrences}
         calendars={orderedCalendars}
         adapter={adapter}
         onSave={handleModalSave}

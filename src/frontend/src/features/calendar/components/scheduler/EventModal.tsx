@@ -21,6 +21,11 @@ import { RecurrenceSection } from "./event-modal-sections/RecurrenceSection";
 import { LocationSection } from "./event-modal-sections/LocationSection";
 import { VideoConferenceSection } from "./event-modal-sections/VideoConferenceSection";
 import { AttendeesSection } from "./event-modal-sections/AttendeesSection";
+import { GuestListSetting } from "./event-modal-sections/GuestListSetting";
+import { HiddenGuestListNote } from "./event-modal-sections/HiddenGuestListNote";
+import { hidesAttendees } from "@/features/calendar/services/dav/helpers/ics";
+import { guestsWhoCanView } from "./utils/guestsWhoCanView";
+import { listsOnlyTheUser, showsGuestsToEachOther } from "./utils/guestListVisibility";
 import { ResourcesSection } from "./event-modal-sections/ResourcesSection";
 import { DescriptionSection } from "./event-modal-sections/DescriptionSection";
 import { VisibilitySection } from "./event-modal-sections/VisibilitySection";
@@ -52,6 +57,7 @@ export const EventModal = ({
   mode,
   event,
   calendarUrl,
+  publicInOtherOccurrences,
   calendars,
   adapter,
   onSave,
@@ -111,14 +117,11 @@ export const EventModal = ({
 
   // A guest copy can only move to a calendar with the same identity. An
   // event without attendees is not a guest copy.
+  const ownAddresses = userAddresses(user?.email, [...calendars, ...hiddenCalendars]);
   const isOrganizer =
     mode !== "edit" ||
     !event?.attendees?.length ||
-    isOrganizerCopy(
-      event,
-      sourceIdentity,
-      userAddresses(user?.email, [...calendars, ...hiddenCalendars]),
-    );
+    isOrganizerCopy(event, sourceIdentity, ownAddresses);
   const selectableCalendars = isOrganizer
     ? calendars
     : calendars.filter((c) => identityOf(c.url)?.toLowerCase() === sourceIdentity?.toLowerCase());
@@ -546,6 +549,23 @@ export const EventModal = ({
                       "",
                   })}
                 </p>
+              )}
+              {isOrganizer && form.attendees.length > 0 && (
+                <GuestListSetting
+                  hidden={form.hideAttendees}
+                  onChange={form.setHideAttendees}
+                  wasSent={
+                    mode === "edit" && showsGuestsToEachOther(event) && !hidesAttendees(event)
+                  }
+                  viewers={guestsWhoCanView(
+                    form.attendees,
+                    calendars.find((c) => c.url === form.selectedCalendarUrl)?.sharees,
+                    publicInOtherOccurrences ? "PUBLIC" : form.visibility,
+                  )}
+                />
+              )}
+              {!isOrganizer && form.hideAttendees && listsOnlyTheUser(event, ownAddresses) && (
+                <HiddenGuestListNote />
               )}
             </>
           )}

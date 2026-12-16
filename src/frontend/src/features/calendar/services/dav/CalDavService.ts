@@ -7,14 +7,7 @@
  * NOT coupled to EventCalendar - use EventCalendarAdapter for conversions.
  */
 
-import {
-  convertIcsCalendar,
-  convertIcsTimezone,
-  generateIcsCalendar,
-  type IcsCalendar,
-  type IcsDateObject,
-  type IcsEvent,
-} from "ts-ics";
+import { convertIcsTimezone, type IcsCalendar, type IcsDateObject, type IcsEvent } from "ts-ics";
 import { davRequest } from "@/features/calendar/utils/DavClient";
 import type {
   CalDavCredentials,
@@ -59,6 +52,13 @@ import {
   type CalendarProps,
 } from "./caldav-helpers";
 import { getIcalTimezoneBlock } from "./helpers/ical-timezones";
+import {
+  generateIcs,
+  meetingHidesAttendees,
+  parseIcs,
+  withHiddenAttendees,
+  withMeetingGuestList,
+} from "./helpers/ics";
 import {
   buildOccurrenceReply,
   findRsvpBlocker,
@@ -471,7 +471,7 @@ export class CalDavService {
             url,
             etag: r.props?.getetag as string | undefined,
             calendarUrl,
-            data: convertIcsCalendar(undefined, ics),
+            data: parseIcs(ics),
           };
         });
 
@@ -553,7 +553,7 @@ export class CalDavService {
       const icsText = fetchResult.body;
 
       // Parse ICS into structured object
-      const calendar = convertIcsCalendar(undefined, icsText);
+      const calendar = parseIcs(icsText);
       // Find the source event (with RRULE, without RECURRENCE-ID)
       // to add the EXDATE to. Don't blindly use events[0] as it might
       // be an override VEVENT when the ICS contains multiple VEVENTs.
@@ -595,7 +595,7 @@ export class CalDavService {
 
       // Regenerate ICS with the updated event
       this.validateTimezones(calendar);
-      const updatedIcsText = generateIcsCalendar(calendar);
+      const updatedIcsText = generateIcs(calendar);
 
       // PUT the updated event back
       const updateResult = await davRequest({
@@ -642,7 +642,7 @@ export class CalDavService {
       }
 
       const icsText = fetchResult.body;
-      const calendar = convertIcsCalendar(undefined, icsText);
+      const calendar = parseIcs(icsText);
 
       const sourceEvent = calendar.events?.find((e) => e.uid === uid && !e.recurrenceId);
       if (!sourceEvent) {
@@ -692,7 +692,7 @@ export class CalDavService {
       }
 
       this.validateTimezones(calendar);
-      const updatedIcsText = generateIcsCalendar(calendar);
+      const updatedIcsText = generateIcs(calendar);
 
       // PUT the updated ICS
       const updateResult = await davRequest({
@@ -738,7 +738,7 @@ export class CalDavService {
       }
 
       const icsText = fetchResult.body;
-      const calendar = convertIcsCalendar(undefined, icsText);
+      const calendar = parseIcs(icsText);
 
       const sourceEvent = calendar.events?.find((e) => e.uid === uid && !e.recurrenceId);
       if (!sourceEvent) {
@@ -779,7 +779,7 @@ export class CalDavService {
       }
 
       this.validateTimezones(calendar);
-      const updatedIcsText = generateIcsCalendar(calendar);
+      const updatedIcsText = generateIcs(calendar);
 
       // PUT the updated ICS
       const updateResult = await davRequest({
@@ -834,7 +834,7 @@ export class CalDavService {
       }
 
       const icsText = fetchResult.body;
-      const calendar = convertIcsCalendar(undefined, icsText);
+      const calendar = parseIcs(icsText);
       const sourceEvent = calendar.events?.find(
         (e) => e.uid === overrideEvent.uid && !e.recurrenceId,
       );
@@ -897,9 +897,10 @@ export class CalDavService {
 
         calendar.events = [...(calendar.events ?? []), overrideVevent];
       }
+      calendar.events = withMeetingGuestList(calendar.events!, overrideEvent);
 
       this.validateTimezones(calendar);
-      const updatedIcsText = generateIcsCalendar(calendar);
+      const updatedIcsText = generateIcs(calendar);
 
       // PUT the updated ICS
       const updateResult = await davRequest({
@@ -947,7 +948,7 @@ export class CalDavService {
       if (failed) throw davFailure({ status: failed.status }, "Failed to expand event");
       return result.responses
         .filter((r) => r.props?.calendarData)
-        .flatMap((r) => convertIcsCalendar(undefined, r.props?.calendarData as string).events ?? [])
+        .flatMap((r) => parseIcs(r.props?.calendarData as string).events ?? [])
         .filter((e) => e.uid === uid)
         .map((e) => e.recurrenceId?.value.date ?? e.start.date);
     }, "Failed to expand event");
@@ -971,7 +972,7 @@ export class CalDavService {
         url: eventUrl,
         etag: result.responseHeaders?.get("etag") ?? undefined,
         calendarUrl,
-        data: convertIcsCalendar(undefined, result.body),
+        data: parseIcs(result.body),
       };
 
       this._events.set(event.url, event);
@@ -994,11 +995,11 @@ export class CalDavService {
       const icsCalendar: IcsCalendar = {
         prodId: "-//CalDavService//NONSGML v1.0//EN",
         version: "2.0",
-        events: [event, ...(params.overrides ?? [])],
+        events: withMeetingGuestList([event, ...(params.overrides ?? [])], event),
       };
 
       this.validateTimezones(icsCalendar);
-      const iCalString = generateIcsCalendar(icsCalendar);
+      const iCalString = generateIcs(icsCalendar);
 
       const eventUrl = `${params.calendarUrl}${event.uid}.ics`;
       const response = await davRequest({
@@ -1074,6 +1075,7 @@ export class CalDavService {
 
         icsCalendar.events = [...icsCalendar.events];
         icsCalendar.events[existingIndex] = updatedEvent;
+        icsCalendar.events = withMeetingGuestList(icsCalendar.events, updatedEvent);
 
         // SabreDAV refuses a series whose components have different
         // organizers. The overrides take the organizer of the series.
@@ -1150,7 +1152,7 @@ export class CalDavService {
       }
 
       this.validateTimezones(icsCalendar);
-      const iCalString = generateIcsCalendar(icsCalendar);
+      const iCalString = generateIcs(icsCalendar);
 
       const ifMatchEtag = params.etag ?? cachedEvent?.etag;
 
@@ -1543,7 +1545,12 @@ export class CalDavService {
       const reply = buildOccurrenceReply(resolved, occurrence, attendeeEmail, partstat);
       if (!reply) throw new Error("Occurrence not found");
       const seriesTime = toSeriesWallClock(master, occurrence);
-      const written = await this.createOverrideInstance(eventUrl, reply, seriesTime, etag);
+      const written = await this.createOverrideInstance(
+        eventUrl,
+        withHiddenAttendees(reply, meetingHidesAttendees(data.events, uid)),
+        seriesTime,
+        etag,
+      );
       if (!written.success) throw davFailure(written, "Failed to write the response");
       return { kind: "responded" };
     }
@@ -1563,7 +1570,7 @@ export class CalDavService {
     const written = await davRequest({
       url: eventUrl,
       method: "PUT",
-      body: generateIcsCalendar(calendar),
+      body: generateIcs(calendar),
       contentType: "text/calendar; charset=utf-8",
       headers: etag ? { "If-Match": etag } : undefined,
     });

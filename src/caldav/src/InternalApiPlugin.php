@@ -1610,6 +1610,8 @@ class InternalApiPlugin extends ServerPlugin
                         continue;
                     }
 
+                    HiddenGuestList::convertThunderbirdProperty($splitVcal);
+
                     // Sanitize event data (strip attachments, truncate descriptions)
                     $this->sanitizeAndCheckSize($splitVcal);
 

@@ -26,6 +26,9 @@ class HttpCallbackIMipPlugin extends IMipPlugin
 {
     private const WRITE_PROPERTIES = ['CREATED', 'DTSTAMP', 'LAST-MODIFIED', 'SEQUENCE'];
 
+    /** A change of the hidden guest list alone sends no email. */
+    private const SILENT_PROPERTIES = [HiddenGuestList::PROPERTY];
+
     private const TIME_PROPERTIES = ['DTEND', 'DTSTART', 'DURATION', 'RECURRENCE-ID'];
 
     private const ANSWER_PARAMETERS = ['PARTSTAT', 'RSVP', 'SCHEDULE-STATUS'];
@@ -168,8 +171,8 @@ class HttpCallbackIMipPlugin extends IMipPlugin
      *
      * The write adds at least one copy of a regular date, and keeps all
      * the stored entries. All other changes are in the answers of the
-     * attendees or in the write properties, such as DTSTAMP or SEQUENCE.
-     * The answers do not have to change.
+     * attendees, in the write properties, such as DTSTAMP or SEQUENCE, or
+     * in the hidden guest list. The answers do not have to change.
      *
      * SabreDAV marks each new entry as a significant change for all the
      * attendees. A copy of a regular date with other answers changes
@@ -199,12 +202,13 @@ class HttpCallbackIMipPlugin extends IMipPlugin
 
         $kept = 0;
         $added = false;
+        $skipped = array_merge(self::WRITE_PROPERTIES, self::SILENT_PROPERTIES);
         foreach ($vCal->VEVENT as $vevent) {
             $storedEntry = $storedEntries[$this->recurrenceId($vevent)] ?? null;
             if ($storedEntry) {
                 $kept++;
-                if ($this->answerless($vevent, self::WRITE_PROPERTIES)
-                    !== $this->answerless($storedEntry, self::WRITE_PROPERTIES)) {
+                if ($this->answerless($vevent, $skipped)
+                    !== $this->answerless($storedEntry, $skipped)) {
                     return false;
                 }
             } elseif ($this->matchesRegularDate($vevent, $stored, $storedEntries['master'])) {
@@ -311,7 +315,7 @@ class HttpCallbackIMipPlugin extends IMipPlugin
         if ($regular->{'RECURRENCE-ID'}->getDateTime() != $date) {
             return false;
         }
-        $skipped = array_merge(self::WRITE_PROPERTIES, self::TIME_PROPERTIES);
+        $skipped = array_merge(self::WRITE_PROPERTIES, self::SILENT_PROPERTIES, self::TIME_PROPERTIES);
         return $vevent->DTSTART->getDateTime() == $occurrences->getDtStart()
             && $vevent->DTSTART->hasTime() === $regular->DTSTART->hasTime()
             && $vevent->DTSTART->isFloating() === $regular->DTSTART->isFloating()

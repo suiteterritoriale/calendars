@@ -10,6 +10,7 @@ import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
 import { splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
+import { meetingHidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
 import { RSVP_BLOCKER_MESSAGE_KEYS, toOccurrenceInstant } from "../utils/rsvp";
 
 import type {
@@ -254,6 +255,7 @@ export const useSchedulerHandlers = ({
         calendarUrl: extProps?.calendarUrl || calendarUrl,
         eventUrl: extProps?.eventUrl,
         etag: extProps?.etag,
+        publicInOtherOccurrences: extProps?.publicInOtherOccurrences,
       });
     },
     [adapter, calendarUrl, setModalState],
@@ -1029,7 +1031,10 @@ export const useSchedulerHandlers = ({
 
           const result = await caldavService.updateEvent({
             eventUrl,
-            event: updatedEvent,
+            event: withHiddenAttendees(
+              updatedEvent,
+              meetingHidesAttendees(sourceIcsEvents, extProps.uid),
+            ),
             etag: fetchResult.data.etag,
           });
 

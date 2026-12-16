@@ -13,6 +13,11 @@
  * copy has no alarm. The events match by the instant of RECURRENCE-ID. A new
  * occurrence takes the alarms of the master of the copy, if the copy has a
  * master.
+ *
+ * When the meeting hides its guest list, each message to a guest lists
+ * only this guest among the people (see HiddenGuestList). A change of this
+ * setting alone is not significant: it sends no email, but the local
+ * delivery still updates the copies of the guests on this server.
  */
 
 namespace Calendars\SabreDav;
@@ -27,6 +32,17 @@ class ITipBroker extends Broker
     public function __construct()
     {
         array_push($this->significantChangeProperties, 'SUMMARY', 'LOCATION', 'DESCRIPTION', 'URL');
+    }
+
+    protected function parseEventForOrganizer(VCalendar $calendar, array $eventInfo, array $oldEventInfo)
+    {
+        $messages = parent::parseEventForOrganizer($calendar, $eventInfo, $oldEventInfo);
+        if (HiddenGuestList::isHidden($calendar)) {
+            foreach ($messages as $message) {
+                HiddenGuestList::filterMessage($message->message, $message->recipient, $eventInfo['organizer']);
+            }
+        }
+        return $messages;
     }
 
     protected function processMessageRequest(Message $itipMessage, ?VCalendar $existingObject = null)

@@ -32,6 +32,7 @@
 @use "./../features/calendar/components/scheduler/SchedulerToolbar";
 @use "./../features/calendar/components/scheduler/event-modal-sections/SectionRow";
 @use "./../features/calendar/components/scheduler/event-modal-sections/InvitationResponseSection";
+@use "./../features/calendar/components/scheduler/event-modal-sections/GuestListSetting";
 @use "./../features/calendar/components/scheduler/event-modal-sections/SectionPill";
 @use "./../features/calendar/components/scheduler/FreeBusyTimeline";
 @use "./../features/calendar/components/scheduler/mobile/WeekDayBar";
