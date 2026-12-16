@@ -332,15 +332,11 @@ export const EventModal = ({
 
   const pills = useMemo(
     () => [
-      ...(meetBaseUrl
-        ? [
-            {
-              id: "videoConference" as const,
-              icon: <Meet />,
-              label: t("calendar.event.sections.addVideoConference"),
-            },
-          ]
-        : []),
+      {
+        id: "videoConference" as const,
+        icon: <Meet />,
+        label: t("calendar.event.sections.addVideoConference"),
+      },
       {
         id: "location" as const,
         icon: <Pin />,
@@ -385,7 +381,7 @@ export const EventModal = ({
           ]
         : []),
     ],
-    [t, meetBaseUrl, availableResources.length, isSchedulingEnabled],
+    [t, availableResources.length, isSchedulingEnabled],
   );
 
   return (
