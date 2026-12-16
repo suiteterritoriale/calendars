@@ -163,7 +163,7 @@ requires-dist = [
     { name = "django-extensions", marker = "extra == 'dev'", specifier = "==4.1" },
     { name = "django-fernet-encrypted-fields", specifier = "==0.3.1" },
     { name = "django-filter", specifier = "==25.2" },
-    { name = "django-lasuite", extras = ["configuration", "contact-search", "oidc-login", "oidc-resource-server"], git = "https://github.com/suitenumerique/django-lasuite?rev=94adb393ccbb5edd69ac472873451b7e9177172f" },
+    { name = "django-lasuite", extras = ["configuration", "contact-search", "oidc-login", "oidc-resource-server"], git = "https://github.com/suitenumerique/django-lasuite?rev=19489fbd0be33d0341aaa362a28d443c56eea102" },
     { name = "django-parler", specifier = "==2.3" },
     { name = "django-redis", specifier = "==6.0.0" },
     { name = "django-timezone-field", specifier = "==7.2.1" },
@@ -538,7 +538,7 @@ wheels = [
 [[package]]
 name = "django-lasuite"
 version = "1.0.0"
-source = { git = "https://github.com/suitenumerique/django-lasuite?rev=94adb393ccbb5edd69ac472873451b7e9177172f#94adb393ccbb5edd69ac472873451b7e9177172f" }
+source = { git = "https://github.com/suitenumerique/django-lasuite?rev=19489fbd0be33d0341aaa362a28d443c56eea102#19489fbd0be33d0341aaa362a28d443c56eea102" }
 dependencies = [
     { name = "django" },
 ]

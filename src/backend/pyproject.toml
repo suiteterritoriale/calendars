@@ -36,7 +36,7 @@ dependencies = [
     "django-cors-headers==4.9.0",
     "django-countries==8.2.0",
     "django-filter==25.2",
-    "django-lasuite[configuration,contact-search,oidc-login,oidc-resource-server] @ git+https://github.com/suitenumerique/django-lasuite@94adb393ccbb5edd69ac472873451b7e9177172f",
+    "django-lasuite[configuration,contact-search,oidc-login,oidc-resource-server] @ git+https://github.com/suitenumerique/django-lasuite@19489fbd0be33d0341aaa362a28d443c56eea102",
     "django-parler==2.3",
     "django-redis==6.0.0",
     "django-timezone-field==7.2.1",
