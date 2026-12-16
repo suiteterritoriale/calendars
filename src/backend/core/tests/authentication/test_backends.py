@@ -73,6 +73,27 @@ def test_authentication_getter_existing_user_via_email(
     assert user == db_user
 
 
+@_no_org_resolve
+def test_authentication_getter_lowercases_the_email(monkeypatch):
+    """The user email is stored in lowercase, whatever the case of the claim."""
+
+    klass = OIDCAuthenticationBackend()
+
+    def parent_get_userinfo_mocked(*args):
+        return {"sub": "123", "email": "Jane.Doe@Example.com"}
+
+    monkeypatch.setattr(
+        "lasuite.oidc_login.backends.OIDCAuthenticationBackend.get_userinfo",
+        parent_get_userinfo_mocked,
+    )
+
+    user = klass.get_or_create_user(
+        access_token="test-token", id_token=None, payload=None
+    )
+
+    assert user.email == "jane.doe@example.com"
+
+
 def test_authentication_getter_email_none_rejected(monkeypatch):
     """
     If no user is found with the sub and no email is provided,

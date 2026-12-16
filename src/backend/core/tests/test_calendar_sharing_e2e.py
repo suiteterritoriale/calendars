@@ -11,6 +11,7 @@ import secrets
 from datetime import datetime, timedelta
 from unittest import mock
 from urllib.parse import unquote
+from uuid import uuid4
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
@@ -581,6 +582,57 @@ class TestCalendarSharingSetup:
         # where SabreDAV accepts the share but the principal is in a
         # weird half-created state and the level doesn't persist).
         _assert_share_level(owner_client, owner.email, cal_id, sharee.email, "read")
+
+    @pytest.mark.parametrize("principal_exists", [False, True])
+    def test_share_with_capitalized_email_reaches_the_user(self, principal_exists):
+        """A share to an address in another ASCII case reaches the user.
+
+        When the sharee has no principal yet, PrincipalBackend.findByUri
+        creates it in lowercase, which is the path the user logs in with.
+        """
+        org = factories.OrganizationFactory(external_id="share-capitalized")
+        owner, owner_client, cal_path = _create_user_with_calendar(org, "owner-cap")
+        cal_id = _get_cal_id(cal_path)
+        local_part = f"jane.{uuid4().hex[:8]}"
+        sharee = factories.UserFactory(
+            email=f"{local_part}@share-test.com", organization=org
+        )
+        if principal_exists:
+            assert not _list_calendar_urls(sharee)
+
+        response = _share_calendar_via_caldav(
+            owner_client, owner, cal_id, f"{local_part.title()}@share-test.com", "read"
+        )
+        assert response.status_code in (200, 204)
+
+        # The sharee owns no calendar, so the shared one is the only one.
+        assert len(_list_calendar_urls(sharee)) == 1
+
+    def test_share_with_look_alike_email_gets_its_own_principal(self, caldav_db):
+        """A share to a non-ASCII look-alike address does not reach the user.
+
+        U+212A KELVIN SIGN lowercases to "k" in Unicode, but not in ASCII.
+        """
+        org = factories.OrganizationFactory(external_id="share-look-alike")
+        owner, owner_client, cal_path = _create_user_with_calendar(org, "owner-kelvin")
+        cal_id = _get_cal_id(cal_path)
+        sharee = factories.UserFactory(email="kim@share-test.com", organization=org)
+        # Create the principal of the sharee, so that a lookup can find it.
+        assert not _list_calendar_urls(sharee)
+
+        look_alike = "\u212aim@share-test.com"
+        response = _share_calendar_via_caldav(
+            owner_client, owner, cal_id, look_alike, "read"
+        )
+        assert response.status_code in (200, 204)
+
+        assert not _list_calendar_urls(sharee)
+        with caldav_db.cursor() as cur:
+            cur.execute(
+                "SELECT principaluri FROM calendarinstances WHERE share_href = %s",
+                [f"mailto:{look_alike}"],
+            )
+            assert cur.fetchall() == [(f"principals/users/{look_alike}",)]
 
 
 class TestFreebusySharePersistence:
