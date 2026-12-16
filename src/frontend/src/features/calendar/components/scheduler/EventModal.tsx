@@ -57,7 +57,6 @@ export const EventModal = ({
   mode,
   event,
   calendarUrl,
-  publicInOtherOccurrences,
   calendars,
   adapter,
   onSave,
@@ -560,7 +559,7 @@ export const EventModal = ({
                   viewers={guestsWhoCanView(
                     form.attendees,
                     calendars.find((c) => c.url === form.selectedCalendarUrl)?.sharees,
-                    publicInOtherOccurrences ? "PUBLIC" : form.visibility,
+                    form.visibility,
                   )}
                 />
               )}

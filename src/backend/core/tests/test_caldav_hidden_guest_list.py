@@ -24,11 +24,25 @@ from core.services.caldav_service import CalendarService
 from core.services.import_service import ICSImportService
 from core.services.resource_service import ResourceService
 from core.tests.test_caldav_scheduling import _wait_for_callbacks, create_test_server
-from core.tests.test_caldav_scheduling_identity import _copy, _events, _put
+from core.tests.test_caldav_scheduling_identity import (
+    _add_mailbox_calendar,
+    _copy,
+    _event,
+    _events,
+    _move,
+    _put,
+)
 
 DOMAIN = "hidden-guests.test"
 ROOM = "room-1@rooms.hidden-guests.test"
 HIDDEN = "X-JMAP-HIDE-ATTENDEES:TRUE"
+ALARM = [
+    "BEGIN:VALARM",
+    "ACTION:DISPLAY",
+    "TRIGGER:-PT15M",
+    "DESCRIPTION:Soon",
+    "END:VALARM",
+]
 
 
 @pytest.fixture(name="callbacks")
@@ -359,8 +373,134 @@ class TestHiddenGuestList:
         expected = sorted([ctx.guest.email, ROOM])
         assert _attendees(_copy(ctx.guest_client, ctx.uid).data) == [expected, expected]
 
-    def test_guest_of_one_occurrence_sees_only_itself(self, ctx, callbacks):
-        """A guest invited to one occurrence only gets it filtered too."""
+    @pytest.mark.parametrize("hidden", [True, False])
+    def test_setting_from_an_occurrence_of_any_rule_sends_no_email(
+        self, ctx, callbacks, hidden
+    ):
+        """The copy of an occurrence that changes the setting emails nobody,
+        also when the rule uses BYSETPOS (the last weekday of the month)."""
+        times = ("DTSTART:20990130T100000Z", "DTEND:20990130T110000Z")
+        rule = "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=3"
+        before = () if hidden else (HIDDEN,)
+        after = (HIDDEN,) if hidden else ()
+        _save(ctx, _calendar(_vevent(ctx, *times, rule, "SEQUENCE:0", *before)))
+        _requests(callbacks, len(ctx.guests) + 1)
+        callbacks["requests"].clear()
+
+        occurrence = _vevent(
+            ctx,
+            "RECURRENCE-ID:20990227T100000Z",
+            "DTSTART:20990227T100000Z",
+            "DTEND:20990227T110000Z",
+            "SEQUENCE:1",
+            *after,
+        )
+        _save(
+            ctx,
+            _calendar(_vevent(ctx, *times, rule, "SEQUENCE:1", *after), occurrence),
+        )
+
+        assert not callbacks["requests"]
+        expected = (
+            sorted([ctx.guest.email, ROOM]) if hidden else sorted([*ctx.guests, ROOM])
+        )
+        assert _attendees(_copy(ctx.guest_client, ctx.uid).data) == [expected, expected]
+
+    def test_occurrence_change_with_the_setting_sends_email(self, ctx, callbacks):
+        """An occurrence that also moves still emails the guests."""
+        times = ("DTSTART:20990130T100000Z", "DTEND:20990130T110000Z")
+        rule = "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=3"
+        _save(ctx, _calendar(_vevent(ctx, *times, rule, "SEQUENCE:0")))
+        _requests(callbacks, len(ctx.guests) + 1)
+        callbacks["requests"].clear()
+
+        moved = _vevent(
+            ctx,
+            "RECURRENCE-ID:20990227T100000Z",
+            "DTSTART:20990227T140000Z",
+            "DTEND:20990227T150000Z",
+            "SEQUENCE:1",
+            HIDDEN,
+        )
+        _save(ctx, _calendar(_vevent(ctx, *times, rule, "SEQUENCE:1", HIDDEN), moved))
+
+        for recipient, request in _requests(callbacks, len(ctx.guests) + 1).items():
+            expected = sorted({recipient, ROOM})
+            assert _attendees(request["body"]) == [expected, expected]
+
+    def test_delegation_lists_only_visible_addresses(self, ctx, callbacks):
+        """DELEGATED-FROM, DELEGATED-TO and MEMBER keep only the visible
+        addresses, also after the merge of a duplicate attendee."""
+        organizer = ctx.organizer.email
+        guest, ext_a, ext_b = ctx.guests
+        _save(
+            ctx,
+            _calendar(
+                _vevent(
+                    ctx,
+                    "DTSTART:20990301T100000Z",
+                    "DTEND:20990301T110000Z",
+                    "SEQUENCE:0",
+                    HIDDEN,
+                    f'ATTENDEE;DELEGATED-FROM="mailto:{ext_a}";PARTSTAT=NEEDS-ACTION;'
+                    f"RSVP=TRUE:mailto:{guest}",
+                    f'ATTENDEE;DELEGATED-TO="mailto:{guest}";PARTSTAT=DELEGATED:'
+                    f"mailto:{ext_a}",
+                    # A duplicate of ext_b: the server merges the 2 entries.
+                    f"ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:{ext_b.upper()}",
+                    f'ATTENDEE;DELEGATED-FROM="mailto:{organizer}","mailto:{ext_a}";'
+                    f'MEMBER="mailto:{ROOM}","mailto:{guest}";'
+                    f"PARTSTAT=ACCEPTED:mailto:{ext_b}",
+                    guests=[],
+                )
+            ),
+        )
+
+        requests = _requests(callbacks, len(ctx.guests) + 1)
+        for recipient, request in requests.items():
+            body = _unfold(request["body"]).lower()
+            for other in ctx.guests:
+                if other != recipient:
+                    assert other.lower() not in body, (recipient, other)
+        body = _unfold(requests[ext_b]["body"]).lower()
+        assert f'delegated-from="mailto:{organizer}"'.lower() in body
+        assert f'member="mailto:{ROOM}"'.lower() in body
+        copy = _copy(ctx.guest_client, ctx.uid).data.lower()
+        assert ext_a.lower() not in copy
+        assert ext_b.lower() not in copy
+
+    def test_kept_alarm_of_a_copy_loses_hidden_addresses(self, ctx, callbacks):
+        """A copy keeps its alarms on an update, but an EMAIL alarm of the
+        organizer from a time when the list was visible loses the other
+        guests."""
+        alarm = (
+            "BEGIN:VALARM",
+            "ACTION:EMAIL",
+            "TRIGGER:-PT30M",
+            "SUMMARY:Soon",
+            "DESCRIPTION:Soon",
+            f"ATTENDEE:mailto:{ctx.guest.email}",
+            f"ATTENDEE:mailto:{ctx.guests[1]}",
+            "END:VALARM",
+        )
+        _save(ctx, _meeting(ctx, *alarm))
+        _requests(callbacks, len(ctx.guests) + 1)
+        assert ctx.guests[1].lower() in _copy(ctx.guest_client, ctx.uid).data.lower()
+        callbacks["requests"].clear()
+
+        _save(ctx, _meeting(ctx, HIDDEN, *alarm, sequence=1))
+
+        copy = _unfold(_copy(ctx.guest_client, ctx.uid).data)
+        assert ctx.guests[1].lower() not in copy.lower()
+        assert copy.count("BEGIN:VALARM") == 1
+        assert f"ATTENDEE:mailto:{ctx.guest.email}" in copy
+
+    @pytest.mark.parametrize("on_override", [True, False])
+    def test_guest_of_one_occurrence_sees_only_itself(
+        self, ctx, callbacks, on_override
+    ):
+        """A guest invited to one occurrence only gets it filtered too. Its
+        copy has the setting, also when only the master has it."""
         externals = ctx.guests[1:]
         master = _vevent(
             ctx,
@@ -375,7 +515,7 @@ class TestHiddenGuestList:
             "RECURRENCE-ID:20990302T100000Z",
             "DTSTART:20990302T140000Z",
             "DTEND:20990302T150000Z",
-            HIDDEN,
+            *([HIDDEN] if on_override else []),
         )
 
         _save(ctx, _calendar(master, moved))
@@ -386,6 +526,37 @@ class TestHiddenGuestList:
         ]
         copy = _copy(ctx.guest_client, ctx.uid).data
         assert _attendees(copy) == [sorted([ctx.guest.email, ROOM])]
+        assert _unfold(copy).count(HIDDEN) == 1
+
+    def test_transfer_by_move_lists_only_each_guest(self, callbacks):
+        """A move to a calendar with another identity sends the update of
+        the transfer at once. Each guest sees only itself in it."""
+        user = factories.UserFactory(email=f"user-{secrets.token_hex(4)}@{DOMAIN}")
+        mailbox = f"mailbox-{secrets.token_hex(4)}@{DOMAIN}"
+        mailbox_url = _add_mailbox_calendar(user, mailbox)
+        service = CalendarService()
+        personal_url = service._calendar_url(
+            service.create_calendar(user, name="Personal")
+        )
+        client = service._get_client(user)
+        guests = [
+            f"ext-{secrets.token_hex(4)}@external-a.test",
+            f"ext-{secrets.token_hex(4)}@external-b.test",
+        ]
+        data = _event(f"hidden-{secrets.token_hex(6)}", mailbox, guests[0]).replace(
+            "END:VEVENT",
+            f"ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:{guests[1]}\r\n{HIDDEN}\r\nEND:VEVENT",
+        )
+        event = client.calendar(url=mailbox_url).save_event(data)
+        _requests(callbacks, len(guests))
+        callbacks["requests"].clear()
+
+        _target, resp = _move(client, event, personal_url)
+
+        assert resp.status == 201
+        for recipient, request in _requests(callbacks, len(guests)).items():
+            assert request["headers"]["X-LS-Sender"] == f"mailto:{user.email}"
+            assert _attendees(request["body"]) == [[recipient]]
 
     def test_answer_does_not_reach_another_guest(self, ctx, callbacks):
         """The answer of a guest updates the meeting of the organizer, not
@@ -620,27 +791,79 @@ class TestHiddenGuestListOnSharedCalendar:
         assert _attendees(data) == [sorted([ctx.guest.email, ROOM])]
 
     @pytest.mark.parametrize(
-        "condition",
+        ("condition", "matches"),
         [
-            '<C:prop-filter name="ATTENDEE"><C:text-match>ext-</C:text-match>'
-            "</C:prop-filter>",
-            '<C:prop-filter name="SUMMARY"><C:text-match>Hidden</C:text-match>'
-            "</C:prop-filter>",
-            '<C:prop-filter name="UID"><C:param-filter name="X-A">'
-            "<C:is-not-defined/></C:param-filter></C:prop-filter>",
-            '<C:comp-filter name="VALARM"/>',
+            (
+                '<C:prop-filter name="ATTENDEE"><C:text-match>ext-</C:text-match>'
+                "</C:prop-filter>",
+                False,
+            ),
+            (
+                '<C:prop-filter name="ATTENDEE"><C:text-match>guest-</C:text-match>'
+                "</C:prop-filter>",
+                True,
+            ),
+            (
+                '<C:prop-filter name="SUMMARY"><C:text-match>Hidden</C:text-match>'
+                "</C:prop-filter>",
+                True,
+            ),
+            ('<C:comp-filter name="VALARM"/>', False),
         ],
     )
-    def test_query_on_the_content_is_refused(self, ctx, condition):
-        """A query that matches the stored event would reveal the guests."""
+    def test_query_matches_what_the_guest_sees(self, ctx, condition, matches):
+        """A query matches the event as the guest sees it, not the stored
+        event with the other guests and the alarm."""
         shared = _share(ctx, "freebusy")
-        _save(ctx, _meeting(ctx, HIDDEN))
+        _save(ctx, _meeting(ctx, HIDDEN, *ALARM))
 
-        with pytest.raises(AuthorizationError, match="Forbidden"):
-            _query(ctx.guest_client, shared, condition)
+        resp = _query(ctx.guest_client, shared, condition)
+        assert resp.status == 207
+        assert (ctx.uid in resp.raw) is matches
 
         resp = _query(ctx.organizer_client, ctx.calendar_url, condition)
+        assert ctx.uid in resp.raw
+
+    @pytest.mark.parametrize(
+        ("condition", "matches"),
+        [
+            (
+                '<C:prop-filter name="SUMMARY"><C:text-match>Hidden</C:text-match>'
+                "</C:prop-filter>",
+                False,
+            ),
+            (
+                '<C:prop-filter name="SUMMARY"><C:text-match>Busy</C:text-match>'
+                "</C:prop-filter>",
+                True,
+            ),
+            (
+                '<C:prop-filter name="DESCRIPTION"><C:is-not-defined/></C:prop-filter>',
+                True,
+            ),
+        ],
+    )
+    def test_query_matches_what_a_reader_sees(self, ctx, condition, matches):
+        """A sharee who is not a guest sees only the time of a confidential
+        event. A query matches only that."""
+        shared = _share(ctx, "read")
+        _save(
+            ctx,
+            _calendar(
+                _vevent(
+                    ctx,
+                    "DTSTART:20990301T100000Z",
+                    "DTEND:20990301T110000Z",
+                    "CLASS:CONFIDENTIAL",
+                    "DESCRIPTION:Agenda",
+                    guests=ctx.guests[1:],
+                )
+            ),
+        )
+
+        resp = _query(ctx.guest_client, shared, condition)
         assert resp.status == 207
+        assert (ctx.uid in resp.raw) is matches
 
     @pytest.mark.parametrize("share", ["freebusy", "read"])
     def test_query_by_time_range_or_uid_works(self, ctx, share):

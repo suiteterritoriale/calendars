@@ -7,7 +7,13 @@ import type { IcsEvent } from "ts-ics";
 
 import { CalDavService } from "../CalDavService";
 import { EventCalendarAdapter } from "../EventCalendarAdapter";
-import { generateIcs, hidesAttendees, parseIcs, withHiddenAttendees } from "../helpers/ics";
+import {
+  generateIcs,
+  hidesAttendees,
+  parseIcs,
+  savedHidesAttendees,
+  withHiddenAttendees,
+} from "../helpers/ics";
 
 const EVENT_URL = "http://srv/cal/A/evt.ics";
 const CAL_URL = "http://srv/cal/A/";
@@ -56,6 +62,18 @@ describe("hidden guest list in ICS", () => {
     expect(generateIcs({ ...parseIcs(ics()), events: [shown] })).not.toContain(
       "X-JMAP-HIDE-ATTENDEES",
     );
+  });
+
+  it("saves the choice of the user, else the stored setting", () => {
+    const visible = parseIcs(ics()).events![0];
+    const hidden = withHiddenAttendees(visible, true);
+
+    // The user did not change the setting: the stored meeting decides.
+    expect(savedHidesAttendees(visible, visible, [hidden])).toBe(true);
+    expect(savedHidesAttendees(hidden, hidden, [visible])).toBe(false);
+    // The user changed it: the form decides.
+    expect(savedHidesAttendees(hidden, visible, [visible])).toBe(true);
+    expect(savedHidesAttendees(visible, hidden, [hidden])).toBe(false);
   });
 
   it("keeps the property through the calendar view", () => {
@@ -180,20 +198,23 @@ describe("the setting applies to the whole meeting", () => {
     }
   });
 
-  it("marks the private occurrences of a meeting with a public occurrence", () => {
-    const toEvents = (ics: string) =>
-      new EventCalendarAdapter().toEventCalendarEvents([
-        { url: EVENT_URL, calendarUrl: CAL_URL, etag: "e", data: parseIcs(ics) },
-      ]);
-    const marked = (ics: string) =>
-      toEvents(ics).map((e) => !!e.extendedProps?.publicInOtherOccurrences);
+  it("takes the setting of the meeting from its stored VEVENTs", () => {
+    // The window shows only the override, without the setting of the master.
+    const meeting = parseIcs(series([HIDDEN], [])).events!;
+    const shown = withHiddenAttendees(meeting[1], false);
+    const toEvents = (storedEvents?: Map<string, IcsEvent[]>) =>
+      new EventCalendarAdapter().toEventCalendarEvents(
+        [{ url: EVENT_URL, calendarUrl: CAL_URL, etag: "e", data: { events: [shown] } as never }],
+        { storedEvents },
+      );
 
-    // The master, then the override.
-    expect(marked(series(["CLASS:PRIVATE"], ["CLASS:PUBLIC"]))).toEqual([true, false]);
-    expect(marked(series(["CLASS:PUBLIC"], ["CLASS:CONFIDENTIAL"]))).toEqual([false, true]);
-    // The override takes the CLASS of its master.
-    expect(marked(series(["CLASS:PRIVATE"], []))).toEqual([false, false]);
-    expect(marked(series([], []))).toEqual([false, false]);
+    const [windowOnly] = toEvents();
+    expect(windowOnly.extendedProps?.hideAttendees).toBeUndefined();
+
+    const adapter = new EventCalendarAdapter();
+    const [event] = toEvents(new Map([[EVENT_URL, meeting]]));
+    expect(event.extendedProps?.hideAttendees).toBe(true);
+    expect(hidesAttendees(adapter.toIcsEvent(event))).toBe(true);
   });
 
   it("shows the list again on every VEVENT from the edit of an occurrence", async () => {
@@ -243,6 +264,54 @@ describe("the setting applies to the whole meeting", () => {
     });
 
     expect(countHidden(putBody())).toBe(2);
+  });
+
+  it("keeps the setting of a deleted override on the rest of the meeting", async () => {
+    stored = series([], [HIDDEN]);
+
+    await service().deleteOverrideInstance(
+      EVENT_URL,
+      new Date("2026-12-02T09:00:00Z"),
+      "evt",
+      '"etag"',
+    );
+
+    expect(putBody()).not.toContain("RECURRENCE-ID");
+    expect(countHidden(putBody())).toBe(1);
+  });
+
+  it("keeps the setting of a removed override when the series ends earlier", async () => {
+    stored = series([], [HIDDEN]);
+
+    await service().truncateRecurringSeries(
+      EVENT_URL,
+      new Date("2026-12-02T09:00:00Z"),
+      "evt",
+      '"etag"',
+    );
+
+    expect(putBody()).not.toContain("RECURRENCE-ID");
+    expect(countHidden(putBody())).toBe(1);
+  });
+
+  it("keeps a visible meeting visible when an override goes away", async () => {
+    stored = series([], []);
+
+    await service().truncateRecurringSeries(EVENT_URL, new Date("2026-12-02T09:00:00Z"), "evt");
+
+    expect(countHidden(putBody())).toBe(0);
+  });
+
+  it("writes only the setting on every VEVENT, with the ETag", async () => {
+    stored = series([], []);
+
+    const result = await service().setMeetingHidesAttendees(EVENT_URL, "evt", true, '"v1"');
+
+    expect(result).toEqual({ success: true, data: { etag: '"etag"' } });
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+    expect(put[1].headers).toMatchObject({ "If-Match": '"v1"' });
+    expect(countHidden(putBody())).toBe(2);
+    expect(putBody().replaceAll(`${HIDDEN}\r\n`, "")).toBe(generateIcs(parseIcs(stored)));
   });
 
   it("keeps the setting of the meeting in the answer to an occurrence", async () => {

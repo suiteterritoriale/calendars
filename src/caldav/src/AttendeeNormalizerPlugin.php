@@ -219,17 +219,13 @@ class AttendeeNormalizerPlugin extends ServerPlugin
             // Remove all existing ATTENDEEs
             unset($vevent->ATTENDEE);
 
-            // Add back the deduplicated attendees
+            // Add back the deduplicated attendees. A clone keeps each value of
+            // a multi-valued parameter, such as DELEGATED-TO, apart:
+            // HiddenGuestList filters them one by one.
             foreach ($attendees as $attendeeData) {
-                $property = $attendeeData['property'];
-
-                // Clone the property to the vevent
-                $newAttendee = $vevent->add('ATTENDEE', $this->normalizeMailtoValue((string)$property));
-
-                // Copy all parameters
-                foreach ($property->parameters() as $param) {
-                    $newAttendee[$param->name] = $param->getValue();
-                }
+                $newAttendee = clone $attendeeData['property'];
+                $newAttendee->setValue($this->normalizeMailtoValue((string)$newAttendee));
+                $vevent->add($newAttendee);
             }
 
             error_log("[AttendeeNormalizerPlugin] Reduced attendees from " . count($vevent->ATTENDEE) . " to " . count($attendees));

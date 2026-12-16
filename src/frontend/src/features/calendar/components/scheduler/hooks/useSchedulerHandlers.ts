@@ -10,7 +10,12 @@ import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
 import { splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
-import { meetingHidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
+import {
+  hidesAttendees,
+  meetingHidesAttendees,
+  savedHidesAttendees,
+  withHiddenAttendees,
+} from "../../../services/dav/helpers/ics";
 import { RSVP_BLOCKER_MESSAGE_KEYS, toOccurrenceInstant } from "../utils/rsvp";
 
 import type {
@@ -255,7 +260,6 @@ export const useSchedulerHandlers = ({
         calendarUrl: extProps?.calendarUrl || calendarUrl,
         eventUrl: extProps?.eventUrl,
         etag: extProps?.etag,
-        publicInOtherOccurrences: extProps?.publicInOtherOccurrences,
       });
     },
     [adapter, calendarUrl, setModalState],
@@ -426,13 +430,16 @@ export const useSchedulerHandlers = ({
         }
 
         // Create a new recurring event starting from the modified occurrence
-        const newSeriesEvent: IcsEvent = {
-          ...event,
-          uid: crypto.randomUUID(),
-          recurrenceId: undefined,
-          recurrenceRule: sourceEvent.recurrenceRule,
-          sequence: 0,
-        };
+        const newSeriesEvent = withHiddenAttendees(
+          {
+            ...event,
+            uid: crypto.randomUUID(),
+            recurrenceId: undefined,
+            recurrenceRule: sourceEvent.recurrenceRule,
+            sequence: 0,
+          },
+          savedHidesAttendees(event, originalEvent, sourceIcsEvents),
+        );
 
         const newSeries = splitSeries(sourceIcsEvents, sourceEvent, newSeriesEvent, occurrenceDate);
         const createResult = await caldavService.createEvent({
@@ -448,11 +455,12 @@ export const useSchedulerHandlers = ({
         // 'all' or undefined: update the entire event/series.
         let eventToUpdate = event;
         let etag = modalState.etag;
+        let sourceEvents: IcsEvent[] | undefined;
 
         const isRecurring = !!event.recurrenceRule;
         const fetchResult = await caldavService.fetchEvent(modalState.eventUrl);
         if (fetchResult.success && fetchResult.data) {
-          const sourceEvents = fetchResult.data.data.events ?? [];
+          sourceEvents = fetchResult.data.data.events ?? [];
           const sourceEvent = sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
           if (sourceEvent) {
             if (isRecurring) {
@@ -482,6 +490,12 @@ export const useSchedulerHandlers = ({
           }
           etag = fetchResult.data.etag;
         }
+        // Without the stored event, the write uses the ETag of the grid,
+        // which a newer event refuses. Then the form can decide.
+        const hidden = sourceEvents
+          ? savedHidesAttendees(event, originalEvent, sourceEvents)
+          : hidesAttendees(event);
+        eventToUpdate = withHiddenAttendees(eventToUpdate, hidden);
 
         const sourceCalendarUrl = getCalendarUrlFromEventUrl(modalState.eventUrl);
 
@@ -493,6 +507,21 @@ export const useSchedulerHandlers = ({
         let updateUrl = modalState.eventUrl;
         let updateEtag = etag;
         if (sourceCalendarUrl !== targetCalendarUrl) {
+          // The update of a transfer goes out before the PUT. Hide the list
+          // first, so that this update hides it too.
+          if (hidden && !meetingHidesAttendees(sourceEvents, event.uid)) {
+            const hiding = await caldavService.setMeetingHidesAttendees(
+              modalState.eventUrl,
+              event.uid,
+              true,
+              etag,
+            );
+            if (!hiding.success) {
+              throw new Error(hiding.error || "Failed to hide the guest list");
+            }
+            etag = hiding.data?.etag;
+          }
+
           const moveResult = await caldavService.moveEvent({
             sourceEventUrl: modalState.eventUrl,
             targetCalendarUrl,
@@ -917,13 +946,17 @@ export const useSchedulerHandlers = ({
             defaultTimezone: tz,
           });
 
-          const newSeriesEvent: IcsEvent = {
-            ...newIcsEvent,
-            uid: crypto.randomUUID(),
-            recurrenceId: undefined,
-            recurrenceRule: sourceEvent.recurrenceRule,
-            sequence: 0,
-          };
+          // A drag does not change the setting: the current series decides.
+          const newSeriesEvent = withHiddenAttendees(
+            {
+              ...newIcsEvent,
+              uid: crypto.randomUUID(),
+              recurrenceId: undefined,
+              recurrenceRule: sourceEvent.recurrenceRule,
+              sequence: 0,
+            },
+            meetingHidesAttendees(sourceIcsEvents, extProps.uid),
+          );
 
           const calUrl = extProps.calendarUrl || calendarUrl;
           const newSeries = splitSeries(

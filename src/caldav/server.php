@@ -387,7 +387,7 @@ $server->addPlugin(new DAV\PropertyStorage\Plugin(
 ));
 
 // Shared calendar privacy: CLASS enforcement, freebusy shares, VALARM stripping
-$server->addPlugin(new SharedCalendarPrivacyPlugin($pdo));
+$server->addPlugin(new SharedCalendarPrivacyPlugin($pdo, $caldavBackend));
 
 // Start server
 $server->start();

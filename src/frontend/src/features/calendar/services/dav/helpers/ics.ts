@@ -54,8 +54,24 @@ export const withHiddenAttendees = (event: IcsEvent, hidden: boolean): IcsEvent 
 export const meetingHidesAttendees = (events: IcsEvent[] | undefined, uid: string): boolean =>
   !!events?.some((e) => e.uid === uid && hidesAttendees(e));
 
-/** Give every VEVENT of the meeting of `event` the setting of `event`. */
-export const withMeetingGuestList = (events: IcsEvent[], event: IcsEvent): IcsEvent[] => {
-  const hidden = hidesAttendees(event);
-  return events.map((e) => (e.uid === event.uid ? withHiddenAttendees(e, hidden) : e));
-};
+/**
+ * Tell if a save of `edited` hides the guest list. The edited event
+ * decides when the user changed the setting since the form opened on
+ * `opened`. Else the stored events decide: another edit can change the
+ * setting while the form is open.
+ */
+export const savedHidesAttendees = (
+  edited: IcsEvent,
+  opened: Partial<IcsEvent> | null | undefined,
+  stored: IcsEvent[],
+): boolean =>
+  hidesAttendees(edited) !== hidesAttendees(opened)
+    ? hidesAttendees(edited)
+    : meetingHidesAttendees(stored, edited.uid);
+
+/** Give every VEVENT of the meeting `uid` the setting `hidden`. */
+export const withMeetingHiddenAttendees = (
+  events: IcsEvent[],
+  uid: string,
+  hidden: boolean,
+): IcsEvent[] => events.map((e) => (e.uid === uid ? withHiddenAttendees(e, hidden) : e));

@@ -32,8 +32,6 @@ export interface EventModalProps {
   mode: "create" | "edit";
   event: Partial<IcsEvent> | null;
   calendarUrl: string;
-  /** Another VEVENT of the meeting is public while this one is not */
-  publicInOtherOccurrences?: boolean;
   calendars: CalDavCalendar[];
   adapter: EventCalendarAdapter;
   onSave: (event: IcsEvent, calendarUrl: string, option?: RecurringEditOption) => Promise<void>;
@@ -93,8 +91,6 @@ export interface EventModalState {
   calendarUrl: string;
   eventUrl?: string;
   etag?: string;
-  /** Another VEVENT of the meeting is public while this one is not */
-  publicInOtherOccurrences?: boolean;
 }
 
 /**

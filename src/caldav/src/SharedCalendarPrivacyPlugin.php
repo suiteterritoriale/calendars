@@ -46,8 +46,8 @@
  * Architecture: propFind hook (data layer) for REPORT/PROPFIND,
  * afterMethod:GET for direct .ics downloads (iCalendar or jCal),
  * beforeMethod:COPY/MOVE to block exfiltration of events a sharee may not
- * see in full, and report to refuse a calendar-query that filters on the
- * content of the events.
+ * see in full, and report to match a calendar-query against the masked
+ * events.
  */
 
 namespace Calendars\SabreDav;
@@ -83,12 +83,16 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
     /** @var \PDO */
     protected $pdo;
 
+    /** @var AuditCalDAVBackend */
+    private $caldavBackend;
+
     /** @var array Per-request cache: calendar path -> [access, isFreebusy] */
     private $cache = [];
 
-    public function __construct(\PDO $pdo)
+    public function __construct(\PDO $pdo, AuditCalDAVBackend $caldavBackend)
     {
         $this->pdo = $pdo;
+        $this->caldavBackend = $caldavBackend;
     }
 
     public function initialize(Server $server)
@@ -101,9 +105,8 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
         // Response-layer: filter GET (direct .ics, ICS export)
         $server->on('afterMethod:GET', [$this, 'filterGetResponse'], 210);
 
-        // A calendar-query matches its filters against the stored event,
-        // before the masking. Runs before the CalDAV plugin (priority 100).
-        $server->on('report', [$this, 'refuseRevealingQuery'], 90);
+        // Runs before the CalDAV plugin (priority 100).
+        $server->on('report', [$this, 'maskQuery'], 90);
 
         // Block COPY/MOVE of events a sharee may not see in full. These
         // operations read the raw stored bytes server-side (they never
@@ -431,53 +434,28 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
     }
 
     // ========================================================================
-    // report — refuse a calendar-query that would reveal masked data
+    // report — match a calendar-query against the masked events
     // ========================================================================
 
     /**
-     * Refuse a calendar-query whose filters test the content of the events
-     * on a read or freebusy share. The server matches the filters against
-     * the stored event, so the list of matching events would reveal what
-     * the masking hides: the details of a private or confidential event, or
-     * the guests of a meeting that hides its guest list. A query by time
-     * range or by UID stays allowed.
+     * On a read or freebusy share, match the filters of a calendar-query
+     * against the events as the sharee sees them. Matched against the
+     * stored events, the list of results would reveal what the masking
+     * hides, such as the guests of a meeting that hides its guest list.
+     * A query on one event matches its masked calendar-data already.
      */
-    public function refuseRevealingQuery($reportName, $report, $path)
+    public function maskQuery($reportName, $report, $path)
     {
         if ($reportName !== '{urn:ietf:params:xml:ns:caldav}calendar-query'
             || !$this->shouldFilter($path)
         ) {
             return;
         }
-        if ($this->testsContent($report->filters, true)) {
-            throw new DAV\Exception\Forbidden(
-                'A query on a shared calendar can only filter by time range or UID'
-            );
-        }
-    }
-
-    /**
-     * True if the comp-filter tests the content of the events: a prop-filter
-     * other than a text-match on UID, or a comp-filter below the VEVENT
-     * level (such as VALARM).
-     */
-    private function testsContent(array $filter, bool $isCalendar): bool
-    {
-        foreach ($filter['prop-filters'] ?? [] as $propFilter) {
-            if (strtoupper((string) $propFilter['name']) !== 'UID'
-                || $propFilter['is-not-defined']
-                || $propFilter['param-filters']
-                || $propFilter['time-range']
-            ) {
-                return true;
-            }
-        }
-        foreach ($filter['comp-filters'] ?? [] as $compFilter) {
-            if (!$isCalendar || $this->testsContent($compFilter, false)) {
-                return true;
-            }
-        }
-        return false;
+        $freebusy = $this->isFreebusy($path);
+        $viewerEmail = $this->currentUserEmail();
+        $this->caldavBackend->setQueryView(
+            fn (string $data) => $this->applyRules($data, $freebusy, $viewerEmail)
+        );
     }
 
     // ========================================================================

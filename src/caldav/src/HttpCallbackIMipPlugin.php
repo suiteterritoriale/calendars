@@ -24,10 +24,10 @@ use Sabre\VObject\Recur\EventIterator;
 
 class HttpCallbackIMipPlugin extends IMipPlugin
 {
-    private const WRITE_PROPERTIES = ['CREATED', 'DTSTAMP', 'LAST-MODIFIED', 'SEQUENCE'];
-
-    /** A change of the hidden guest list alone sends no email. */
-    private const SILENT_PROPERTIES = [HiddenGuestList::PROPERTY];
+    /** Their change alone sends no email. */
+    private const SILENT_PROPERTIES = [
+        'CREATED', 'DTSTAMP', 'LAST-MODIFIED', 'SEQUENCE', HiddenGuestList::PROPERTY,
+    ];
 
     private const TIME_PROPERTIES = ['DTEND', 'DTSTART', 'DURATION', 'RECURRENCE-ID'];
 
@@ -80,11 +80,12 @@ class HttpCallbackIMipPlugin extends IMipPlugin
 
     /**
      * UIDs of the events that this request changes only by new entries
-     * for regular dates. Each new entry is a copy of its date, with other
-     * answers of the attendees.
-     * @var array<string, true>
+     * for regular dates, with the schedule status to set. Each new entry is
+     * a copy of its date, with other answers of the attendees or another
+     * hidden guest list.
+     * @var array<string, string>
      */
-    private $answerOnlyUids = [];
+    private $silentUids = [];
 
     /**
      * Constructor
@@ -157,8 +158,11 @@ class HttpCallbackIMipPlugin extends IMipPlugin
         }
 
         try {
-            if ($this->onlyAddsRegularDates($vCal, $stored)) {
-                $this->answerOnlyUids[(string) $vCal->VEVENT->UID] = true;
+            $settingChanged = HiddenGuestList::isHidden($vCal) !== HiddenGuestList::isHidden($stored);
+            if ($this->onlyAddsRegularDates($vCal, $stored, $settingChanged)) {
+                $this->silentUids[(string) $vCal->VEVENT->UID] = $settingChanged
+                    ? '1.0;The change only sets who sees the guest list'
+                    : '1.0;The change only records an answer for one date';
             }
         } catch (\Exception $e) {
             error_log("[HttpCallbackIMipPlugin] Failed to compare the stored event: " . $e->getMessage());
@@ -177,8 +181,13 @@ class HttpCallbackIMipPlugin extends IMipPlugin
      * SabreDAV marks each new entry as a significant change for all the
      * attendees. A copy of a regular date with other answers changes
      * nothing for them.
+     *
+     * When the write changes the hidden guest list, the series can use any
+     * rule: the dates come from EventIterator alone. The app adds the copy
+     * of a date that EventIterator gives, and the copy changes nothing else
+     * for the guests.
      */
-    private function onlyAddsRegularDates(VCalendar $vCal, VCalendar $stored): bool
+    private function onlyAddsRegularDates(VCalendar $vCal, VCalendar $stored, bool $settingChanged): bool
     {
         if (!isset($stored->VEVENT->ORGANIZER)
             || $this->hasRange($vCal)
@@ -196,22 +205,22 @@ class HttpCallbackIMipPlugin extends IMipPlugin
         if (!isset($storedEntries['master'])) {
             return false;
         }
-        if (!$this->isPlainSeries($storedEntries['master'])) {
+        $checkRule = !$settingChanged;
+        if ($checkRule && !$this->isPlainSeries($storedEntries['master'])) {
             return false;
         }
 
         $kept = 0;
         $added = false;
-        $skipped = array_merge(self::WRITE_PROPERTIES, self::SILENT_PROPERTIES);
         foreach ($vCal->VEVENT as $vevent) {
             $storedEntry = $storedEntries[$this->recurrenceId($vevent)] ?? null;
             if ($storedEntry) {
                 $kept++;
-                if ($this->answerless($vevent, $skipped)
-                    !== $this->answerless($storedEntry, $skipped)) {
+                if ($this->answerless($vevent, self::SILENT_PROPERTIES)
+                    !== $this->answerless($storedEntry, self::SILENT_PROPERTIES)) {
                     return false;
                 }
-            } elseif ($this->matchesRegularDate($vevent, $stored, $storedEntries['master'])) {
+            } elseif ($this->matchesRegularDate($vevent, $stored, $storedEntries['master'], $checkRule)) {
                 $added = true;
             } else {
                 return false;
@@ -290,9 +299,10 @@ class HttpCallbackIMipPlugin extends IMipPlugin
      * Tell if a new entry is a copy of its date in the stored series.
      *
      * The times can have another form with the same value. The answers of
-     * the attendees and the write properties can differ.
+     * the attendees and the write properties can differ. Without
+     * $checkRule, the date does not have to fit the RRULE (see fitsRule).
      */
-    private function matchesRegularDate(VEvent $vevent, VCalendar $stored, VEvent $master): bool
+    private function matchesRegularDate(VEvent $vevent, VCalendar $stored, VEvent $master, bool $checkRule): bool
     {
         if (!isset($vevent->{'RECURRENCE-ID'})) {
             return false;
@@ -306,7 +316,7 @@ class HttpCallbackIMipPlugin extends IMipPlugin
         if (!$occurrences->valid() || $occurrences->getDtStart() != $date) {
             return false;
         }
-        if (!$this->fitsRule($date, $master)) {
+        if ($checkRule && !$this->fitsRule($date, $master)) {
             return false;
         }
 
@@ -315,7 +325,7 @@ class HttpCallbackIMipPlugin extends IMipPlugin
         if ($regular->{'RECURRENCE-ID'}->getDateTime() != $date) {
             return false;
         }
-        $skipped = array_merge(self::WRITE_PROPERTIES, self::SILENT_PROPERTIES, self::TIME_PROPERTIES);
+        $skipped = array_merge(self::SILENT_PROPERTIES, self::TIME_PROPERTIES);
         return $vevent->DTSTART->getDateTime() == $occurrences->getDtStart()
             && $vevent->DTSTART->hasTime() === $regular->DTSTART->hasTime()
             && $vevent->DTSTART->isFloating() === $regular->DTSTART->isFloating()
@@ -518,8 +528,8 @@ class HttpCallbackIMipPlugin extends IMipPlugin
             return;
         }
 
-        if ('REQUEST' === $iTipMessage->method && isset($this->answerOnlyUids[$iTipMessage->uid])) {
-            $iTipMessage->scheduleStatus = '1.0;The change only records an answer for one date';
+        if ('REQUEST' === $iTipMessage->method && isset($this->silentUids[$iTipMessage->uid])) {
+            $iTipMessage->scheduleStatus = $this->silentUids[$iTipMessage->uid];
             return;
         }
 

@@ -17,7 +17,9 @@
  * When the meeting hides its guest list, each message to a guest lists
  * only this guest among the people (see HiddenGuestList). A change of this
  * setting alone is not significant: it sends no email, but the local
- * delivery still updates the copies of the guests on this server.
+ * delivery still updates the copies of the guests on this server. The
+ * alarms that the copy keeps lose the addresses that the guest must not
+ * see.
  */
 
 namespace Calendars\SabreDav;
@@ -60,6 +62,7 @@ class ITipBroker extends Broker
             return $result;
         }
 
+        $hidden = HiddenGuestList::isHidden($itipMessage->message);
         foreach ($result->select('VEVENT') as $vevent) {
             $kept = $alarms[$this->recurrenceKey($vevent)] ?? $alarms[''] ?? null;
             if (null === $kept) {
@@ -68,6 +71,11 @@ class ITipBroker extends Broker
             $vevent->remove('VALARM');
             foreach ($kept as $alarm) {
                 $vevent->add(clone $alarm);
+            }
+            // The copy can hold an EMAIL alarm of the organizer from a time
+            // when the list was visible.
+            if ($hidden) {
+                HiddenGuestList::filterAlarms($vevent, $itipMessage->recipient, $itipMessage->sender);
             }
         }
         return $result;

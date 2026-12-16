@@ -20,6 +20,7 @@ namespace Calendars\SabreDav;
 
 use Sabre\VObject\Component;
 use Sabre\VObject\Component\VCalendar;
+use Sabre\VObject\Property;
 
 final class HiddenGuestList
 {
@@ -28,6 +29,9 @@ final class HiddenGuestList
     public const THUNDERBIRD_PROPERTY = 'X-MOZ-SEND-INVITATIONS-UNDISCLOSED';
 
     private const VISIBLE_CUTYPES = ['ROOM', 'RESOURCE'];
+
+    /** Parameters of ATTENDEE whose values are addresses of other people. */
+    private const ADDRESS_PARAMETERS = ['DELEGATED-FROM', 'DELEGATED-TO', 'MEMBER'];
 
     /**
      * Tells if a VEVENT of the calendar hides the guest list.
@@ -76,10 +80,17 @@ final class HiddenGuestList
     /**
      * Removes from the message the attendees that the recipient must not
      * see. The recipient, the organizer and the rooms and resources stay.
+     *
+     * Each VEVENT gets the property: the message can hold only the
+     * occurrences of the recipient, without the VEVENT that has it.
      */
     public static function filterMessage(VCalendar $message, string $recipient, ?string $organizer): void
     {
         foreach ($message->select('VEVENT') as $vevent) {
+            if (!self::isTrue($vevent, self::PROPERTY)) {
+                $vevent->remove(self::PROPERTY);
+                $vevent->add(self::PROPERTY, 'TRUE');
+            }
             self::filterEvent($vevent, $recipient, $organizer);
         }
     }
@@ -87,15 +98,33 @@ final class HiddenGuestList
     /**
      * Removes from the event the attendees that the viewer must not see.
      *
-     * An EMAIL alarm lists in ATTENDEE the people it emails. Such an alarm
-     * keeps only the visible addresses, and goes away if none is left.
+     * The attendees that stay keep, in DELEGATED-FROM, DELEGATED-TO and
+     * MEMBER, only the visible addresses.
      */
     public static function filterEvent(Component $event, string $viewer, ?string $organizer): void
     {
-        $kept = array_filter([self::address($viewer), $organizer ? self::address($organizer) : null]);
-        self::removeHiddenAttendees($event, $kept);
+        self::removeHiddenAttendees($event, self::keptAddresses($viewer, $organizer));
+        self::filterAlarms($event, $viewer, $organizer);
+    }
+
+    /**
+     * Removes from the alarms of the event the addresses that the viewer
+     * must not see.
+     *
+     * An EMAIL alarm lists in ATTENDEE the people it emails. Such an alarm
+     * keeps only the visible addresses, and goes away if none is left.
+     */
+    public static function filterAlarms(Component $event, string $viewer, ?string $organizer): void
+    {
+        $kept = self::keptAddresses($viewer, $organizer);
+        $visible = $kept;
+        foreach ($event->select('ATTENDEE') as $attendee) {
+            if (self::isVisible($attendee, $kept)) {
+                $visible[] = self::address($attendee->getValue());
+            }
+        }
         foreach ($event->select('VALARM') as $alarm) {
-            self::removeHiddenAttendees($alarm, $kept);
+            self::removeHiddenAttendees($alarm, $kept, $visible);
             if (!isset($alarm->ATTENDEE)
                 && strtoupper(trim((string) ($alarm->ACTION ?? ''))) === 'EMAIL'
             ) {
@@ -104,16 +133,62 @@ final class HiddenGuestList
         }
     }
 
-    private static function removeHiddenAttendees(Component $component, array $kept): void
+    private static function keptAddresses(string $viewer, ?string $organizer): array
     {
+        return array_values(array_filter([self::address($viewer), $organizer ? self::address($organizer) : null]));
+    }
+
+    /**
+     * Removes the attendees that are not visible, then the hidden addresses
+     * from the parameters of the others.
+     *
+     * @param array|null $visible Addresses allowed in the parameters. By
+     *                            default, the attendees that stay.
+     */
+    private static function removeHiddenAttendees(Component $component, array $kept, ?array $visible = null): void
+    {
+        $staying = [];
         foreach ($component->select('ATTENDEE') as $attendee) {
-            $cutype = strtoupper((string) ($attendee['CUTYPE'] ?? ''));
-            if (in_array(self::address($attendee->getValue()), $kept, true)
-                || in_array($cutype, self::VISIBLE_CUTYPES, true)
-            ) {
+            if (self::isVisible($attendee, $kept)) {
+                $staying[] = $attendee;
                 continue;
             }
             $component->remove($attendee);
+        }
+
+        $visible ??= array_merge($kept, array_map(fn ($a) => self::address($a->getValue()), $staying));
+        foreach ($staying as $attendee) {
+            self::removeHiddenParameterValues($attendee, $visible);
+        }
+    }
+
+    private static function isVisible(Property $attendee, array $kept): bool
+    {
+        $cutype = strtoupper((string) ($attendee['CUTYPE'] ?? ''));
+        return in_array(self::address($attendee->getValue()), $kept, true)
+            || in_array($cutype, self::VISIBLE_CUTYPES, true);
+    }
+
+    /**
+     * Keeps only the visible addresses in the parameters that name other
+     * people. A parameter with no visible address left goes away.
+     */
+    private static function removeHiddenParameterValues(Property $attendee, array $visible): void
+    {
+        foreach (self::ADDRESS_PARAMETERS as $name) {
+            if (!isset($attendee[$name])) {
+                continue;
+            }
+            $values = $attendee[$name]->getParts();
+            $shown = array_values(array_filter(
+                $values,
+                fn ($value) => in_array(self::address((string) $value), $visible, true)
+            ));
+            if (!$shown) {
+                unset($attendee[$name]);
+            } elseif (count($shown) !== count($values)) {
+                $attendee[$name] = $shown;
+            }
         }
     }
 

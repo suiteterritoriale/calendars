@@ -5,6 +5,8 @@
  * These types represent the EventCalendar library format
  */
 
+import type { IcsEvent } from "ts-ics";
+
 // ============================================================================
 // Duration Types
 // ============================================================================
@@ -424,6 +426,11 @@ export type CalDavToEventCalendarOptions = {
    * calendar, else the signed-in user.
    */
   identity?: string;
+  /**
+   * All the stored VEVENTs of each event resource, by URL, when the events
+   * are the expanded occurrences of a time range.
+   */
+  storedEvents?: Map<string, IcsEvent[]>;
 };
 
 export type EventCalendarToCalDavOptions = {

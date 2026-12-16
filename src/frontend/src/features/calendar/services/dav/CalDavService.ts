@@ -54,10 +54,11 @@ import {
 import { getIcalTimezoneBlock } from "./helpers/ical-timezones";
 import {
   generateIcs,
+  hidesAttendees,
   meetingHidesAttendees,
   parseIcs,
   withHiddenAttendees,
-  withMeetingGuestList,
+  withMeetingHiddenAttendees,
 } from "./helpers/ics";
 import {
   buildOccurrenceReply,
@@ -643,6 +644,8 @@ export class CalDavService {
 
       const icsText = fetchResult.body;
       const calendar = parseIcs(icsText);
+      // The removed override can be the only VEVENT with the setting.
+      const hidden = meetingHidesAttendees(calendar.events, uid);
 
       const sourceEvent = calendar.events?.find((e) => e.uid === uid && !e.recurrenceId);
       if (!sourceEvent) {
@@ -690,6 +693,7 @@ export class CalDavService {
         };
         sourceEvent.exceptionDates = [...(sourceEvent.exceptionDates ?? []), newExdate];
       }
+      calendar.events = withMeetingHiddenAttendees(calendar.events ?? [], uid, hidden);
 
       this.validateTimezones(calendar);
       const updatedIcsText = generateIcs(calendar);
@@ -739,6 +743,8 @@ export class CalDavService {
 
       const icsText = fetchResult.body;
       const calendar = parseIcs(icsText);
+      // A removed override can be the only VEVENT with the setting.
+      const hidden = meetingHidesAttendees(calendar.events, uid);
 
       const sourceEvent = calendar.events?.find((e) => e.uid === uid && !e.recurrenceId);
       if (!sourceEvent) {
@@ -777,6 +783,7 @@ export class CalDavService {
           return !(exd.date.getTime() >= cutoffMs || (exd.local?.date.getTime() ?? -1) >= cutoffMs);
         });
       }
+      calendar.events = withMeetingHiddenAttendees(calendar.events ?? [], uid, hidden);
 
       this.validateTimezones(calendar);
       const updatedIcsText = generateIcs(calendar);
@@ -897,7 +904,11 @@ export class CalDavService {
 
         calendar.events = [...(calendar.events ?? []), overrideVevent];
       }
-      calendar.events = withMeetingGuestList(calendar.events!, overrideEvent);
+      calendar.events = withMeetingHiddenAttendees(
+        calendar.events!,
+        overrideEvent.uid,
+        hidesAttendees(overrideEvent),
+      );
 
       this.validateTimezones(calendar);
       const updatedIcsText = generateIcs(calendar);
@@ -995,7 +1006,11 @@ export class CalDavService {
       const icsCalendar: IcsCalendar = {
         prodId: "-//CalDavService//NONSGML v1.0//EN",
         version: "2.0",
-        events: withMeetingGuestList([event, ...(params.overrides ?? [])], event),
+        events: withMeetingHiddenAttendees(
+          [event, ...(params.overrides ?? [])],
+          event.uid,
+          hidesAttendees(event),
+        ),
       };
 
       this.validateTimezones(icsCalendar);
@@ -1075,7 +1090,11 @@ export class CalDavService {
 
         icsCalendar.events = [...icsCalendar.events];
         icsCalendar.events[existingIndex] = updatedEvent;
-        icsCalendar.events = withMeetingGuestList(icsCalendar.events, updatedEvent);
+        icsCalendar.events = withMeetingHiddenAttendees(
+          icsCalendar.events,
+          updatedEvent.uid,
+          hidesAttendees(updatedEvent),
+        );
 
         // SabreDAV refuses a series whose components have different
         // organizers. The overrides take the organizer of the series.
@@ -1178,6 +1197,51 @@ export class CalDavService {
       this._events.set(updatedEvent.url, updatedEvent);
       return updatedEvent;
     }, "Failed to update event");
+  }
+
+  /**
+   * Write only the hidden guest list setting, on every VEVENT of the
+   * meeting. This change alone sends no email, but it updates the copies
+   * of the guests on this server.
+   *
+   * Returns the new ETag.
+   */
+  async setMeetingHidesAttendees(
+    eventUrl: string,
+    uid: string,
+    hidden: boolean,
+    etag?: string,
+  ): Promise<CalDavResponse<{ etag?: string }>> {
+    return asResult(async () => {
+      const fetchResult = await davRequest({
+        url: eventUrl,
+        method: "GET",
+        headers: { Accept: "text/calendar" },
+      });
+      if (!fetchResult.success || fetchResult.body === undefined) {
+        throw davFailure(fetchResult, "Failed to fetch event");
+      }
+
+      const calendar = parseIcs(fetchResult.body);
+      calendar.events = withMeetingHiddenAttendees(calendar.events ?? [], uid, hidden);
+      this.validateTimezones(calendar);
+
+      const updateResult = await davRequest({
+        url: eventUrl,
+        method: "PUT",
+        body: generateIcs(calendar),
+        contentType: "text/calendar; charset=utf-8",
+        headers: etag ? { "If-Match": etag } : undefined,
+      });
+      if (!updateResult.success) {
+        throw davFailure(updateResult, "Failed to update event");
+      }
+
+      // The server sends no ETag when it changes the written data.
+      const newEtag =
+        updateResult.responseHeaders?.get("ETag") ?? (await this.fetchEvent(eventUrl)).data?.etag;
+      return { etag: newEtag ?? undefined };
+    }, "Failed to change the guest list setting");
   }
 
   /**
