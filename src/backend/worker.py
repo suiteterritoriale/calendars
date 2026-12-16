@@ -9,6 +9,7 @@ Usage:
     python worker.py --exclude=sync           # Process all except sync
     python worker.py --concurrency=4          # Set worker concurrency
     python worker.py -v 2                     # Verbose logging
+    python worker.py --no-scheduler           # Do not run the scheduler
 
 Queue priority order (highest to lowest):
     1. default  - General / high-priority tasks
@@ -42,6 +43,10 @@ install(check_options=True)
 import django  # pylint: disable=wrong-import-position
 
 django.setup()
+
+# Periodic task scheduler, forked by dramatiq. A Redis lock makes sure that
+# only one worker sends the periodic tasks.
+SCHEDULER = "calendars.scheduler:run_scheduler"
 
 # Queue definitions in priority order
 ALL_QUEUES = ["default", "import", "sync"]
@@ -133,6 +138,12 @@ def parse_args():
         default=1,
         help="Verbosity level (0=minimal, 1=normal, 2=verbose). Default: 1",
     )
+    parser.add_argument(
+        "--no-scheduler",
+        dest="scheduler",
+        action="store_false",
+        help="Do not run the periodic task scheduler.",
+    )
     return parser.parse_args()
 
 
@@ -185,6 +196,9 @@ def main():
         "--worker-shutdown-timeout",
         "600000",
     ]
+
+    if args.scheduler:
+        dramatiq_args.extend(["--fork-function", SCHEDULER])
 
     if args.verbosity > 1:
         dramatiq_args.append("-v")
