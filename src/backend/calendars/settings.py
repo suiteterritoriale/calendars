@@ -103,37 +103,34 @@ class Base(Configuration):
         None, environ_name="MESSAGES_CHANNEL_ID", environ_prefix=None
     )
 
-    # Who the attendee field suggests (lasuite.contact_search).
-    # The default backend searches the users of the organization of the user.
-    # core.contact_search.ContactsBackend searches the contacts and groups of
-    # the user in La Suite Contacts. See docs/contacts.md.
-    LASUITE_CONTACT_SEARCH = {
-        "BACKEND": values.Value(
-            "core.contact_search.LocalContactSearchBackend",
-            environ_name="LASUITE_CONTACT_SEARCH_BACKEND",
-            environ_prefix=None,
-        ),
-        "PARAMETERS": values.DictValue(
-            {},
-            environ_name="LASUITE_CONTACT_SEARCH_PARAMETERS",
-            environ_prefix=None,
-        ),
-        # This backend answers when the main one cannot.
-        "FALLBACK": {
-            "BACKEND": values.Value(
-                "core.contact_search.LocalContactSearchBackend",
-                environ_name="LASUITE_CONTACT_SEARCH_FALLBACK_BACKEND",
-                environ_prefix=None,
-            ),
-        },
-    }
-    # Service channel of La Suite Contacts, with the interactions:write scope.
-    # Calendars reports the sent invitations with it.
+    # La Suite Contacts, the address book of the user. The attendee field
+    # suggests its people and groups. Off while CONTACTS_BASE_URL is unset:
+    # the field then suggests the users of the organization.
+    CONTACTS_BASE_URL = values.Value(
+        None, environ_name="CONTACTS_BASE_URL", environ_prefix=None
+    )
+    # "token": as the user, with the access token of their session (needs
+    # OIDC_STORE_ACCESS_TOKEN). "channel": as Calendars, on behalf of the
+    # user, through a Contacts channel.
+    CONTACTS_AUTH_MODE = values.Value(
+        "token", environ_name="CONTACTS_AUTH_MODE", environ_prefix=None
+    )
+    # A Contacts channel. Calendars reports the invitations with it, in
+    # either mode (scope interactions:write).
     CONTACTS_CHANNEL_ID = values.Value(
         None, environ_name="CONTACTS_CHANNEL_ID", environ_prefix=None
     )
     CONTACTS_CHANNEL_API_KEY = SecretFileValue(
         None, environ_name="CONTACTS_CHANNEL_API_KEY", environ_prefix=None
+    )
+    # Short: the attendee field waits for it while the user types.
+    CONTACTS_TIMEOUT = values.FloatValue(
+        2.0, environ_name="CONTACTS_TIMEOUT", environ_prefix=None
+    )
+    # How long Contacts is left alone once it keeps failing, so that the
+    # attendee field does not wait for it on every keystroke.
+    CONTACTS_UNAVAILABLE_COOLDOWN = values.PositiveIntegerValue(
+        30, environ_name="CONTACTS_UNAVAILABLE_COOLDOWN", environ_prefix=None
     )
 
     # Default calendar sharing level for new organizations.
@@ -771,14 +768,6 @@ class Base(Configuration):
         environ_name="OIDC_STORE_REFRESH_TOKEN_KEY",
         environ_prefix=None,
     )
-    # Seconds from the login to the first refresh of the access token. It
-    # must be less than the lifetime of an access token of the identity
-    # provider, or a resource server refuses the token in the meantime.
-    OIDC_RENEW_ID_TOKEN_EXPIRY_SECONDS = values.PositiveIntegerValue(
-        default=60 * 15,
-        environ_name="OIDC_RENEW_ID_TOKEN_EXPIRY_SECONDS",
-        environ_prefix=None,
-    )
 
     # OIDC claims to store
     OIDC_STORE_CLAIMS = values.ListValue(
@@ -1023,6 +1012,9 @@ class Base(Configuration):
                     "OIDC_USERINFO_ORGANIZATION_CLAIM must be siret for the "
                     "DeployCenter backend."
                 )
+
+        if cls.CONTACTS_AUTH_MODE not in ("token", "channel"):
+            raise ValueError('CONTACTS_AUTH_MODE must be "token" or "channel".')
 
         if cls.FRONTEND_SILENT_LOGIN_ENABLED:
             missing = [

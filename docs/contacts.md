@@ -1,41 +1,43 @@
 # La Suite Contacts
 
-Calendars can use La Suite Contacts to suggest the attendees of an event.
-This is optional. By default, the attendee field suggests the users of the
-organization. The contact search of django-lasuite
-(`lasuite.contact_search`) selects the source of the suggestions.
+Calendars can use [Contacts](https://github.com/suiteterritoriale/contacts),
+the address book of La Suite, to suggest the attendees of an event. This is
+optional. Without Contacts, the attendee field suggests the users of the
+organization, from 3 characters.
 
-| Backend | Suggests | Shortest query |
-|---|---|---|
-| `core.contact_search.LocalContactSearchBackend` (default) | The active users of the organization of the user | 3 characters |
-| `core.contact_search.ContactsBackend` | The contacts and groups of the user in [La Suite Contacts](https://github.com/suitenumerique/contacts), most invited first | 1 character |
+With Contacts:
 
-With the Contacts backend:
-
+- The attendee field suggests the people, organizations and groups of the
+  address book of the user, from the first character, most invited first.
 - A group shows as one row. A pick adds each member that has an address.
-- If Contacts cannot answer, the fallback backend answers. By default, this
-  is the local backend.
+- When Contacts is unavailable, the field suggests the users of the
+  organization. After 5 failures in 30 seconds, Calendars stops calling
+  Contacts for `CONTACTS_UNAVAILABLE_COOLDOWN` seconds.
 - After Calendars sends a first invitation, it reports the attendee to
-  Contacts. Thus the people that the user invites most come first. A report
-  that fails never stops an invitation. The reports go in the `contacts`
-  queue. When Contacts does not answer, the reports stop for 5 minutes, so
-  they do not hold the workers. For full isolation, run a worker for this
-  queue only (`python worker.py --queues=contacts`) and exclude it from the
-  others.
+  Contacts, so that Contacts ranks the attendee higher. The pick of a group
+  is reported too. A report that fails never stops an invitation, and is not
+  retried.
 
-## Configure Calendars
+The browser never calls Contacts. All calls go through the backend.
+
+## Settings
+
+| Setting | Default | Description |
+|---|---|---|
+| `CONTACTS_BASE_URL` | None | Base URL of Contacts. The integration is off while unset. |
+| `CONTACTS_AUTH_MODE` | `token` | `token`: Calendars calls Contacts as the user, with the access token of their session (needs `OIDC_STORE_ACCESS_TOKEN`). `channel`: Calendars calls Contacts with a channel, on behalf of the user (by email). |
+| `CONTACTS_CHANNEL_ID` | None | Id of the Contacts channel. Calendars sends the reports with it, in either mode. Without a channel, nothing is reported. |
+| `CONTACTS_CHANNEL_API_KEY` | None | API key of the Contacts channel. Supports `_FILE`. |
+| `CONTACTS_TIMEOUT` | `2.0` | Timeout in seconds of a call to Contacts. The attendee field waits for it while the user types. |
+| `CONTACTS_UNAVAILABLE_COOLDOWN` | `30` | Seconds during which Calendars no longer calls Contacts once it keeps failing. |
+
+Example, in `token` mode:
 
 ```shell
-LASUITE_CONTACT_SEARCH_BACKEND=core.contact_search.ContactsBackend
-LASUITE_CONTACT_SEARCH_PARAMETERS={"base_url": "https://contacts.example.org"}
-
-# The search uses the access token of the user.
+CONTACTS_BASE_URL=https://contacts.example.org
 OIDC_STORE_ACCESS_TOKEN=True
 OIDC_STORE_REFRESH_TOKEN=True
 OIDC_STORE_REFRESH_TOKEN_KEY=<key from bin/fernetkey>
-OIDC_RENEW_ID_TOKEN_EXPIRY_SECONDS=240
-
-# Optional. Without it, Calendars does not report the invitations.
 CONTACTS_CHANNEL_ID=<channel id>
 CONTACTS_CHANNEL_API_KEY=<channel key>
 
@@ -44,27 +46,27 @@ API_USERS_LIST_THROTTLE_RATE_BURST=120/minute
 API_USERS_LIST_THROTTLE_RATE_SUSTAINED=1200/hour
 ```
 
-`LASUITE_CONTACT_SEARCH_PARAMETERS` is a Python dict literal. For its other
-keys, see the
-[django-lasuite guide](https://github.com/suitenumerique/django-lasuite/blob/main/documentation/how-to-use-contact-search-backend.md).
+In `token` mode, the access token of the session can expire before the
+session does. When Contacts refuses it, Calendars refreshes it once and
+calls again. The refresh token stops with the session of the user at the
+identity provider. Set the idle time of this session as long as a session of
+Calendars, or the field falls back to the users of the organization.
 
-Two token limits make the fallback answer without a message to the user:
+`channel` mode needs Contacts to accept a channel on its search and group
+endpoints. Today, Contacts accepts a channel on the reports only.
 
-- `OIDC_RENEW_ID_TOKEN_EXPIRY_SECONDS` must be less than the lifetime of an
-  access token. Keycloak gives 300 seconds by default.
-- Calendars refreshes the token only at a search. Set the idle time of the
-  session at the identity provider as long as a session of Calendars.
-  Keycloak gives 30 minutes by default.
+The reports go in the `contacts` queue of the worker. To keep them away from
+the emails, run a worker for this queue only
+(`python worker.py --queues=contacts`) and exclude it from the others.
 
 ## Configure Contacts and the identity provider
 
 - Calendars and Contacts use the same identity provider.
-- In Contacts, add the OIDC client id of Calendars to
-  `OIDC_RS_ALLOWED_AUDIENCES`. If this id is not `calendars`, also add it to
-  the `kinds` of `EXTERNAL_API`.
-- In the identity provider, add `contacts` to the audience of the tokens of
-  Calendars. In Keycloak, use an audience mapper on the Calendars client.
-- Create the service channel in Contacts:
+- In `token` mode, add the OIDC client id of Calendars to the
+  `OIDC_RS_ALLOWED_AUDIENCES` of Contacts.
+- If this client id is not `calendars`, add it to the `kinds` of the
+  `EXTERNAL_API` setting of Contacts, so that Contacts accepts the reports.
+- Create the channel in Contacts:
 
   ```shell
   python manage.py create_channel --name "Calendars interactions" \
@@ -84,7 +86,7 @@ which has the same test users:
    `host.docker.internal` for the JWKS, token and userinfo endpoints). Set
    `OIDC_RP_CLIENT_ID=calendars` and its secret.
 3. Add the settings above, with
-   `{"base_url": "http://host.docker.internal:8971"}`, and configure
+   `CONTACTS_BASE_URL=http://host.docker.internal:8971`, and configure
    Contacts as above.
 
 Log in as `user1` / `user1`. `make demo` in Contacts gives this user
