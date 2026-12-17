@@ -172,6 +172,24 @@ END:VCALENDAR"""
             response = client.get(self._ical_url(channel))
             assert response.status_code == HTTP_502_BAD_GATEWAY
 
+    def test_export_of_a_missing_calendar_returns_404(self):
+        """CalDAV does not find the calendar of the feed. The feed answers
+        404, not 502."""
+        channel = factories.ICalFeedChannelFactory()
+        client = APIClient()
+
+        with responses.RequestsMock() as rsps:
+            caldav_path = channel.caldav_path.lstrip("/")
+            rsps.add(
+                responses.GET,
+                f"{settings.CALDAV_URL}/caldav/{caldav_path}?export",
+                body=b"Not Found",
+                status=404,
+            )
+
+            response = client.get(self._ical_url(channel))
+            assert response.status_code == HTTP_404_NOT_FOUND
+
     def test_export_sets_security_headers(self):
         """Test that security headers are set correctly."""
         channel = factories.ICalFeedChannelFactory()

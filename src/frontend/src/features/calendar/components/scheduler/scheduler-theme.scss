@@ -153,6 +153,15 @@ $tablet: map.get($themes, "default", "globals", "breakpoints", "tablet");
   width: 100%;
 }
 
+.ec-event.ec-unanswered {
+  opacity: 0.7;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgb(255 255 255 / 30%) 0 4px,
+    transparent 4px 8px
+  );
+}
+
 // --- Shared custom-content styles ---
 .ec-custom__title {
   font-weight: 600;

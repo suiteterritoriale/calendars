@@ -39,10 +39,15 @@
  *   location, co-attendees). Bounded — they received the invite ICS by email
  *   anyway — and unforgeable: the viewer email comes from the authenticated
  *   principal, and a read-only sharee cannot add themselves as an attendee.
+ *   When the meeting hides its guest list, such a guest sees only what the
+ *   invitation shows: the other guests are removed, and COPY/MOVE is
+ *   refused (see HiddenGuestList).
  *
  * Architecture: propFind hook (data layer) for REPORT/PROPFIND,
- * afterMethod:GET for direct .ics downloads, beforeMethod:COPY/MOVE to
- * block exfiltration of events a sharee may not see in full.
+ * afterMethod:GET for direct .ics downloads (iCalendar or jCal),
+ * beforeMethod:COPY/MOVE to block exfiltration of events a sharee may not
+ * see in full, and report to match a calendar-query against the masked
+ * events.
  */
 
 namespace Calendars\SabreDav;
@@ -78,12 +83,16 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
     /** @var \PDO */
     protected $pdo;
 
+    /** @var AuditCalDAVBackend */
+    private $caldavBackend;
+
     /** @var array Per-request cache: calendar path -> [access, isFreebusy] */
     private $cache = [];
 
-    public function __construct(\PDO $pdo)
+    public function __construct(\PDO $pdo, AuditCalDAVBackend $caldavBackend)
     {
         $this->pdo = $pdo;
+        $this->caldavBackend = $caldavBackend;
     }
 
     public function initialize(Server $server)
@@ -95,6 +104,9 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
 
         // Response-layer: filter GET (direct .ics, ICS export)
         $server->on('afterMethod:GET', [$this, 'filterGetResponse'], 210);
+
+        // Runs before the CalDAV plugin (priority 100).
+        $server->on('report', [$this, 'maskQuery'], 90);
 
         // Block COPY/MOVE of events a sharee may not see in full. These
         // operations read the raw stored bytes server-side (they never
@@ -247,6 +259,28 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
     }
 
     /**
+     * True if the meeting hides its guest list from the viewer, a participant
+     * who sees the event only because it is a guest: the meeting is in
+     * $hiddenUids (see HiddenGuestList::hiddenUids), the share alone would
+     * mask the event ($class is not PUBLIC), and the viewer is not the
+     * organizer.
+     */
+    private function hidesGuestsFrom($component, array $hiddenUids, string $class, string $viewerEmail): bool
+    {
+        $uid = isset($component->UID) ? (string)$component->UID : '';
+        if (!isset($hiddenUids[$uid]) || $class === 'PUBLIC') {
+            return false;
+        }
+        $organizer = $this->organizerOf($component);
+        return $organizer === null || !$this->calAddressMatches($organizer, $viewerEmail);
+    }
+
+    private function organizerOf($component): ?string
+    {
+        return isset($component->ORGANIZER) ? (string)$component->ORGANIZER : null;
+    }
+
+    /**
      * Compare an iCalendar cal-address ("mailto:user@host" or bare address)
      * to an email, case-insensitively.
      */
@@ -366,8 +400,11 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
             return;
         }
 
+        // A GET can answer in jCal: the CalDAV plugin converts the event,
+        // and the ICS export merges the calendar, before this hook.
         $contentType = $response->getHeader('Content-Type') ?? '';
-        if (strpos($contentType, 'text/calendar') === false) {
+        $isJson = strpos($contentType, 'application/calendar+json') !== false;
+        if (!$isJson && strpos($contentType, 'text/calendar') === false) {
             return;
         }
 
@@ -376,10 +413,49 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
             return;
         }
 
-        $filtered = $this->applyRules($body, $this->isFreebusy($path), $this->currentUserEmail());
+        $freebusy = $this->isFreebusy($path);
+        $viewerEmail = $this->currentUserEmail();
+        if ($isJson) {
+            try {
+                $ical = Reader::readJson($body)->serialize();
+            } catch (\Exception $e) {
+                // applyRules fails closed on unparseable data.
+                $ical = '';
+            }
+            $filtered = json_encode(
+                Reader::read($this->applyRules($ical, $freebusy, $viewerEmail))->jsonSerialize()
+            );
+        } else {
+            $filtered = $this->applyRules($body, $freebusy, $viewerEmail);
+        }
         // getBodyAsString() consumes the body stream, so always set it again.
         $response->setBody($filtered);
         $response->setHeader('Content-Length', strlen($filtered));
+    }
+
+    // ========================================================================
+    // report — match a calendar-query against the masked events
+    // ========================================================================
+
+    /**
+     * On a read or freebusy share, match the filters of a calendar-query
+     * against the events as the sharee sees them. Matched against the
+     * stored events, the list of results would reveal what the masking
+     * hides, such as the guests of a meeting that hides its guest list.
+     * A query on one event matches its masked calendar-data already.
+     */
+    public function maskQuery($reportName, $report, $path)
+    {
+        if ($reportName !== '{urn:ietf:params:xml:ns:caldav}calendar-query'
+            || !$this->shouldFilter($path)
+        ) {
+            return;
+        }
+        $freebusy = $this->isFreebusy($path);
+        $viewerEmail = $this->currentUserEmail();
+        $this->caldavBackend->setQueryView(
+            fn (string $data) => $this->applyRules($data, $freebusy, $viewerEmail)
+        );
     }
 
     // ========================================================================
@@ -458,21 +534,26 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
 
         $viewerEmail = $this->currentUserEmail();
         $classByUid = $this->buildMasterClassByUid($vcal);
+        $hiddenUids = HiddenGuestList::hiddenUids($vcal);
 
         foreach ($vcal->getComponents() as $component) {
             $name = strtoupper($component->name);
             if (!in_array($name, ['VEVENT', 'VTODO', 'VJOURNAL'], true)) {
                 continue;
             }
-            // A participant sees the event in full (see applyRules), so it is
-            // not masked for them — copying it leaks nothing they can't read.
-            if ($viewerEmail !== null && $this->isParticipant($component, $viewerEmail)) {
-                continue;
-            }
             // Use the same fail-closed classification (incl. recurrence-override
             // inheritance) as the read path so a masked occurrence can't be
             // exfiltrated via COPY/MOVE.
             $class = $this->effectiveClass($component, $classByUid);
+            // A participant sees the event in full (see applyRules), so it is
+            // not masked for them — copying it leaks nothing they can't read.
+            // Except the guest list that the meeting hides from a guest.
+            if ($viewerEmail !== null && $this->isParticipant($component, $viewerEmail)) {
+                if ($this->hidesGuestsFrom($component, $hiddenUids, $class, $viewerEmail)) {
+                    return true;
+                }
+                continue;
+            }
             if ($class === 'PRIVATE' || $class === 'CONFIDENTIAL') {
                 return true;
             }
@@ -517,6 +598,9 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
         $modified = false;
         $toRemove = [];
         $classByUid = $this->buildMasterClassByUid($vcal);
+        // The ICS export merges all the events of the calendar, so decide
+        // for each meeting.
+        $hiddenUids = HiddenGuestList::hiddenUids($vcal);
 
         foreach ($vcal->getComponents() as $component) {
             $name = strtoupper($component->name);
@@ -529,17 +613,20 @@ class SharedCalendarPrivacyPlugin extends ServerPlugin
 
             // Classify the component (see normalizeClass/effectiveClass for the
             // fail-closed rules and recurrence-override inheritance).
-            //
+            $class = $freebusy ? 'CONFIDENTIAL' : $this->effectiveClass($component, $classByUid);
+
             // A participant (organizer/attendee) always sees the full event,
-            // even on a read-only / freebusy share — you can't be hidden from
-            // an event you were invited to. Checked first so it overrides both
-            // the freebusy force and an explicit PRIVATE/CONFIDENTIAL CLASS.
+            // even on a read-only / freebusy share: you can't be hidden from
+            // an event you were invited to. This overrides both the freebusy
+            // force and an explicit PRIVATE/CONFIDENTIAL CLASS. A guest of a
+            // meeting that hides its guest list sees it as its invitation
+            // shows it.
             if ($viewerEmail !== null && $this->isParticipant($component, $viewerEmail)) {
+                if ($this->hidesGuestsFrom($component, $hiddenUids, $class, $viewerEmail)) {
+                    HiddenGuestList::filterEvent($component, $viewerEmail, $this->organizerOf($component));
+                    $modified = true;
+                }
                 $class = 'PUBLIC';
-            } elseif ($freebusy) {
-                $class = 'CONFIDENTIAL';
-            } else {
-                $class = $this->effectiveClass($component, $classByUid);
             }
 
             if ($class === 'PRIVATE') {

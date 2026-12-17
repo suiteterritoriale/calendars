@@ -15,7 +15,7 @@ Frontend (EventModal)
             → RSVP link or iTIP client response
               → RSVPConfirmView (Django) or CalDAV REPLY
                 → PARTSTAT updated in event
-                  → Organizer notified (CalDAV REPLY path only)
+                  → REPLY email to the organizer
 ```
 
 ## Creating an event with attendees
@@ -116,11 +116,19 @@ Attendee clicks Accept / Maybe / Decline link in the email.
 2. `POST /rsvp/` checks the token signature (salt="rsvp")
 3. The view calls `POST /internal-api/rsvp/` on SabreDAV. SabreDAV
    sets the attendee's `PARTSTAT` to ACCEPTED, TENTATIVE or DECLINED
-4. The view renders a confirmation page
+   in the event of the organizer. It also updates at most one existing
+   copy per attendee principal, and only the VEVENT with the UID, the
+   organizer and the RECURRENCE-ID of the RSVP. A copy that does not
+   match stays as it is
+4. If the `PARTSTAT` changes, SabreDAV can return a REPLY in its
+   response. The view queues the reply email to the organizer with
+   `send_invitation_task`
+5. The view renders a confirmation page
 
-The internal API writes the event directly to the CalDAV backend.
-SabreDAV scheduling does not run. As a result, SabreDAV sends no
-REPLY and the organizer gets no email.
+The internal API writes the event directly to the CalDAV backend, so
+SabreDAV scheduling does not run. The internal API makes the REPLY
+itself, with the iTIP broker. An unchanged answer gives no reply. A
+failed reply does not undo the saved answer.
 
 ### iTIP client response
 
@@ -150,6 +158,66 @@ When an event with attendees is deleted:
 1. SabreDAV creates CANCEL messages for each attendee
 2. Attendees receive a cancellation email
    (`calendar_invitation_cancel.html`)
+
+## Hidden guest list
+
+The organizer can hide the guest list from the guests. The event then
+has this property on its VEVENT:
+
+```ics
+X-JMAP-HIDE-ATTENDEES:TRUE
+```
+
+The name comes from `hideAttendees` in JMAP Calendars. No iCalendar
+standard covers this. RFC 5546 §6.3 allows an organizer to send each
+attendee a message that lists only this attendee.
+
+- **Messages to the guests.** `ITipBroker` removes the other attendees from
+  each message that the organizer sends: the email, its ICS attachment,
+  and the copy that goes into the calendar of a guest on this server. The
+  message keeps the recipient, the organizer and the attendees with
+  `CUTYPE=ROOM` or `CUTYPE=RESOURCE`. An `EMAIL` alarm keeps only these
+  addresses too, and goes away if none is left. So do `DELEGATED-FROM`,
+  `DELEGATED-TO` and `MEMBER` on the attendees that stay. The copy of a
+  guest on this server keeps its alarms on an update, without the
+  addresses that the guest must not see.
+- **The whole meeting.** The server hides the list when any VEVENT of the
+  meeting has the property. The app writes the setting on every VEVENT,
+  also when the organizer edits or removes only some occurrences. Each
+  message has it on every VEVENT, also for a guest invited only to some
+  occurrences.
+- **Change of the setting.** A change of the setting alone sends no email,
+  also when the organizer changes it from the edit of one occurrence,
+  whatever the recurrence rule. A save keeps the stored setting unless
+  the user changes it in the form, also when another edit changed it
+  while the form was open. A move of the meeting to a calendar with
+  another identity sends the update at once: the app writes a new hidden
+  setting before the move.
+  SabreDAV delivers each message on this server also when the change is
+  not significant, so the copies of the guests on this server follow the
+  setting. An email that is already sent keeps the list, and so does a
+  message already in the scheduling inbox of a guest on this server.
+- **Calendar sharing does not change.** The people who can view the details
+  of the event in the calendar of the organizer see the list there. A
+  guest who can see the details only because it is a guest (a freebusy
+  share, or a read-only share of a private or confidential event) sees
+  what its invitation shows, and cannot copy the event. The event form
+  names the guests who can view the list in the calendar.
+- **Subscription URL.** The iCal feed of a calendar exports the events as
+  its owner sees them, so with the guest lists. Anyone with the URL sees
+  them.
+- **Searches on a shared calendar.** On a read-only or freebusy share, the
+  server matches the filters of a `calendar-query` against the events as
+  the sharee sees them, so a search cannot find the hidden guests.
+- **Other apps** can drop the property when they edit the event of the
+  organizer. The next update then shows the list to the guests.
+  Thunderbird keeps it.
+- **Thunderbird** stores this choice in `X-MOZ-SEND-INVITATIONS-UNDISCLOSED`,
+  but only when it sends the invitations itself, so not on this server.
+  An import of an ICS file converts `TRUE` to `X-JMAP-HIDE-ATTENDEES:TRUE`
+  and drops the property. Other writes leave it as it is.
+- **Google Calendar** does not export this setting in ICS. An import does
+  not hide the list.
 
 ## Configuration
 
@@ -183,6 +251,7 @@ When an event with attendees is deleted:
 | SabreDAV sanitizer | `src/caldav/src/CalendarSanitizerPlugin.php` |
 | SabreDAV attendee dedup | `src/caldav/src/AttendeeNormalizerPlugin.php` |
 | SabreDAV callback plugin | `src/caldav/src/HttpCallbackIMipPlugin.php` |
+| Hidden guest list | `src/caldav/src/HiddenGuestList.php`, `src/caldav/src/ITipBroker.php` |
 
 ## Future: Messages mail client integration
 

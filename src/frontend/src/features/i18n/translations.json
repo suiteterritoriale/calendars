@@ -223,6 +223,11 @@
             "addVideoConference": "Visio",
             "createVisio": "Add video conference",
             "removeVisio": "Remove video conference",
+            "editVisio": "Edit video conference link",
+            "useCustomVisio": "Use my own link",
+            "customVisioPlaceholder": "Paste a video conference link",
+            "invalidVisioLink": "Enter a valid link, for example https://…",
+            "cancelCustomVisio": "Cancel the link change",
             "videoLink": "Video conference link",
             "addAttendees": "Add participants",
             "addResources": "Add resources",
@@ -256,7 +261,7 @@
             "private": "Private",
             "privateHelp": "Hidden from people with view-only access. People who can edit the calendar, and anyone invited to the event, still see it.",
             "confidential": "Confidential",
-            "confidentialHelp": "People with view-only access see only a busy slot, not the details. People who can edit the calendar, and anyone invited, see everything."
+            "confidentialHelp": "People with view-only access see only a busy slot, not the details. People who can edit the calendar, and anyone invited, see the details."
           },
           "availability": {
             "label": "Availability",
@@ -500,7 +505,13 @@
           "cancelGroup": "Cancel the group {{name}}",
           "pressEnter_one": "Press Enter to add this address",
           "pressEnter_other": "Press Enter to add these {{count}} addresses",
-          "sentFrom": "Invitation will be sent from {{email}}"
+          "sentFrom": "Invitation will be sent from {{email}}",
+          "guestsSeeList": "Participants can see the list of participants",
+          "guestListHiddenHelp": "Each participant sees only the organizer, the rooms, the resources and themselves. This does not change what people with access to this calendar or its subscription URL see.",
+          "guestListAlreadySent": "Participants already invited received the list in their invitation. They get no email about this change.",
+          "guestListViewers_one": "{{names}} has access to this calendar and still sees the list there.",
+          "guestListViewers_other": "{{names}} have access to this calendar and still see the list there.",
+          "guestListHiddenByOrganizer": "The organizer hid the list of participants."
         },
         "resources": {
           "placeholder": "Select a resource...",
@@ -1267,6 +1278,11 @@
             "addVideoConference": "Visio",
             "createVisio": "Ajouter une visioconférence",
             "removeVisio": "Supprimer la visioconférence",
+            "editVisio": "Modifier le lien de visioconférence",
+            "useCustomVisio": "Utiliser mon propre lien",
+            "customVisioPlaceholder": "Collez un lien de visioconférence",
+            "invalidVisioLink": "Saisissez un lien valide, par exemple https://…",
+            "cancelCustomVisio": "Annuler la modification du lien",
             "videoLink": "Lien de visioconférence",
             "addAttendees": "Ajouter des participants",
             "addResources": "Ajouter des ressources",
@@ -1300,7 +1316,7 @@
             "private": "Privé",
             "privateHelp": "Masqué pour les personnes en lecture seule. Les personnes pouvant modifier le calendrier, ainsi que les personnes invitées à l'événement, le voient quand même.",
             "confidential": "Confidentiel",
-            "confidentialHelp": "Les personnes en lecture seule voient seulement un créneau occupé, sans les détails. Les personnes pouvant modifier le calendrier, ainsi que les personnes invitées, voient tout."
+            "confidentialHelp": "Les personnes en lecture seule voient seulement un créneau occupé, sans les détails. Les personnes pouvant modifier le calendrier, ainsi que les personnes invitées, voient les détails."
           },
           "availability": {
             "label": "Disponibilité",
@@ -1544,7 +1560,13 @@
           "cancelGroup": "Annuler le groupe {{name}}",
           "pressEnter_one": "Appuyez sur Entrée pour ajouter cette adresse",
           "pressEnter_other": "Appuyez sur Entrée pour ajouter ces {{count}} adresses",
-          "sentFrom": "L'invitation sera envoyée depuis {{email}}"
+          "sentFrom": "L'invitation sera envoyée depuis {{email}}",
+          "guestsSeeList": "Les participants voient la liste des participants",
+          "guestListHiddenHelp": "Chaque participant voit seulement l'organisateur, les salles, les ressources et lui-même. Cela ne change pas ce que voient les personnes qui ont accès à ce calendrier ou à son URL d'abonnement.",
+          "guestListAlreadySent": "Les participants déjà invités ont reçu la liste dans leur invitation. Ils ne reçoivent pas d'email pour ce changement.",
+          "guestListViewers_one": "{{names}} a accès à ce calendrier et y voit toujours la liste.",
+          "guestListViewers_other": "{{names}} ont accès à ce calendrier et y voient toujours la liste.",
+          "guestListHiddenByOrganizer": "L'organisateur a masqué la liste des participants."
         },
         "resources": {
           "placeholder": "Sélectionner une ressource...",
@@ -2058,6 +2080,11 @@
             "addVideoConference": "Visio",
             "createVisio": "Videoconferentie toevoegen",
             "removeVisio": "Videoconferentie verwijderen",
+            "editVisio": "Videoconferentielink bewerken",
+            "useCustomVisio": "Eigen link gebruiken",
+            "customVisioPlaceholder": "Plak een videoconferentielink",
+            "invalidVisioLink": "Voer een geldige link in, bijvoorbeeld https://…",
+            "cancelCustomVisio": "Wijziging van de link annuleren",
             "videoLink": "Videoconferentie link",
             "addAttendees": "Deelnemers toevoegen",
             "addResources": "Middelen toevoegen",
@@ -2091,7 +2118,7 @@
             "private": "Privé",
             "privateHelp": "Verborgen voor personen met alleen-lezentoegang. Personen die de agenda kunnen bewerken, en iedereen die voor het evenement is uitgenodigd, zien het wel.",
             "confidential": "Vertrouwelijk",
-            "confidentialHelp": "Personen met alleen-lezentoegang zien alleen een bezet tijdvak, zonder details. Personen die de agenda kunnen bewerken, en genodigden, zien alles."
+            "confidentialHelp": "Personen met alleen-lezentoegang zien alleen een bezet tijdvak, zonder details. Personen die de agenda kunnen bewerken, en genodigden, zien de details."
           },
           "availability": {
             "label": "Beschikbaarheid",
@@ -2335,7 +2362,13 @@
           "cancelGroup": "Groep {{name}} annuleren",
           "pressEnter_one": "Druk op Enter om dit adres toe te voegen",
           "pressEnter_other": "Druk op Enter om deze {{count}} adressen toe te voegen",
-          "sentFrom": "Uitnodiging wordt verzonden vanaf {{email}}"
+          "sentFrom": "Uitnodiging wordt verzonden vanaf {{email}}",
+          "guestsSeeList": "Deelnemers zien de lijst met deelnemers",
+          "guestListHiddenHelp": "Elke deelnemer ziet alleen de organisator, de ruimtes, de middelen en zichzelf. Dit verandert niet wat personen met toegang tot deze agenda of de abonnements-URL ervan zien.",
+          "guestListAlreadySent": "Deelnemers die al zijn uitgenodigd, hebben de lijst in hun uitnodiging ontvangen. Ze krijgen geen e-mail over deze wijziging.",
+          "guestListViewers_one": "{{names}} heeft toegang tot deze agenda en ziet de lijst daar nog steeds.",
+          "guestListViewers_other": "{{names}} hebben toegang tot deze agenda en zien de lijst daar nog steeds.",
+          "guestListHiddenByOrganizer": "De organisator heeft de lijst met deelnemers verborgen."
         },
         "resources": {
           "placeholder": "Selecteer een middel...",

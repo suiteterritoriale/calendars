@@ -18,6 +18,7 @@ import type {
   IcsOrganizer,
 } from "ts-ics";
 import type { EventCalendarAdapter } from "../../../services/dav/EventCalendarAdapter";
+import { hidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
 import type { AttachmentMeta, EventFormSectionId } from "../types";
 
@@ -58,6 +59,7 @@ export const useEventForm = ({
   const [status, setStatus] = useState<IcsEventStatusType>("CONFIRMED");
   const [visibility, setVisibility] = useState<IcsClassType>("PUBLIC");
   const [availability, setAvailability] = useState<IcsTimeTransparentType>("OPAQUE");
+  const [hideAttendees, setHideAttendees] = useState(false);
   const [expandedSections, setExpandedSections] = useState<Set<EventFormSectionId>>(new Set());
 
   // Reset form when event changes
@@ -67,6 +69,7 @@ export const useEventForm = ({
     setStatus(event?.status || "CONFIRMED");
     setVisibility(event?.class || "PUBLIC");
     setAvailability(event?.timeTransparent || "OPAQUE");
+    setHideAttendees(hidesAttendees(event));
 
     // Clean and deduplicate description / location / url for display
     const cleaned = cleanEventForDisplay({
@@ -300,24 +303,27 @@ export const useEventForm = ({
         Date.UTC(endDate.getFullYear(), endDate.getMonth(), endDate.getDate() + 1),
       );
 
-      return {
-        ...eventWithoutDuration,
-        uid: event?.uid || crypto.randomUUID(),
-        summary: title,
-        description: description || undefined,
-        location: location || undefined,
-        stamp: event?.stamp || { date: new Date() },
-        start: { date: utcStart, type: "DATE" },
-        end: { date: utcEnd, type: "DATE" },
-        organizer,
-        attendees: allAttendees.length > 0 ? allAttendees : undefined,
-        recurrenceRule: recurrence,
-        alarms: alarms.length > 0 ? alarms : undefined,
-        url: videoConferenceUrl || undefined,
-        status,
-        class: visibility,
-        timeTransparent: availability,
-      } as IcsEvent;
+      return withHiddenAttendees(
+        {
+          ...eventWithoutDuration,
+          uid: event?.uid || crypto.randomUUID(),
+          summary: title,
+          description: description || undefined,
+          location: location || undefined,
+          stamp: event?.stamp || { date: new Date() },
+          start: { date: utcStart, type: "DATE" },
+          end: { date: utcEnd, type: "DATE" },
+          organizer,
+          attendees: allAttendees.length > 0 ? allAttendees : undefined,
+          recurrenceRule: recurrence,
+          alarms: alarms.length > 0 ? alarms : undefined,
+          url: videoConferenceUrl || undefined,
+          status,
+          class: visibility,
+          timeTransparent: availability,
+        } as IcsEvent,
+        hideAttendees,
+      );
     }
 
     const startDate = parseDateTimeLocal(startDateTime);
@@ -343,40 +349,43 @@ export const useEventForm = ({
       ),
     );
 
-    return {
-      ...eventWithoutDuration,
-      uid: event?.uid || crypto.randomUUID(),
-      summary: title,
-      description: description || undefined,
-      location: location || undefined,
-      stamp: event?.stamp || { date: new Date() },
-      start: {
-        date: fakeUtcStart,
-        type: "DATE-TIME",
-        local: {
+    return withHiddenAttendees(
+      {
+        ...eventWithoutDuration,
+        uid: event?.uid || crypto.randomUUID(),
+        summary: title,
+        description: description || undefined,
+        location: location || undefined,
+        stamp: event?.stamp || { date: new Date() },
+        start: {
           date: fakeUtcStart,
-          timezone: BROWSER_TIMEZONE,
-          tzoffset: adapter.getTimezoneOffset(startDate, BROWSER_TIMEZONE),
+          type: "DATE-TIME",
+          local: {
+            date: fakeUtcStart,
+            timezone: BROWSER_TIMEZONE,
+            tzoffset: adapter.getTimezoneOffset(startDate, BROWSER_TIMEZONE),
+          },
         },
-      },
-      end: {
-        date: fakeUtcEnd,
-        type: "DATE-TIME",
-        local: {
+        end: {
           date: fakeUtcEnd,
-          timezone: BROWSER_TIMEZONE,
-          tzoffset: adapter.getTimezoneOffset(endDate, BROWSER_TIMEZONE),
+          type: "DATE-TIME",
+          local: {
+            date: fakeUtcEnd,
+            timezone: BROWSER_TIMEZONE,
+            tzoffset: adapter.getTimezoneOffset(endDate, BROWSER_TIMEZONE),
+          },
         },
-      },
-      organizer,
-      attendees: allAttendees.length > 0 ? allAttendees : undefined,
-      recurrenceRule: recurrence,
-      alarms: alarms.length > 0 ? alarms : undefined,
-      url: videoConferenceUrl || undefined,
-      status,
-      class: visibility,
-      timeTransparent: availability,
-    } as IcsEvent;
+        organizer,
+        attendees: allAttendees.length > 0 ? allAttendees : undefined,
+        recurrenceRule: recurrence,
+        alarms: alarms.length > 0 ? alarms : undefined,
+        url: videoConferenceUrl || undefined,
+        status,
+        class: visibility,
+        timeTransparent: availability,
+      } as IcsEvent,
+      hideAttendees,
+    );
   }, [
     event,
     isAllDay,
@@ -394,6 +403,7 @@ export const useEventForm = ({
     status,
     visibility,
     availability,
+    hideAttendees,
     adapter,
   ]);
 
@@ -432,6 +442,8 @@ export const useEventForm = ({
     setVisibility,
     availability,
     setAvailability,
+    hideAttendees,
+    setHideAttendees,
 
     // Section management
     toggleSection,
