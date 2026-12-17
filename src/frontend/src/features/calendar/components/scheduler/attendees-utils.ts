@@ -1,17 +1,19 @@
 import type { IcsAttendee } from "ts-ics";
-import type { UserSearchResult } from "@/features/users/hooks/useUserSearch";
+import type { ContactSuggestion } from "@/features/contacts/types";
 
 /**
  * Filter search results to exclude already-added attendees
- * and the organizer email.
+ * and the organizer email. A group stays, because its members
+ * are not known before the user picks it.
  */
 export function filterSuggestions(
-  searchResults: UserSearchResult[],
+  searchResults: ContactSuggestion[],
   attendees: IcsAttendee[],
   organizerEmail?: string,
-): UserSearchResult[] {
-  return searchResults.filter((user) => {
-    const email = user.email?.toLowerCase();
+): ContactSuggestion[] {
+  return searchResults.filter((contact) => {
+    if (contact.kind === "group") return true;
+    const email = contact.email?.toLowerCase();
     if (!email) return false;
     if (attendees.some((a) => a.email.toLowerCase() === email)) return false;
     if (organizerEmail && email === organizerEmail.toLowerCase()) return false;
@@ -30,6 +32,33 @@ export const isValidEmail = (email: string): boolean => {
  * a quote, a colon, a semicolon or a comma.
  */
 export const toAttendeeName = (name: string): string => name.replace(/[":;,\s]+/g, " ").trim();
+
+/**
+ * Add people to an attendee list. A person who is already in the list,
+ * or who is the organizer, is not added. The addresses must be in
+ * lowercase. Returns the same list when nobody is added.
+ */
+export function addPeople(
+  attendees: IcsAttendee[],
+  people: { email: string; name?: string }[],
+  organizerEmail?: string,
+): IcsAttendee[] {
+  const present = new Set(attendees.map((a) => a.email.toLowerCase()));
+  const organizerAddress = organizerEmail?.toLowerCase();
+  const added = people
+    .filter(({ email }) => !present.has(email) && email !== organizerAddress)
+    .map(({ email, name }): IcsAttendee => {
+      const safeName = name && toAttendeeName(name);
+      return {
+        email,
+        partstat: "NEEDS-ACTION",
+        rsvp: true,
+        role: "REQ-PARTICIPANT",
+        ...(safeName && { name: safeName }),
+      };
+    });
+  return added.length === 0 ? attendees : [...attendees, ...added];
+}
 
 interface ParsedAttendee {
   email: string;

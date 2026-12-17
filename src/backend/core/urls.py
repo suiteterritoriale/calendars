@@ -6,7 +6,7 @@ from django.urls import include, path, re_path
 from lasuite.oidc_login.urls import urlpatterns as oidc_urls
 from rest_framework.routers import DefaultRouter
 
-from core.api import viewsets
+from core.api import viewsets, viewsets_contacts
 from core.api.viewsets_caldav import CalDAVProxyView, CalDAVSchedulingCallbackView
 from core.api.viewsets_channels import ChannelViewSet
 from core.api.viewsets_ical import ICalExportView
@@ -21,6 +21,7 @@ from core.external_api import viewsets as external_api_viewsets
 # - Main endpoints
 router = DefaultRouter()
 router.register("users", viewsets.UserViewSet, basename="users")
+router.register("contacts", viewsets_contacts.ContactViewSet, basename="contacts")
 router.register("calendars", viewsets.CalendarViewSet, basename="calendars")
 router.register("resources", viewsets.ResourceViewSet, basename="resources")
 router.register("channels", ChannelViewSet, basename="channels")

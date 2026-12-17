@@ -1,0 +1,345 @@
+"""Tests for the suggestions of the attendee field and the invitation reports.
+
+The field suggests the address book of the user in Contacts, or the users of
+the organization without Contacts. Calendars reports the sent invitations to
+Contacts.
+"""
+
+# pylint: disable=missing-function-docstring
+
+import json
+import time
+from unittest.mock import patch
+
+import pytest
+import requests
+import responses
+from rest_framework.test import APIClient
+
+from core import factories
+from core.services.calendar_invitation_service import CalendarInvitationService
+from core.services.contacts.tasks import report_invitation_task
+
+pytestmark = pytest.mark.django_db
+
+URL = "/api/v1.0/contacts/"
+API = "http://contacts.test/external_api/v1.0"
+GROUP_ID = "02e2a7a4-7d0c-4c59-9a37-0f5a53f0a5c1"
+ACCESS_TOKEN = "user-access-token"
+
+ICS_REQUEST = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//EN
+METHOD:REQUEST
+BEGIN:VEVENT
+UID:contact-search-1
+DTSTART:20260310T100000Z
+DTEND:20260310T110000Z
+SUMMARY:Team meeting
+ORGANIZER:mailto:alice@example.com
+ATTENDEE;RSVP=TRUE:mailto:bob@example.com
+SEQUENCE:{sequence}
+END:VEVENT
+END:VCALENDAR"""
+
+
+@pytest.fixture(name="contacts")
+def contacts_fixture(settings):
+    """Turn on Contacts, in token mode, with a channel for the reports."""
+    settings.CONTACTS_BASE_URL = "http://contacts.test"
+    settings.CONTACTS_AUTH_MODE = "token"
+    settings.CONTACTS_CHANNEL_ID = "channel-id"
+    settings.CONTACTS_CHANNEL_API_KEY = "channel-key"
+    settings.OIDC_STORE_ACCESS_TOKEN = True
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as mock:
+        yield mock
+
+
+def card(name, email=None, **extra):
+    """Return a JSContact card as the search of Contacts returns it."""
+    return {
+        "@type": "Card",
+        "version": "1.0",
+        "uid": f"urn:uuid:{name}",
+        "kind": "individual",
+        "name": {"full": name},
+        **({"emails": {"e1": {"address": email, "pref": 1}}} if email else {}),
+        **extra,
+    }
+
+
+def group_card():
+    return card(
+        "Conseil municipal",
+        uid=f"urn:uuid:{GROUP_ID}",
+        kind="group",
+        **{"numerique.gouv.fr:membersCount": 8},
+    )
+
+
+def logged_in_client(user):
+    """Return a client with an OIDC access token in its session."""
+    client = APIClient()
+    client.force_login(
+        user, backend="core.authentication.backends.OIDCAuthenticationBackend"
+    )
+    session = client.session
+    session["oidc_access_token"] = ACCESS_TOKEN
+    session["oidc_id_token_expiration"] = time.time() + 3600
+    session.save()
+    return client
+
+
+def searcher():
+    """Return a user that a search for "john" does not match."""
+    return factories.UserFactory(
+        email="camille.martin@example.com", full_name="Camille Martin"
+    )
+
+
+def send_invitation(sequence=0, **kwargs):
+    return CalendarInvitationService().send_invitation(
+        sender_email="mailto:alice@example.com",
+        recipient_email="mailto:bob@example.com",
+        method="REQUEST",
+        icalendar_data=ICS_REQUEST.format(sequence=sequence),
+        **kwargs,
+    )
+
+
+def reports(mock):
+    """The requests sent to the interactions endpoint of Contacts."""
+    return [
+        call.request
+        for call in mock.calls
+        if call.request.url.startswith(f"{API}/interactions/")
+    ]
+
+
+def test_search_refuses_anonymous_users():
+    assert APIClient().get(URL, {"q": "john"}).status_code == 401
+
+
+def test_search_suggests_the_users_of_the_organization_without_contacts():
+    user = searcher()
+    john = factories.UserFactory(
+        email="john.doe@example.com",
+        full_name="John Doe",
+        organization=user.organization,
+    )
+    factories.UserFactory(email="john.other@example.com")
+
+    response = logged_in_client(user).get(URL, {"q": "john"})
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "kind": "user",
+            "id": str(john.id),
+            "email": "john.doe@example.com",
+            "full_name": "John Doe",
+        }
+    ]
+
+
+def test_search_of_the_organization_needs_three_characters():
+    user = searcher()
+    factories.UserFactory(email="john.doe@example.com", organization=user.organization)
+
+    assert logged_in_client(user).get(URL, {"q": "jo"}).json() == []
+
+
+def test_search_suggests_the_contacts_and_groups_of_the_user(contacts):
+    user = factories.UserFactory()
+    contacts.get(
+        f"{API}/search/",
+        json={
+            "results": [
+                card("Félix Marchand", "felix@example.com"),
+                # A person without an address cannot be invited.
+                card("Louis Garnier"),
+                group_card(),
+            ]
+        },
+    )
+
+    response = logged_in_client(user).get(URL, {"q": "f"})
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "kind": "user",
+            "id": "felix@example.com",
+            "email": "felix@example.com",
+            "full_name": "Félix Marchand",
+        },
+        {
+            "kind": "group",
+            "id": GROUP_ID,
+            "name": "Conseil municipal",
+            "email": "",
+            "members_count": 8,
+        },
+    ]
+    sent = contacts.calls[0].request
+    assert sent.headers["Authorization"] == f"Bearer {ACCESS_TOKEN}"
+    assert sent.params["q"] == "f"
+
+
+def test_search_falls_back_on_the_organization_when_contacts_is_down(contacts):
+    user = searcher()
+    john = factories.UserFactory(
+        email="john.doe@example.com", organization=user.organization
+    )
+    contacts.get(f"{API}/search/", body=requests.ConnectionError())
+
+    response = logged_in_client(user).get(URL, {"q": "john"})
+
+    assert [result["id"] for result in response.json()] == [str(john.id)]
+
+
+def test_group_members_are_listed_and_the_group_pick_is_reported(contacts):
+    user = factories.UserFactory(email="camille@example.com")
+    contacts.get(
+        f"{API}/groups/{GROUP_ID}/members/",
+        json={
+            "count": 2,
+            "next": None,
+            "group": group_card(),
+            "results": [
+                card("Amandine Aminoff", "amandine@example.com"),
+                card("Louis Garnier"),
+            ],
+        },
+    )
+    contacts.post(f"{API}/interactions/", status=204)
+
+    response = logged_in_client(user).get(f"{URL}groups/{GROUP_ID}/members/")
+
+    assert response.status_code == 200
+    # A member without an address cannot be invited.
+    assert response.json() == [
+        {
+            "kind": "user",
+            "id": "amandine@example.com",
+            "email": "amandine@example.com",
+            "full_name": "Amandine Aminoff",
+        }
+    ]
+    [report] = reports(contacts)
+    assert json.loads(report.body) == {
+        "kind": "event_invite",
+        "items": [{"uid": f"urn:uuid:{GROUP_ID}"}],
+    }
+    assert report.params["on_behalf_of"] == "camille@example.com"
+
+
+def test_group_members_answer_404_for_an_unknown_group(contacts):
+    user = factories.UserFactory()
+    contacts.get(f"{API}/groups/{GROUP_ID}/members/", status=404, json={})
+
+    response = logged_in_client(user).get(f"{URL}groups/{GROUP_ID}/members/")
+
+    assert response.status_code == 404
+
+
+def test_group_members_answer_503_when_contacts_is_down(contacts):
+    user = factories.UserFactory()
+    contacts.get(f"{API}/groups/{GROUP_ID}/members/", body=requests.ConnectionError())
+
+    response = logged_in_client(user).get(f"{URL}groups/{GROUP_ID}/members/")
+
+    assert response.status_code == 503
+
+
+def test_group_members_answer_404_without_contacts():
+    user = factories.UserFactory()
+
+    response = logged_in_client(user).get(f"{URL}groups/{GROUP_ID}/members/")
+
+    assert response.status_code == 404
+
+
+def test_first_invitation_is_reported_for_the_organizer(contacts):
+    contacts.post(f"{API}/interactions/", status=204)
+
+    assert send_invitation() is True
+
+    [report] = reports(contacts)
+    assert json.loads(report.body) == {
+        "kind": "event_invite",
+        "items": [{"email": "bob@example.com"}],
+    }
+    assert report.params["on_behalf_of"] == "alice@example.com"
+    assert report.headers["X-Channel-Id"] == "channel-id"
+    assert report.headers["X-API-Key"] == "channel-key"
+    assert "Authorization" not in report.headers
+
+
+def test_new_attendee_of_a_known_event_is_reported(contacts):
+    contacts.post(f"{API}/interactions/", status=204)
+
+    assert send_invitation(sequence=2, is_new_attendee=True) is True
+
+    assert len(reports(contacts)) == 1
+
+
+def test_invitation_from_a_mailbox_is_reported(contacts, settings):
+    # The mailbox of a user has the address of the user.
+    settings.FEATURE_MESSAGES_INTEGRATION = True
+    contacts.post(f"{API}/interactions/", status=204)
+
+    with patch.object(
+        CalendarInvitationService, "_send_via_messages", return_value=True
+    ):
+        assert send_invitation(is_mailbox=True) is True
+
+    [report] = reports(contacts)
+    assert report.params["on_behalf_of"] == "alice@example.com"
+
+
+def test_update_is_not_reported(contacts):
+    assert send_invitation(sequence=2) is True
+
+    assert reports(contacts) == []
+
+
+def test_invitation_is_not_reported_without_a_channel(contacts, settings):
+    settings.CONTACTS_CHANNEL_API_KEY = None
+
+    assert send_invitation() is True
+
+    assert reports(contacts) == []
+
+
+def test_invitation_is_sent_when_contacts_refuses_the_report(contacts):
+    # Contacts answers 403 when the organizer is not one of its users.
+    contacts.post(f"{API}/interactions/", status=403, json={"detail": "Unknown user."})
+
+    assert send_invitation() is True
+
+    assert len(reports(contacts)) == 1
+
+
+def test_invitation_is_sent_when_contacts_is_down(contacts):
+    contacts.post(f"{API}/interactions/", body=requests.ConnectionError())
+
+    assert send_invitation() is True
+
+
+def test_invitation_is_sent_without_contacts():
+    assert send_invitation() is True
+
+
+def test_invitation_is_sent_when_the_report_cannot_be_queued(contacts):
+    with patch.object(
+        report_invitation_task, "send", side_effect=ConnectionError
+    ) as send:
+        assert send_invitation() is True
+
+    send.assert_called_once_with("alice@example.com", [{"email": "bob@example.com"}])
+    assert reports(contacts) == []
+
+
+def test_report_has_its_own_queue():
+    assert report_invitation_task.queue_name == "contacts"

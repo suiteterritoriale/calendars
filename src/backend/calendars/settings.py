@@ -103,6 +103,36 @@ class Base(Configuration):
         None, environ_name="MESSAGES_CHANNEL_ID", environ_prefix=None
     )
 
+    # La Suite Contacts, the address book of the user. The attendee field
+    # suggests its people and groups. Off while CONTACTS_BASE_URL is unset:
+    # the field then suggests the users of the organization.
+    CONTACTS_BASE_URL = values.Value(
+        None, environ_name="CONTACTS_BASE_URL", environ_prefix=None
+    )
+    # "token": as the user, with the access token of their session (needs
+    # OIDC_STORE_ACCESS_TOKEN). "channel": as Calendars, on behalf of the
+    # user, through a Contacts channel.
+    CONTACTS_AUTH_MODE = values.Value(
+        "token", environ_name="CONTACTS_AUTH_MODE", environ_prefix=None
+    )
+    # A Contacts channel. Calendars reports the invitations with it, in
+    # either mode (scope interactions:write).
+    CONTACTS_CHANNEL_ID = values.Value(
+        None, environ_name="CONTACTS_CHANNEL_ID", environ_prefix=None
+    )
+    CONTACTS_CHANNEL_API_KEY = SecretFileValue(
+        None, environ_name="CONTACTS_CHANNEL_API_KEY", environ_prefix=None
+    )
+    # Short: the attendee field waits for it while the user types.
+    CONTACTS_TIMEOUT = values.FloatValue(
+        2.0, environ_name="CONTACTS_TIMEOUT", environ_prefix=None
+    )
+    # How long Contacts is left alone once it keeps failing, so that the
+    # attendee field does not wait for it on every keystroke.
+    CONTACTS_UNAVAILABLE_COOLDOWN = values.PositiveIntegerValue(
+        30, environ_name="CONTACTS_UNAVAILABLE_COOLDOWN", environ_prefix=None
+    )
+
     # Default calendar sharing level for new organizations.
     # Controls what colleagues in the same org can see by default.
     # Values: "none", "freebusy", "read", "write"
@@ -982,6 +1012,9 @@ class Base(Configuration):
                     "OIDC_USERINFO_ORGANIZATION_CLAIM must be siret for the "
                     "DeployCenter backend."
                 )
+
+        if cls.CONTACTS_AUTH_MODE not in ("token", "channel"):
+            raise ValueError('CONTACTS_AUTH_MODE must be "token" or "channel".')
 
         if cls.FRONTEND_SILENT_LOGIN_ENABLED:
             missing = [
