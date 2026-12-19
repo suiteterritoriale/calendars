@@ -15,6 +15,7 @@ interface AttendeesSectionProps {
   isExpanded?: boolean;
   onToggle?: () => void;
   onPendingInvalidChange?: (invalid: boolean) => void;
+  readOnly?: boolean;
 }
 
 export const AttendeesSection = ({
@@ -27,6 +28,7 @@ export const AttendeesSection = ({
   isExpanded,
   onToggle,
   onPendingInvalidChange,
+  readOnly,
 }: AttendeesSectionProps) => {
   const { t } = useTranslation();
 
@@ -47,6 +49,7 @@ export const AttendeesSection = ({
         organizer={organizer}
         lockedEmail={lockedEmail}
         onPendingInvalidChange={onPendingInvalidChange}
+        readOnly={readOnly}
       />
     </SectionRow>
   );

@@ -63,6 +63,8 @@ function getAdvancedProperties(rule?: IcsRecurrenceRule): Partial<IcsRecurrenceR
 interface RecurrenceEditorProps {
   value?: IcsRecurrenceRule;
   onChange: (rule: IcsRecurrenceRule | undefined) => void;
+  /** The native fields follow the enclosing fieldset, the selects this flag. */
+  disabled?: boolean;
 }
 
 // Yearly recurrence only — when the user picks a specific month + day,
@@ -191,7 +193,7 @@ export function buildRecurrenceSummary(
   return parts.join(" · ");
 }
 
-export function RecurrenceEditor({ value, onChange }: RecurrenceEditorProps) {
+export function RecurrenceEditor({ value, onChange, disabled }: RecurrenceEditorProps) {
   const { t } = useTranslation();
   const { locale } = useCalendarLocale();
 
@@ -349,6 +351,7 @@ export function RecurrenceEditor({ value, onChange }: RecurrenceEditorProps) {
         value={getSimpleValue()}
         options={recurrenceOptions}
         onChange={(e) => handleSimpleChange(String(e.target.value ?? ""))}
+        disabled={disabled}
         variant="classic"
         fullWidth
       />
@@ -382,6 +385,7 @@ export function RecurrenceEditor({ value, onChange }: RecurrenceEditorProps) {
               variant="classic"
               value={value?.frequency || "WEEKLY"}
               options={frequencyOptions}
+              disabled={disabled}
               onChange={(e) =>
                 handleChange({
                   frequency: String(e.target.value ?? "") as RecurrenceFrequency,
@@ -447,6 +451,7 @@ export function RecurrenceEditor({ value, onChange }: RecurrenceEditorProps) {
                   value={getMonth()}
                   variant="classic"
                   options={monthOptions}
+                  disabled={disabled}
                   onChange={(e) => handleMonthChange(parseInt(String(e.target.value)) || 1)}
                 />
                 <Input

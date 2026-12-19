@@ -11,6 +11,7 @@ interface VisibilitySectionProps {
   alwaysOpen?: boolean;
   isExpanded?: boolean;
   onToggle?: () => void;
+  disabled?: boolean;
 }
 
 // PUBLIC is the default. Order: least → most restrictive.
@@ -26,6 +27,7 @@ export const VisibilitySection = ({
   alwaysOpen,
   isExpanded,
   onToggle,
+  disabled,
 }: VisibilitySectionProps) => {
   const { t } = useTranslation();
   const current = OPTIONS.find((o) => o.value === visibility) ?? OPTIONS[0];
@@ -52,6 +54,7 @@ export const VisibilitySection = ({
           clearable={false}
           variant="classic"
           fullWidth
+          disabled={disabled}
         />
         <p className="visibility-section__help">
           {t(`calendar.event.visibility.${current.key}Help`)}

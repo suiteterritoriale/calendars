@@ -350,7 +350,10 @@ export class EventCalendarAdapter {
       backgroundColor,
       textColor,
       ...(this.isUnanswered(extendedProps, opts.identity) && { classNames: ["ec-unanswered"] }),
-      editable: true,
+      editable: !opts.readOnly,
+      // The grid sets eventStartEditable and eventDurationEditable, which
+      // win over `editable` of the event: block them on the event too.
+      ...(opts.readOnly && { startEditable: false, durationEditable: false }),
       extendedProps,
     };
   }

@@ -9,9 +9,10 @@ interface CalendarSelectProps {
   calendars: CalDavCalendar[];
   value: string;
   onChange: (url: string) => void;
+  disabled?: boolean;
 }
 
-export function CalendarSelect({ calendars, value, onChange }: CalendarSelectProps) {
+export function CalendarSelect({ calendars, value, onChange, disabled }: CalendarSelectProps) {
   const { t } = useTranslation();
 
   const options = useMemo(
@@ -38,6 +39,7 @@ export function CalendarSelect({ calendars, value, onChange }: CalendarSelectPro
       clearable={false}
       variant="classic"
       fullWidth
+      disabled={disabled}
     />
   );
 }

@@ -10,6 +10,11 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- Open an event of a read-only calendar as a view, without the edit, delete
+  and RSVP actions, and block its drag and resize in the grid #160
+
 ## [0.2.0] - 2026-11-12
 
 ### Added

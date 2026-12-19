@@ -309,6 +309,7 @@ export const useSchedulerInit = ({
                   calendarColors,
                   identity: calendar.mailboxEmail ?? userEmailRef.current,
                   storedEvents,
+                  readOnly: calendar.readOnly,
                 });
               });
 

@@ -30,6 +30,8 @@ interface AttendeesInputProps {
   lockedEmail?: string;
   /** Reports whether the input holds non-empty text that isn't a valid email. */
   onPendingInvalidChange?: (invalid: boolean) => void;
+  /** Show the attendees only: no invite field and no remove button. */
+  readOnly?: boolean;
 }
 
 export function AttendeesInput({
@@ -39,6 +41,7 @@ export function AttendeesInput({
   organizer,
   lockedEmail,
   onPendingInvalidChange,
+  readOnly = false,
 }: AttendeesInputProps) {
   const { t } = useTranslation();
   const [inputValue, setInputValue] = useState("");
@@ -198,68 +201,70 @@ export function AttendeesInput({
 
   return (
     <div className="attendees-input" ref={containerRef}>
-      <div className="attendees-input__field">
-        <Input
-          label={t("calendar.attendees.label")}
-          hideLabel
-          placeholder={t("calendar.attendees.placeholder")}
-          variant="classic"
-          fullWidth
-          value={inputValue}
-          onChange={(e) => {
-            setInputValue(e.target.value);
-            setShowSuggestions(true);
-            setHighlightedIndex(-1);
-            if (error) setError(null);
-          }}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          onFocus={() => setShowSuggestions(true)}
-          state={error ? "error" : "default"}
-          text={error || undefined}
-          rightIcon={
-            pendingCount > 0 ? (
-              <button
-                type="button"
-                className="attendees-input__enter"
-                onClick={() => addAttendees(inputValue)}
-                aria-label={t("calendar.attendees.pressEnter", { count: pendingCount })}
-                title={t("calendar.attendees.pressEnter", { count: pendingCount })}
-              >
-                <Enter />
-              </button>
-            ) : undefined
-          }
-        />
+      {!readOnly && (
+        <div className="attendees-input__field">
+          <Input
+            label={t("calendar.attendees.label")}
+            hideLabel
+            placeholder={t("calendar.attendees.placeholder")}
+            variant="classic"
+            fullWidth
+            value={inputValue}
+            onChange={(e) => {
+              setInputValue(e.target.value);
+              setShowSuggestions(true);
+              setHighlightedIndex(-1);
+              if (error) setError(null);
+            }}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+            onFocus={() => setShowSuggestions(true)}
+            state={error ? "error" : "default"}
+            text={error || undefined}
+            rightIcon={
+              pendingCount > 0 ? (
+                <button
+                  type="button"
+                  className="attendees-input__enter"
+                  onClick={() => addAttendees(inputValue)}
+                  aria-label={t("calendar.attendees.pressEnter", { count: pendingCount })}
+                  title={t("calendar.attendees.pressEnter", { count: pendingCount })}
+                >
+                  <Enter />
+                </button>
+              ) : undefined
+            }
+          />
 
-        {(shouldShowDropdown && suggestions.length > 0) || hasNoResults ? (
-          <ul className="attendees-input__suggestions" role="listbox">
-            {suggestions.map((user, index) => (
-              <li
-                key={user.id}
-                role="option"
-                aria-selected={index === highlightedIndex}
-                className={`attendees-input__suggestion${
-                  index === highlightedIndex ? " attendees-input__suggestion--highlighted" : ""
-                }`}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  selectSuggestion(user);
-                }}
-                onMouseEnter={() => setHighlightedIndex(index)}
-              >
-                <span className="attendees-input__suggestion-name">{user.full_name}</span>
-                <span className="attendees-input__suggestion-email">{user.email}</span>
-              </li>
-            ))}
-            {hasNoResults && (
-              <li className="attendees-input__suggestion attendees-input__suggestion--empty">
-                {t("calendar.attendees.noResults")}
-              </li>
-            )}
-          </ul>
-        ) : null}
-      </div>
+          {(shouldShowDropdown && suggestions.length > 0) || hasNoResults ? (
+            <ul className="attendees-input__suggestions" role="listbox">
+              {suggestions.map((user, index) => (
+                <li
+                  key={user.id}
+                  role="option"
+                  aria-selected={index === highlightedIndex}
+                  className={`attendees-input__suggestion${
+                    index === highlightedIndex ? " attendees-input__suggestion--highlighted" : ""
+                  }`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectSuggestion(user);
+                  }}
+                  onMouseEnter={() => setHighlightedIndex(index)}
+                >
+                  <span className="attendees-input__suggestion-name">{user.full_name}</span>
+                  <span className="attendees-input__suggestion-email">{user.email}</span>
+                </li>
+              ))}
+              {hasNoResults && (
+                <li className="attendees-input__suggestion attendees-input__suggestion--empty">
+                  {t("calendar.attendees.noResults")}
+                </li>
+              )}
+            </ul>
+          ) : null}
+        </div>
+      )}
 
       <div className="attendees-input__pills">
         {organizer && attendees.length > 0 && (
@@ -279,7 +284,7 @@ export function AttendeesInput({
           >
             {getPartstatIcon(attendee.partstat)}
             {attendee.email}
-            {attendee.email.toLowerCase() !== lockedEmail?.toLowerCase() && (
+            {!readOnly && attendee.email.toLowerCase() !== lockedEmail?.toLowerCase() && (
               <button
                 type="button"
                 className="attendees-input__pill-remove"

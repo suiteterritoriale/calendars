@@ -184,6 +184,8 @@
         "event": {
           "createTitle": "Create event",
           "editTitle": "Edit event",
+          "viewTitle": "Event details",
+          "close": "Close",
           "calendar": "Calendar",
           "title": "Title",
           "titlePlaceholder": "Event title",
@@ -1233,6 +1235,8 @@
         "event": {
           "createTitle": "Créer un événement",
           "editTitle": "Modifier l'événement",
+          "viewTitle": "Détails de l'événement",
+          "close": "Fermer",
           "calendar": "Calendrier",
           "title": "Titre",
           "titlePlaceholder": "Titre de l'événement",
@@ -2029,6 +2033,8 @@
         "event": {
           "createTitle": "Evenement aanmaken",
           "editTitle": "Evenement bewerken",
+          "viewTitle": "Evenementdetails",
+          "close": "Sluiten",
           "calendar": "Kalender",
           "title": "Titel",
           "titlePlaceholder": "Evenement titel",

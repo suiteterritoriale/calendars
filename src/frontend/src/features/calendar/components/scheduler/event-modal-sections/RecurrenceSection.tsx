@@ -11,6 +11,7 @@ interface RecurrenceSectionProps {
   alwaysOpen?: boolean;
   isExpanded?: boolean;
   onToggle?: () => void;
+  disabled?: boolean;
 }
 
 export const RecurrenceSection = ({
@@ -19,6 +20,7 @@ export const RecurrenceSection = ({
   alwaysOpen,
   isExpanded,
   onToggle,
+  disabled,
 }: RecurrenceSectionProps) => {
   const { t } = useTranslation();
 
@@ -32,7 +34,7 @@ export const RecurrenceSection = ({
       onToggle={onToggle}
       iconAlign="flex-start"
     >
-      <RecurrenceEditor value={recurrence} onChange={onChange} />
+      <RecurrenceEditor value={recurrence} onChange={onChange} disabled={disabled} />
     </SectionRow>
   );
 };
