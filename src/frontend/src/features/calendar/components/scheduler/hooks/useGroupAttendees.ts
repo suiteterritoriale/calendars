@@ -15,7 +15,7 @@ export interface FailedGroup {
 export interface GroupAttendees {
   /** The groups whose members are not added yet. */
   pending: GroupSuggestion[];
-  /** The groups whose members could not be added, until the user dismisses them. */
+  /** The groups that failed to expand. They stay until a retry or a dismissal. */
   failed: FailedGroup[];
   add: (group: GroupSuggestion) => void;
   cancel: (groupId: string) => void;
@@ -24,12 +24,8 @@ export interface GroupAttendees {
 }
 
 /**
- * Add the members of a group as attendees. The members come after a
- * request, so a group stays pending until the request ends or the user
- * cancels it. A group that fails stays until the user dismisses it or
- * picks it again, so the invitation does not miss it unseen. The state
- * lives with the event, not with the attendee field, so a pending group
- * stays when the field closes.
+ * Expand groups into attendees. The event form keeps the pending and failed
+ * groups, so they stay when the attendee field closes.
  */
 export function useGroupAttendees(
   attendees: IcsAttendee[],

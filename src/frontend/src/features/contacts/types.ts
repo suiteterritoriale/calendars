@@ -1,15 +1,17 @@
 /** A contact that the attendee field suggests: a person or an organization. */
 export interface PersonSuggestion {
   kind: "user";
-  /** The id of the user, or the email address when the contact has no account. */
+  /**
+   * The account id for a user of the organization. The email address for a
+   * contact from Contacts, also when an account has this address.
+   */
   id: string;
   email: string;
   /** The name to show to the user. It can come from their address book. */
   full_name: string;
   /**
-   * The name the invitation gives the attendee: the name of their account.
-   * Empty for a contact known only by the address book of the user, whose
-   * name for them stays private.
+   * The account name to put in the invitation, or an empty string. The
+   * names of the personal address book stay private.
    */
   invitation_name: string;
 }

@@ -175,9 +175,9 @@ export const useEventForm = ({
   });
   const splitAttendeesRef = useRef<IcsAttendee[] | null | undefined>(null);
 
-  // Separates the resources from the attendees. A new event resets both
-  // lists. The resources can load after the user edited the attendees:
-  // then only the attendees that are resources move.
+  // Set the people and the resources from the attendees of the event, when
+  // these attendees change. When the resources load later, keep the edits
+  // of the user and move only the matching attendees to the resources.
   useEffect(() => {
     const eventChanged = splitAttendeesRef.current !== event?.attendees;
     splitAttendeesRef.current = event?.attendees;

@@ -25,10 +25,10 @@ API_PATH = "/external_api/v1.0"
 INDIVIDUAL = "individual"
 ORG = "org"
 GROUP = "group"
-# The card kinds of the entries that hold an address of their own.
+# The card kinds that Calendars invites directly by email.
 CONTACT_KINDS = (INDIVIDUAL, ORG)
 UID_PREFIX = "urn:uuid:"
-# The most members Contacts serves a page.
+# The maximum page size of Contacts for the members of a group, by default.
 MEMBERS_PAGE_SIZE = 200
 INVITATION_KIND = "event_invite"
 
@@ -208,7 +208,7 @@ class ChannelAuth:
         )
 
     def renew(self) -> bool:
-        """A channel key does not expire: nothing to renew."""
+        """Calendars cannot refresh the credentials of a channel."""
         return False
 
 
@@ -245,9 +245,9 @@ class ContactsClient:
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
     ) -> tuple[int, Any]:
-        """Call Contacts, the token renewed once if refused.
+        """Call Contacts. After an HTTP 401, refresh the token and try again once.
 
-        Returns the status code and the decoded answer.
+        Only the token of a user can be refreshed. Returns the decoded answer.
         """
         if cache.get(UNAVAILABLE_CACHE_KEY):
             raise ContactsUnavailableError("Contacts failed recently")
@@ -366,7 +366,7 @@ class ContactsClient:
 
 
 def is_contacts_enabled() -> bool:
-    """Whether Calendars is set up to call Contacts."""
+    """Whether the search and the members of a group are configured."""
     return bool(settings.CONTACTS_BASE_URL and settings.OIDC_STORE_ACCESS_TOKEN)
 
 

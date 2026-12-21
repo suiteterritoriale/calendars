@@ -13,9 +13,11 @@ from core.task_utils import register_task
 logger = logging.getLogger(__name__)
 
 
-# A report only ranks the contacts in Contacts. It has its own queue, so a
-# slow Contacts does not hold the invitations. A failed report is not
-# retried, and a report older than one hour is dropped.
+# A report changes the ranks of the contacts. It can also add an unknown
+# address to the correspondents of the user. Reports have their own queue: a
+# worker for this queue only keeps a slow Contacts from holding the
+# invitations. A failed report is not tried again. A report older than one
+# hour is dropped.
 @register_task(
     queue="contacts",
     max_retries=0,
@@ -30,7 +32,6 @@ def report_invitation_task(organizer_email: str, items: list[dict[str, str]]) ->
         # The client logs why.
         return
     except ContactsRequestError as error:
-        # Contacts refuses an organizer that is not one of its users.
         logger.warning(
             "Contacts refused an invitation report: HTTP %s", error.status_code
         )
