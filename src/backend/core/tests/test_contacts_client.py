@@ -39,7 +39,6 @@ JEAN = {
         "e1": {"address": "jean@perso.example"},
         "e2": {"address": "jean.dupont@brigny.example", "pref": 1},
     },
-    "numerique.gouv.fr:scope": "personal",
 }
 MAIRIE = {
     "@type": "Card",
@@ -47,14 +46,12 @@ MAIRIE = {
     "kind": "org",
     "name": {"full": "Mairie de Brigny"},
     "emails": {"e1": {"address": "mairie@brigny.example"}},
-    "numerique.gouv.fr:scope": "organization",
 }
 SERVICES = {
     "@type": "Card",
     "uid": "urn:uuid:22222222-2222-2222-2222-222222222222",
     "kind": "group",
     "name": {"full": "Services techniques"},
-    "numerique.gouv.fr:scope": "organization",
     "numerique.gouv.fr:membersCount": 8,
 }
 
@@ -87,49 +84,27 @@ class TestEntries:
     """JSContact cards become address book entries."""
 
     def test_person(self):
-        """A person comes with every address, the preferred one first."""
+        """A person comes with the preferred address."""
         assert AddressBookEntry.from_card(JEAN) == AddressBookEntry(
             id="11111111-1111-1111-1111-111111111111",
             kind="individual",
             name="Jean Dupont",
             email="jean.dupont@brigny.example",
-            emails=("jean.dupont@brigny.example", "jean@perso.example"),
         )
 
-    def test_addresses_order(self):
-        """The preferred addresses first, the others in the order of the card."""
+    def test_lowest_preference(self):
+        """The preferred address is the one of the lowest ``pref``."""
         card = {
             **JEAN,
             "emails": {
                 "e1": {"address": "c@brigny.example"},
                 "e2": {"address": "b@brigny.example", "pref": 2},
-                "e3": {"address": "d@brigny.example"},
+                "e3": {"invalid": "entry"},
                 "e4": {"address": "a@brigny.example", "pref": 1},
             },
         }
 
-        assert AddressBookEntry.from_card(card).emails == (
-            "a@brigny.example",
-            "b@brigny.example",
-            "c@brigny.example",
-            "d@brigny.example",
-        )
-
-    def test_address_listed_once(self):
-        """An address the card holds twice, in another case, is listed once."""
-        card = {
-            **JEAN,
-            "emails": {
-                "e1": {"address": "Jean@Perso.example", "pref": 1},
-                "e2": {"address": "jean@perso.example"},
-                "e3": {"invalid": "entry"},
-            },
-        }
-
-        entry = AddressBookEntry.from_card(card)
-
-        assert entry.email == "Jean@Perso.example"
-        assert entry.emails == ("Jean@Perso.example",)
+        assert AddressBookEntry.from_card(card).email == "a@brigny.example"
 
     def test_group(self):
         """A group comes with the number of its members."""
@@ -137,9 +112,7 @@ class TestEntries:
 
         assert entry.kind == "group"
         assert entry.email is None
-        assert not entry.emails
         assert entry.members_count == 8
-        assert entry.scope == "organization"
 
     def test_organization(self):
         """An organization comes with its address, as a person."""
@@ -148,8 +121,6 @@ class TestEntries:
             kind="org",
             name="Mairie de Brigny",
             email="mairie@brigny.example",
-            scope="organization",
-            emails=("mairie@brigny.example",),
         )
 
     def test_first_address_without_preference(self):
@@ -170,40 +141,23 @@ class TestEntries:
 
 
 @responses.activate
-def test_search_through_channel(client):
-    """The channel names Calendars, the query names the user."""
+def test_search_with_the_user_token():
+    """Contacts sees the user's own token, and answers the known card kinds."""
     responses.get(
         f"{API}/search/",
         json={"results": [JEAN, MAIRIE, SERVICES, {"kind": "location"}]},
     )
 
-    entries = client.search("dup", limit=7)
+    with patch("core.services.contacts.client.RefreshOIDCAccessToken") as refresh:
+        refresh.return_value.process_request.return_value = None
+        entries = _token_client({"oidc_access_token": "user-token"}).search(
+            "dup", limit=7
+        )
 
     assert [entry.kind for entry in entries] == ["individual", "org", "group"]
     sent = responses.calls[0].request
-    assert sent.headers["X-Channel-Id"] == "channel-id"
-    assert sent.headers["X-API-Key"] == "secret"
-    assert "Authorization" not in sent.headers
-    assert sent.params == {
-        "q": "dup",
-        "kind": "individual,org,group",
-        "limit": "7",
-        "on_behalf_of": "agent@brigny.example",
-    }
-
-
-@responses.activate
-def test_search_with_the_user_token():
-    """In token mode, Contacts sees the user's own token."""
-    responses.get(f"{API}/search/", json={"results": [JEAN]})
-
-    with patch("core.services.contacts.client.RefreshOIDCAccessToken") as refresh:
-        refresh.return_value.process_request.return_value = None
-        _token_client({"oidc_access_token": "user-token"}).search("dup")
-
-    sent = responses.calls[0].request
     assert sent.headers["Authorization"] == "Bearer user-token"
-    assert "on_behalf_of" not in sent.params
+    assert sent.params == {"q": "dup", "kind": "individual,org,group", "limit": "7"}
 
 
 @responses.activate
@@ -321,13 +275,11 @@ def test_group_members_pages_up_to_the_cap(client):
         },
     )
 
-    result = client.group_members(SERVICES["uid"][9:], max_members=250)
+    members = client.group_members(SERVICES["uid"][9:], max_members=250)
 
-    assert result.group.name == "Services techniques"
-    assert result.count == 300
-    assert len(result.members) == 250
-    # Members without an address are listed, to be named to the user.
-    assert result.members[0].email is None
+    assert len(members) == 250
+    # Members without an address are listed too.
+    assert members[0].email is None
     assert [call.request.params["page"] for call in responses.calls] == ["1", "2"]
 
 

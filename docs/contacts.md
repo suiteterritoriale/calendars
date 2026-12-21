@@ -53,8 +53,8 @@ token stops with the session of the user at the identity provider. Set the
 idle time of this session as long as a session of Calendars, or the field
 suggests only the users of the organization.
 
-The reports go in the `contacts` queue of the worker. To keep them away from
-the emails, run a worker for this queue only
+The reports go in the `contacts` queue of the worker. To keep a slow Contacts
+from holding the invitation emails, run a worker for this queue only
 (`python worker.py --queues=contacts`) and exclude it from the others.
 
 ## Configure Contacts and the identity provider

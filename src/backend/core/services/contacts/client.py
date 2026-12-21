@@ -1,15 +1,15 @@
 """Client of the external API of Contacts.
 
-Two ways to call it, behind the same client: as the user, with the access
-token of their session, or as Calendars, through a Contacts channel, on
-behalf of the user. Either way, Contacts answers with what this user sees
-there.
+Calendars searches the address book as the user, with the access token of
+their session, so that Contacts answers with what this user sees there. It
+reports the invitations through a Contacts channel, on behalf of the
+organizer: a worker sends them, with no session to take a token from.
 """
 
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from django.conf import settings
@@ -65,24 +65,17 @@ def _vendor_property(card: dict[str, Any], name: str) -> Any:
     return None
 
 
-def _card_emails(card: dict[str, Any]) -> list[str]:
-    """Every address of *card*, once, the preferred ones (lowest ``pref``) first.
-
-    The others keep the order of the card.
-    """
-    entries = sorted(
-        (
-            entry
-            for entry in (card.get("emails") or {}).values()
-            if isinstance(entry, dict) and entry.get("address")
-        ),
-        key=lambda entry: entry.get("pref") or float("inf"),
-    )
-    emails: dict[str, str] = {}
-    for entry in entries:
-        address = entry["address"].strip()
-        emails.setdefault(address.lower(), address)
-    return list(emails.values())
+def _preferred_email(card: dict[str, Any]) -> str | None:
+    """The address of *card* with the lowest ``pref``, else its first one."""
+    entries = [
+        entry
+        for entry in (card.get("emails") or {}).values()
+        if isinstance(entry, dict) and entry.get("address")
+    ]
+    if not entries:
+        return None
+    preferred = min(entries, key=lambda entry: entry.get("pref") or float("inf"))
+    return preferred["address"].strip()
 
 
 @dataclass(frozen=True)
@@ -95,13 +88,9 @@ class AddressBookEntry:
     id: str
     kind: str
     name: str
-    # The preferred address, the one a group is written to through.
+    # The preferred address.
     email: str | None
     members_count: int | None = None
-    # personal: kept by the user. organization: kept by the organization.
-    scope: str = "personal"
-    # Every address, the preferred one first.
-    emails: tuple[str, ...] = ()
 
     @classmethod
     def from_card(cls, card: dict[str, Any]) -> "AddressBookEntry | None":
@@ -112,26 +101,13 @@ class AddressBookEntry:
         uid = card["uid"]
         if uid.lower().startswith(UID_PREFIX):
             uid = uid[len(UID_PREFIX) :]
-        emails = _card_emails(card)
         return cls(
             id=uid,
             kind=kind,
             name=(card.get("name") or {}).get("full") or "",
-            email=emails[0] if emails else None,
+            email=_preferred_email(card),
             members_count=_vendor_property(card, "membersCount"),
-            scope=_vendor_property(card, "scope") or "personal",
-            emails=tuple(emails),
         )
-
-
-@dataclass(frozen=True)
-class GroupMembers:
-    """A group and its members, up to the number asked for."""
-
-    group: AddressBookEntry | None
-    members: list[AddressBookEntry] = field(default_factory=list)
-    # All the members the user sees, also those past the number asked for.
-    count: int = 0
 
 
 def describe_error(error: Exception) -> str:
@@ -319,7 +295,7 @@ class ContactsClient:
                 if (entry := AddressBookEntry.from_card(card)) is not None
             ]
 
-    def group_members(self, group_id: str, max_members: int) -> GroupMembers:
+    def group_members(self, group_id: str, max_members: int) -> list[AddressBookEntry]:
         """The members of a group, up to *max_members*, in alphabetical order.
 
         Members without an address are listed too.
@@ -342,12 +318,7 @@ class ContactsClient:
                 if not data["next"] or len(members) >= max_members:
                     break
             page += 1
-        with self._reading("group members"):
-            return GroupMembers(
-                group=AddressBookEntry.from_card(data["group"]),
-                members=members[:max_members],
-                count=data["count"],
-            )
+        return members[:max_members]
 
     def report_invited(self, items: list[dict[str, str]]) -> None:
         """Tell Contacts that the user invited *items* to an event.

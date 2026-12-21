@@ -149,9 +149,5 @@ class ContactViewSet(viewsets.ViewSet):
             request.user.email, [{"uid": f"{UID_PREFIX}{group_id}"}]
         )
         return Response(
-            [
-                _person(member.email, member.name)
-                for member in members.members
-                if member.email
-            ]
+            [_person(member.email, member.name) for member in members if member.email]
         )
