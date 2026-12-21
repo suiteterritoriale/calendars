@@ -962,8 +962,6 @@ END:VCALENDAR"""
                 assert mailbox_email in sender, (
                     f"Expected sender to be {mailbox_email}, got {sender}"
                 )
-
-                # The user who made the change comes with it.
                 assert request_data["headers"].get("X-LS-User") == user.email
 
             except NotFoundError:

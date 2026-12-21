@@ -1,10 +1,11 @@
 """Client of the external API of Contacts.
 
-Calendars searches the address book as the user, with the access token of
-their session, so that Contacts answers with what this user sees there. It
-reports the invitations through a Contacts channel, on behalf of the user
-who sends them: a worker sends the reports, with no session to take a token
-from.
+Calendars searches Contacts with the access token of the user. Thus the
+results show only what the user can see.
+
+A worker reports the invitations on behalf of the user who made the
+change. The worker has no session of the user, so it uses a Contacts
+channel.
 """
 
 import logging

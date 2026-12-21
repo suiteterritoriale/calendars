@@ -310,7 +310,7 @@ def test_group_too_large(client: ContactsClient) -> None:
 
 @responses.activate
 def test_report_invited(client: ContactsClient) -> None:
-    """The people invited go to Contacts, on behalf of the organizer."""
+    """The people invited go to Contacts, on behalf of the user."""
     responses.post(f"{API}/interactions/", status=204)
 
     client.report_invited([{"email": "jean@perso.example"}, {"uid": SERVICES["uid"]}])

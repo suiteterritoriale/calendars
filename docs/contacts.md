@@ -18,11 +18,12 @@ With Contacts:
 - When Contacts is unavailable, the field suggests only the users of the
   organization. After 5 failures in 30 seconds, Calendars stops calling
   Contacts for `CONTACTS_UNAVAILABLE_COOLDOWN` seconds.
-- After Calendars sends a first invitation, it reports the attendee to
-  Contacts, so that Contacts ranks the attendee higher. The report goes to
-  the user who made the change, also when a mailbox sends the invitation:
-  Contacts has no account for a mailbox. The pick of a group is reported
-  too. A report that fails never stops an invitation, and is not
+- After Calendars sends the first invitation to an attendee, it reports
+  the attendee to Contacts, so that Contacts ranks the attendee higher.
+  Calendars reports on behalf of the user who made the change, also when
+  the invitation comes from a mailbox or a shared calendar. If no user
+  comes with the change, Calendars does not report it. The pick of a group is
+  reported too. A report that fails never stops an invitation, and is not
   retried.
 
 The browser never calls Contacts. All calls go through the backend.

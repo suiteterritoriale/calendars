@@ -578,22 +578,20 @@ class HttpCallbackIMipPlugin extends IMipPlugin
             $headers[] = 'X-LS-New-Attendee: true';
         }
 
-        // Pass org_id so Django can include it in RSVP tokens, and the
-        // user who made the change, who can differ from the sender of a
-        // mailbox.
+        // Django puts the organization in the RSVP tokens. It reports
+        // the invitation to Contacts for the user who made the change.
+        // The sender can be a mailbox.
         // Sanitize before concatenating: while the inbound request
         // header is normally already CR/LF-stripped by the SAPI,
         // we apply the same defense-in-depth pass we use for the
         // iTip-sourced headers above so a misbehaving reverse proxy
         // (or a future direct caller) can't smuggle a header break.
         if ($this->server && $this->server->httpRequest) {
-            $orgId = $this->server->httpRequest->getHeader('X-LS-Org-Id');
-            if ($orgId) {
-                $headers[] = 'X-LS-Org-Id: ' . $this->sanitizeHeaderValue($orgId);
-            }
-            $user = $this->server->httpRequest->getHeader('X-LS-User');
-            if ($user) {
-                $headers[] = 'X-LS-User: ' . $this->sanitizeHeaderValue($user);
+            foreach (['X-LS-Org-Id', 'X-LS-User'] as $name) {
+                $value = $this->server->httpRequest->getHeader($name);
+                if ($value) {
+                    $headers[] = $name . ': ' . $this->sanitizeHeaderValue($value);
+                }
             }
         }
         
