@@ -145,6 +145,27 @@ def test_search_suggests_the_users_of_the_organization_without_contacts():
     ]
 
 
+def test_search_suggests_a_user_by_any_address():
+    user = searcher()
+    admin = factories.UserFactory(
+        email=None,
+        admin_email="john.admin@example.com",
+        full_name="John Admin",
+        organization=user.organization,
+    )
+    # A user without an address cannot be invited.
+    factories.UserFactory(
+        email=None, full_name="John Nobody", organization=user.organization
+    )
+
+    response = logged_in_client(user).get(URL, {"q": "john"})
+
+    assert response.status_code == 200
+    assert [(result["id"], result["email"]) for result in response.json()] == [
+        (str(admin.id), "john.admin@example.com")
+    ]
+
+
 def test_search_of_the_organization_needs_three_characters():
     user = searcher()
     factories.UserFactory(email="john.doe@example.com", organization=user.organization)
@@ -245,6 +266,35 @@ def test_search_keeps_a_user_with_the_address_of_a_group(contacts):
         ("user", str(john.id)),
     ]
     assert "invitation_name" not in response.json()[0]
+
+
+def test_search_lists_an_address_of_the_address_book_once(contacts):
+    user = factories.UserFactory()
+    contacts.get(
+        f"{API}/search/",
+        json={
+            "results": [
+                card("Félix Marchand", "felix@example.com"),
+                card("Félix M.", "Felix@example.com", uid="urn:uuid:other"),
+                card(
+                    "Félix's team",
+                    "felix@example.com",
+                    uid=f"urn:uuid:{GROUP_ID}",
+                    kind="group",
+                ),
+            ]
+        },
+    )
+
+    response = logged_in_client(user).get(URL, {"q": "f"})
+
+    assert [
+        (result["kind"], result["id"], result.get("full_name"))
+        for result in response.json()
+    ] == [
+        ("user", "felix@example.com", "Félix Marchand"),
+        ("group", GROUP_ID, None),
+    ]
 
 
 def test_search_falls_back_on_the_organization_when_contacts_is_down(contacts):

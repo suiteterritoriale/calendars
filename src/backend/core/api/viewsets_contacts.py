@@ -96,11 +96,16 @@ def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
     users = (
         models.User.objects.filter(is_active=True, organization_id=user.organization_id)
         .filter(Q(email__icontains=query) | Q(full_name__icontains=query))
+        # A user without an address cannot be invited.
+        .filter(Q(email__gt="") | Q(admin_email__gt=""))
         .order_by("full_name", "email")[:SEARCH_LIMIT]
     )
     return [
         _contact(
-            found.email, found.full_name or "", str(found.pk), found.full_name or ""
+            found.email or found.admin_email,
+            found.full_name or "",
+            str(found.pk),
+            found.full_name or "",
         )
         for found in users
     ]
@@ -114,8 +119,19 @@ def _search_contacts(request: Request, query: str) -> list[dict[str, Any]]:
         entries = get_contacts_client(request).search(query, CONTACTS_SEARCH_LIMIT)
     except (ContactsUnavailableError, ContactsRequestError):
         return []
-    results = (_serialize(entry) for entry in entries)
-    return [result for result in results if result]
+    results = []
+    emails = set()
+    for result in map(_serialize, entries):
+        if not result:
+            continue
+        # Two cards can have the same address. The first one ranks higher.
+        if result["kind"] == "user":
+            email = result["email"].lower()
+            if email in emails:
+                continue
+            emails.add(email)
+        results.append(result)
+    return results
 
 
 class ContactViewSet(viewsets.ViewSet):
