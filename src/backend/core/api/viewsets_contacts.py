@@ -113,9 +113,14 @@ def _search_organization(user: models.User, query: str) -> list[ContactSuggestio
     """The active users of the organization of *user* matching *query*."""
     if not user.organization_id or len(query) < LOCAL_MIN_QUERY_LENGTH:
         return []
+    no_email = Q(email__isnull=True) | Q(email="")
     users = (
         models.User.objects.filter(is_active=True, organization_id=user.organization_id)
-        .filter(Q(email__icontains=query) | Q(full_name__icontains=query))
+        .filter(
+            Q(email__icontains=query)
+            | Q(full_name__icontains=query)
+            | (no_email & Q(admin_email__icontains=query))
+        )
         # A user without an address cannot be invited.
         .filter(Q(email__gt="") | Q(admin_email__gt=""))
         .order_by("full_name", "email")[:SEARCH_LIMIT]
@@ -185,8 +190,14 @@ class ContactViewSet(viewsets.ViewSet):
             for result in results
             if isinstance(result, ContactSuggestion)
         }
+        # Multiple accounts can share an address. Keep the first account name.
+        seen = set()
         for user in _search_organization(request.user, query):
-            entry = listed.get(user.email.lower())
+            email = user.email.lower()
+            if email in seen:
+                continue
+            seen.add(email)
+            entry = listed.get(email)
             if entry:
                 entry.invitation_name = user.invitation_name
             elif len(results) < SEARCH_LIMIT:

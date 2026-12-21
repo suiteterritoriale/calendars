@@ -34,6 +34,7 @@ let root: Root;
 let container: HTMLElement;
 
 beforeEach(() => {
+  vi.clearAllMocks();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -82,6 +83,20 @@ const press = (key: string) =>
   });
 
 describe("AttendeesInput", () => {
+  it("clears the invalid address error when picking a group", () => {
+    render([]);
+    type("All Staff");
+    press("Enter");
+    expect(container.textContent).toContain("calendar.attendees.invalidEmail");
+
+    press("ArrowUp");
+    press("Enter");
+
+    expect(groups.add).toHaveBeenCalledWith(allStaff);
+    expect(input().value).toBe("");
+    expect(container.textContent).not.toContain("calendar.attendees.invalidEmail");
+  });
+
   it("does not pick another suggestion when the highlighted one goes away", () => {
     const onChange = vi.fn();
     render([], onChange);

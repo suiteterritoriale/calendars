@@ -155,6 +155,7 @@ export function AttendeesInput({
       if (contact.kind === "group") {
         // A group is not an attendee. Its members with an address are.
         groups.add(contact);
+        setError(null);
         setInputValue("");
         setShowSuggestions(false);
         setHighlightedKey(null);

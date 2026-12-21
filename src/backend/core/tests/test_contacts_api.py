@@ -166,6 +166,42 @@ def test_search_suggests_a_user_by_any_address():
     assert [result["email"] for result in response.json()] == ["john.admin@example.com"]
 
 
+def test_search_matches_admin_email_only_as_a_fallback() -> None:
+    user = searcher()
+    for email, admin_email in (
+        (None, "support1@example.com"),
+        ("", "support2@example.com"),
+        ("public@example.com", "support3@example.com"),
+    ):
+        factories.UserFactory(
+            email=email,
+            admin_email=admin_email,
+            full_name="Reception",
+            organization=user.organization,
+        )
+
+    response = logged_in_client(user).get(URL, {"q": "SUPPORT"})
+
+    assert sorted(result["email"] for result in response.json()) == [
+        "support1@example.com",
+        "support2@example.com",
+    ]
+
+
+def test_search_keeps_the_first_account_per_address() -> None:
+    user = searcher()
+    for name, email in (("Alice", "office@example.com"), ("Bob", "Office@example.com")):
+        factories.UserFactory(
+            email=email, full_name=name, organization=user.organization
+        )
+
+    response = logged_in_client(user).get(URL, {"q": "office"})
+
+    assert [(r["full_name"], r["invitation_name"]) for r in response.json()] == [
+        ("Alice", "Alice")
+    ]
+
+
 def test_search_of_the_organization_needs_three_characters():
     user = searcher()
     factories.UserFactory(email="john.doe@example.com", organization=user.organization)

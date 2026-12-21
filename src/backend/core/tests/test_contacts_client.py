@@ -323,6 +323,21 @@ def test_report_invited(client):
 
 
 @responses.activate
+def test_report_rejects_redirects(client: ContactsClient) -> None:
+    responses.post(
+        f"{API}/interactions/",
+        status=307,
+        headers={"Location": "https://elsewhere.test/"},
+        json={},
+    )
+
+    with pytest.raises(ContactsUnavailableError):
+        client.report_invited([{"email": "jean@example.org"}])
+
+    assert len(responses.calls) == 1
+
+
+@responses.activate
 def test_report_invited_refused(client):
     """A report Contacts finds wrong is not mistaken for Contacts being down."""
     responses.post(

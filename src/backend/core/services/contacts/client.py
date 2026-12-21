@@ -260,6 +260,8 @@ class ContactsClient:
                     json=json,
                     headers=headers,
                     timeout=self.timeout,
+                    # Requests can forward custom channel headers on redirects.
+                    allow_redirects=False,
                 )
             except requests.RequestException as error:
                 self._record_failure(operation, describe_error(error))
@@ -268,6 +270,8 @@ class ContactsClient:
             if response.status_code != 401 or attempt or not self.auth.renew():
                 break
 
+        if 300 <= response.status_code < 400:
+            raise ContactsUnavailableError("Unexpected redirect from Contacts")
         if response.status_code >= 500:
             self._record_failure(operation, f"HTTP {response.status_code}")
             raise ContactsUnavailableError("Contacts is failing")
