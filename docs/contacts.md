@@ -2,15 +2,17 @@
 
 Calendars can use [Contacts](https://github.com/suiteterritoriale/contacts),
 the address book of La Suite, to suggest the attendees of an event. This is
-optional. Without Contacts, the attendee field suggests the users of the
-organization, from 3 characters.
+optional. The attendee field always suggests the users of the organization,
+from 3 characters.
 
 With Contacts:
 
-- The attendee field suggests the people, organizations and groups of the
-  address book of the user, from the first character, most invited first.
+- The attendee field also suggests the people, organizations and groups of
+  the address book of the user, from the first character, most invited
+  first. They come before the users of the organization. When a user is in
+  the address book too, the field shows the name of the address book.
 - A group shows as one row. A pick adds each member that has an address.
-- When Contacts is unavailable, the field suggests the users of the
+- When Contacts is unavailable, the field suggests only the users of the
   organization. After 5 failures in 30 seconds, Calendars stops calling
   Contacts for `CONTACTS_UNAVAILABLE_COOLDOWN` seconds.
 - After Calendars sends a first invitation, it reports the attendee to
@@ -50,7 +52,7 @@ In `token` mode, the access token of the session can expire before the
 session does. When Contacts refuses it, Calendars refreshes it once and
 calls again. The refresh token stops with the session of the user at the
 identity provider. Set the idle time of this session as long as a session of
-Calendars, or the field falls back to the users of the organization.
+Calendars, or the field suggests only the users of the organization.
 
 `channel` mode needs Contacts to accept a channel on its search and group
 endpoints. Today, Contacts accepts a channel on the reports only.

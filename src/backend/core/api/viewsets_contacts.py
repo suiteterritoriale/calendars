@@ -1,8 +1,7 @@
 """People and groups that the attendee field suggests.
 
-With Contacts, the suggestions are the address book of the user. Without
-Contacts, or when it is unavailable, they are the users of the organization
-of the user.
+The suggestions are the users of the organization of the user. With
+Contacts, the address book of the user comes first.
 """
 
 from typing import Any
@@ -29,6 +28,8 @@ from . import permissions
 from .viewsets import UserListThrottleBurst, UserListThrottleSustained
 
 SEARCH_LIMIT = 10
+# Leaves room for the users of the organization.
+CONTACTS_SEARCH_LIMIT = 6
 # Contacts refuses longer queries.
 MAX_QUERY_LENGTH = 200
 # A shorter query lists too many users of the organization.
@@ -79,6 +80,18 @@ def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
     ]
 
 
+def _search_contacts(request: Request, query: str) -> list[dict[str, Any]]:
+    """The address book entries matching *query*, or none without Contacts."""
+    if not is_contacts_enabled():
+        return []
+    try:
+        entries = get_contacts_client(request).search(query, CONTACTS_SEARCH_LIMIT)
+    except (ContactsUnavailableError, ContactsRequestError):
+        return []
+    results = (_serialize(entry) for entry in entries)
+    return [result for result in results if result]
+
+
 class ContactViewSet(viewsets.ViewSet):
     """People and groups to invite to an event.
 
@@ -96,15 +109,16 @@ class ContactViewSet(viewsets.ViewSet):
         query = request.query_params.get("q", "").strip()[:MAX_QUERY_LENGTH]
         if not query:
             return Response([])
-        if is_contacts_enabled():
-            try:
-                entries = get_contacts_client(request).search(query, SEARCH_LIMIT)
-            except (ContactsUnavailableError, ContactsRequestError):
-                pass
-            else:
-                results = (_serialize(entry) for entry in entries)
-                return Response([result for result in results if result])
-        return Response(_search_organization(request.user, query))
+        results = _search_contacts(request, query)
+        # The address book holds the name the user gave: its entry is the
+        # one listed for an address the organization knows too.
+        listed = {result["email"].lower() for result in results if result["email"]}
+        for person in _search_organization(request.user, query):
+            if len(results) >= SEARCH_LIMIT:
+                break
+            if person["email"].lower() not in listed:
+                results.append(person)
+        return Response(results)
 
     @action(
         detail=False,

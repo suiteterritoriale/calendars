@@ -1,7 +1,7 @@
 """Tests for the suggestions of the attendee field and the invitation reports.
 
-The field suggests the address book of the user in Contacts, or the users of
-the organization without Contacts. Calendars reports the sent invitations to
+The field suggests the users of the organization, after the address book of
+the user in Contacts. Calendars reports the sent invitations to
 Contacts.
 """
 
@@ -184,6 +184,31 @@ def test_search_suggests_the_contacts_and_groups_of_the_user(contacts):
     sent = contacts.calls[0].request
     assert sent.headers["Authorization"] == f"Bearer {ACCESS_TOKEN}"
     assert sent.params["q"] == "f"
+
+
+def test_search_lists_the_organization_after_the_address_book(contacts):
+    user = searcher()
+    john = factories.UserFactory(
+        email="john.doe@example.com", organization=user.organization
+    )
+    factories.UserFactory(
+        email="Johanna.Petit@example.com",
+        full_name="Johanna Petit",
+        organization=user.organization,
+    )
+    contacts.get(
+        f"{API}/search/",
+        json={"results": [card("Jo Petit", "johanna.petit@example.com")]},
+    )
+
+    response = logged_in_client(user).get(URL, {"q": "joh"})
+
+    assert [result["id"] for result in response.json()] == [
+        "johanna.petit@example.com",
+        str(john.id),
+    ]
+    assert response.json()[0]["full_name"] == "Jo Petit"
+    assert contacts.calls[0].request.params["limit"] == "6"
 
 
 def test_search_falls_back_on_the_organization_when_contacts_is_down(contacts):
