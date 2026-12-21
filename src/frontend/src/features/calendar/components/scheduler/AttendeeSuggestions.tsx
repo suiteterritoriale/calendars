@@ -20,7 +20,7 @@ export function AttendeeSuggestions({
   const { t } = useTranslation();
 
   const describe = (contact: ContactSuggestion) => {
-    if (contact.kind === "user") return contact.email;
+    if (contact.kind !== "group") return contact.email;
     if (contact.members_count === null) return t("calendar.attendees.groupNoCount");
     return t("calendar.attendees.group", { count: contact.members_count });
   };

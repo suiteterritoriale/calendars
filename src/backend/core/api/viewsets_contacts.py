@@ -23,7 +23,7 @@ from core.services.contacts import (
     get_contacts_client,
     is_contacts_enabled,
 )
-from core.services.contacts.client import GROUP, UID_PREFIX
+from core.services.contacts.client import GROUP, INDIVIDUAL, UID_PREFIX
 from core.services.contacts.tasks import queue_invitation_report
 
 from . import permissions
@@ -54,18 +54,23 @@ def _group_members_unavailable() -> Response:
 
 
 def _contact(
-    email: str, name: str, user_id: str | None = None, invitation_name: str = ""
+    kind: str,
+    email: str,
+    name: str,
+    user_id: str | None = None,
+    invitation_name: str = "",
 ) -> dict[str, Any]:
     """A contact as the API answers it: a person or an organization.
 
-    Without an account, the address is the id.
+    The kind is the JSContact kind: ``individual`` or ``org``. Without an
+    account, the address is the id.
 
     ``full_name`` is for the user only. ``invitation_name`` is the name the
     invitation may give the attendee: the name of their account. A name from
     the address book of the user stays private.
     """
     return {
-        "kind": "user",
+        "kind": kind,
         "id": user_id or email,
         "email": email,
         "full_name": name,
@@ -86,7 +91,7 @@ def _serialize(entry: AddressBookEntry) -> dict[str, Any] | None:
     # A contact without an address cannot be invited.
     if not entry.email:
         return None
-    return _contact(entry.email, entry.name)
+    return _contact(entry.kind, entry.email, entry.name)
 
 
 def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
@@ -102,6 +107,7 @@ def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
     )
     return [
         _contact(
+            INDIVIDUAL,
             found.email or found.admin_email,
             found.full_name or "",
             str(found.pk),
@@ -125,7 +131,7 @@ def _search_contacts(request: Request, query: str) -> list[dict[str, Any]]:
         if not result:
             continue
         # Two cards can have the same address. The first one ranks higher.
-        if result["kind"] == "user":
+        if result["kind"] != GROUP:
             email = result["email"].lower()
             if email in emails:
                 continue
@@ -138,7 +144,7 @@ class ContactViewSet(viewsets.ViewSet):
     """Contacts and groups to invite to an event.
 
     - ``GET /contacts/?q=``: contacts and groups, best first. Each result has
-      a ``kind``: ``user`` for a contact, or ``group``.
+      a JSContact ``kind``: ``individual``, ``org`` or ``group``.
     - ``GET /contacts/groups/<id>/members/``: the members of a group, as
       contacts. Calendars invites each member that has an address.
     """
@@ -159,7 +165,7 @@ class ContactViewSet(viewsets.ViewSet):
         listed = {
             result["email"].lower(): result
             for result in results
-            if result["kind"] == "user"
+            if result["kind"] != GROUP
         }
         for user in _search_organization(request.user, query):
             entry = listed.get(user["email"].lower())
@@ -208,5 +214,9 @@ class ContactViewSet(viewsets.ViewSet):
             request.user.email, [{"uid": f"{UID_PREFIX}{group_id}"}]
         )
         return Response(
-            [_contact(member.email, member.name) for member in members if member.email]
+            [
+                _contact(member.kind, member.email, member.name)
+                for member in members
+                if member.email
+            ]
         )

@@ -139,7 +139,7 @@ def test_search_suggests_the_users_of_the_organization_without_contacts():
     assert response.status_code == 200
     assert response.json() == [
         {
-            "kind": "user",
+            "kind": "individual",
             "id": str(john.id),
             "email": "john.doe@example.com",
             "full_name": "John Doe",
@@ -185,6 +185,7 @@ def test_search_suggests_the_contacts_and_groups_of_the_user(contacts):
                 card("Félix Marchand", "felix@example.com"),
                 # A person without an address cannot be invited.
                 card("Louis Garnier"),
+                card("Mairie de Brigny", "mairie@example.com", kind="org"),
                 group_card(),
             ]
         },
@@ -195,11 +196,18 @@ def test_search_suggests_the_contacts_and_groups_of_the_user(contacts):
     assert response.status_code == 200
     assert response.json() == [
         {
-            "kind": "user",
+            "kind": "individual",
             "id": "felix@example.com",
             "email": "felix@example.com",
             "full_name": "Félix Marchand",
             # The name the user gave stays out of the invitation.
+            "invitation_name": "",
+        },
+        {
+            "kind": "org",
+            "id": "mairie@example.com",
+            "email": "mairie@example.com",
+            "full_name": "Mairie de Brigny",
             "invitation_name": "",
         },
         {
@@ -266,7 +274,7 @@ def test_search_keeps_a_user_with_the_address_of_a_group(contacts):
 
     assert [(result["kind"], result["id"]) for result in response.json()] == [
         ("group", GROUP_ID),
-        ("user", str(john.id)),
+        ("individual", str(john.id)),
     ]
     assert "invitation_name" not in response.json()[0]
 
@@ -295,7 +303,7 @@ def test_search_lists_an_address_of_the_address_book_once(contacts):
         (result["kind"], result["id"], result.get("full_name"))
         for result in response.json()
     ] == [
-        ("user", "felix@example.com", "Félix Marchand"),
+        ("individual", "felix@example.com", "Félix Marchand"),
         ("group", GROUP_ID, None),
     ]
 
@@ -410,7 +418,7 @@ def test_group_members_are_listed_and_the_group_pick_is_reported(contacts):
     # A member without an address cannot be invited.
     assert response.json() == [
         {
-            "kind": "user",
+            "kind": "individual",
             "id": "amandine@example.com",
             "email": "amandine@example.com",
             "full_name": "Amandine Aminoff",

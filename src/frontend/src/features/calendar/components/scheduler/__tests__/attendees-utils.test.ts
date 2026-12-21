@@ -34,7 +34,7 @@ describe("attendees-utils", () => {
 
   describe("filterSuggestions", () => {
     const makeUser = (email: string, name = "Test User"): PersonSuggestion => ({
-      kind: "user",
+      kind: "individual",
       id: email,
       email,
       full_name: name,

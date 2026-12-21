@@ -11,7 +11,7 @@ import type { GroupAttendees } from "../hooks/useGroupAttendees";
 import type { IcsAttendee } from "ts-ics";
 
 const alice: PersonSuggestion = {
-  kind: "user",
+  kind: "individual",
   id: "alice@example.com",
   email: "alice@example.com",
   full_name: "Alice",

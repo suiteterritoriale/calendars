@@ -1,6 +1,7 @@
 /** A contact that the attendee field suggests: a person or an organization. */
 export interface PersonSuggestion {
-  kind: "user";
+  /** The JSContact kind. A user of the organization is an individual. */
+  kind: "individual" | "org";
   /**
    * The account id for a user of the organization. The email address for a
    * contact from Contacts, also when an account has this address.
