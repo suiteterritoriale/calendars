@@ -1,4 +1,4 @@
-"""People and groups that the attendee field suggests.
+"""Contacts and groups that the attendee field suggests.
 
 The suggestions are the users of the organization of the user. With
 Contacts, the address book of the user comes first.
@@ -53,10 +53,12 @@ def _group_members_unavailable() -> Response:
     )
 
 
-def _person(
+def _contact(
     email: str, name: str, user_id: str | None = None, invitation_name: str = ""
 ) -> dict[str, Any]:
-    """A person as the API answers it. Without an account, the address is the id.
+    """A contact as the API answers it: a person or an organization.
+
+    Without an account, the address is the id.
 
     ``full_name`` is for the user only. ``invitation_name`` is the name the
     invitation may give the attendee: the name of their account. A name from
@@ -81,10 +83,10 @@ def _serialize(entry: AddressBookEntry) -> dict[str, Any] | None:
             "email": entry.email or "",
             "members_count": entry.members_count,
         }
-    # A person without an address cannot be invited.
+    # A contact without an address cannot be invited.
     if not entry.email:
         return None
-    return _person(entry.email, entry.name)
+    return _contact(entry.email, entry.name)
 
 
 def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
@@ -97,7 +99,7 @@ def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
         .order_by("full_name", "email")[:SEARCH_LIMIT]
     )
     return [
-        _person(
+        _contact(
             found.email, found.full_name or "", str(found.pk), found.full_name or ""
         )
         for found in users
@@ -117,19 +119,19 @@ def _search_contacts(request: Request, query: str) -> list[dict[str, Any]]:
 
 
 class ContactViewSet(viewsets.ViewSet):
-    """People and groups to invite to an event.
+    """Contacts and groups to invite to an event.
 
-    - ``GET /contacts/?q=``: people and groups, best first. Each result has a
-      ``kind``: ``user`` or ``group``.
+    - ``GET /contacts/?q=``: contacts and groups, best first. Each result has
+      a ``kind``: ``user`` for a contact, or ``group``.
     - ``GET /contacts/groups/<id>/members/``: the members of a group, as
-      people. Calendars invites each member that has an address.
+      contacts. Calendars invites each member that has an address.
     """
 
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [UserListThrottleBurst, UserListThrottleSustained]
 
     def list(self, request: Request) -> Response:
-        """Search the people and groups to invite, best first."""
+        """Search the contacts and groups to invite, best first."""
         query = request.query_params.get("q", "").strip()[:MAX_QUERY_LENGTH]
         if not query:
             return Response([])
@@ -140,12 +142,12 @@ class ContactViewSet(viewsets.ViewSet):
         listed = {
             result["email"].lower(): result for result in results if result["email"]
         }
-        for person in _search_organization(request.user, query):
-            entry = listed.get(person["email"].lower())
+        for user in _search_organization(request.user, query):
+            entry = listed.get(user["email"].lower())
             if entry:
-                entry["invitation_name"] = person["invitation_name"]
+                entry["invitation_name"] = user["invitation_name"]
             elif len(results) < SEARCH_LIMIT:
-                results.append(person)
+                results.append(user)
         return Response(results)
 
     def get_throttles(self):
@@ -191,5 +193,5 @@ class ContactViewSet(viewsets.ViewSet):
             request.user.email, [{"uid": f"{UID_PREFIX}{group_id}"}]
         )
         return Response(
-            [_person(member.email, member.name) for member in members if member.email]
+            [_contact(member.email, member.name) for member in members if member.email]
         )
