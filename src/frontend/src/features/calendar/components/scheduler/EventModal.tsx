@@ -392,6 +392,16 @@ export const EventModal = ({
     [t, availableResources.length, isSchedulingEnabled],
   );
 
+  // The Save button and Enter in the title share this guard.
+  const canSave =
+    !isLoading &&
+    !!form.title.trim() &&
+    !!form.selectedCalendarUrl &&
+    !hasInvalidDateRange &&
+    !attendeesPendingInvalid &&
+    groups.pending.length === 0 &&
+    groups.failed.length === 0;
+
   return (
     <>
       <Modal
@@ -427,15 +437,7 @@ export const EventModal = ({
                   color="brand"
                   icon={isLoading ? <Spinner size="sm" /> : undefined}
                   onClick={handleSave}
-                  disabled={
-                    isLoading ||
-                    !form.title.trim() ||
-                    !form.selectedCalendarUrl ||
-                    hasInvalidDateRange ||
-                    attendeesPendingInvalid ||
-                    groups.pending.length > 0 ||
-                    groups.failed.length > 0
-                  }
+                  disabled={!canSave}
                 >
                   {t("calendar.event.save")}
                 </Button>
@@ -455,16 +457,6 @@ export const EventModal = ({
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  // Submit on Enter, mirroring the Save button's guard so
-                  // we never create an invalid event.
-                  const canSave =
-                    !isLoading &&
-                    form.title.trim() &&
-                    form.selectedCalendarUrl &&
-                    !hasInvalidDateRange &&
-                    !attendeesPendingInvalid &&
-                    groups.pending.length === 0 &&
-                    groups.failed.length === 0;
                   if (canSave) handleSave();
                 }
               }}

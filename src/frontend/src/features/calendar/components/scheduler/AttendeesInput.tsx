@@ -106,14 +106,6 @@ export function AttendeesInput({
     return () => onPendingInvalidChange?.(false);
   }, [trimmedInput, onPendingInvalidChange]);
 
-  const appendAttendees = useCallback(
-    (people: { email: string; name?: string }[]) => {
-      const next = addPeople(attendees, people, organizerEmail);
-      if (next !== attendees) onChange(next);
-    },
-    [attendees, onChange, organizerEmail],
-  );
-
   const addAttendees = useCallback(
     (text: string, fullName?: string) => {
       const parsed = parseAttendeeList(text);
@@ -123,7 +115,9 @@ export function AttendeesInput({
         return;
       }
 
-      appendAttendees(parsed.attendees.map(({ email, name = fullName }) => ({ email, name })));
+      const people = parsed.attendees.map(({ email, name = fullName }) => ({ email, name }));
+      const next = addPeople(attendees, people, organizerEmail);
+      if (next !== attendees) onChange(next);
 
       const hasInvalid = parsed.invalid.length > 0;
       const onlyOrganizer =
@@ -139,7 +133,7 @@ export function AttendeesInput({
       setShowSuggestions(false);
       setHighlightedKey(null);
     },
-    [appendAttendees, organizerEmail, t],
+    [attendees, onChange, organizerEmail, t],
   );
 
   // A single-line input drops line breaks, which joins the addresses of a pasted list.

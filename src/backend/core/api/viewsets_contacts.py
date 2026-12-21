@@ -169,16 +169,12 @@ class ContactViewSet(viewsets.ViewSet):
                 results.append(user)
         return Response(results)
 
-    def get_throttles(self):
-        if self.action == "group_members":
-            return [GroupMembersThrottle()]
-        return super().get_throttles()
-
     @action(
         detail=False,
         methods=["get"],
         url_path=r"groups/(?P<group_id>[^/.]+)/members",
         url_name="group-members",
+        throttle_classes=[GroupMembersThrottle],
     )
     def group_members(self, request: Request, group_id: str | None = None) -> Response:
         """List the members of a group that have an address.

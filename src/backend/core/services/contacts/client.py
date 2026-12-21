@@ -58,10 +58,9 @@ class GroupTooLargeError(Exception):
 class ContactsRequestError(Exception):
     """Contacts refused the request itself: a bad query, an unknown group."""
 
-    def __init__(self, status_code: int, detail: Any) -> None:
+    def __init__(self, status_code: int) -> None:
         super().__init__(f"Contacts refused the request (HTTP {status_code})")
         self.status_code = status_code
-        self.detail = detail
 
 
 def _vendor_property(card: dict[str, Any], name: str) -> Any:
@@ -244,7 +243,7 @@ class ContactsClient:
         *,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
-    ) -> tuple[int, Any]:
+    ) -> Any:
         """Call Contacts. After an HTTP 401, refresh the token and try again once.
 
         Only the token of a user can be refreshed. Returns the decoded answer.
@@ -280,15 +279,11 @@ class ContactsClient:
             )
             raise ContactsUnavailableError("Contacts refuses Calendars")
         if response.status_code >= 400:
-            try:
-                detail = response.json()
-            except ValueError:
-                detail = {}
-            raise ContactsRequestError(response.status_code, detail)
+            raise ContactsRequestError(response.status_code)
         if response.status_code == 204:
-            return response.status_code, None
+            return None
         try:
-            return response.status_code, response.json()
+            return response.json()
         except ValueError:
             self._record_failure(operation, "malformed answer")
             raise ContactsUnavailableError("Contacts answered gibberish") from None
@@ -304,7 +299,7 @@ class ContactsClient:
 
     def search(self, query: str, limit: int = 10) -> list[AddressBookEntry]:
         """The people, organizations and groups matching *query*, best first."""
-        _status, data = self._request(
+        data = self._request(
             "GET",
             "/search/",
             "search",
@@ -331,7 +326,7 @@ class ContactsClient:
         members: list[AddressBookEntry] = []
         page = 1
         while True:
-            _status, data = self._request(
+            data = self._request(
                 "GET",
                 f"/groups/{group_id}/members/",
                 "group members",
