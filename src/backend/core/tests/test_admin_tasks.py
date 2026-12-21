@@ -91,7 +91,7 @@ def test_admin_middleware_deletes_a_done_email_task():
     assert not Task.tasks.filter(id=message.message_id).exists()
 
 
-def test_admin_middleware_deletes_a_done_invitation_report():
+def test_admin_middleware_deletes_a_done_invitation_report() -> None:
     """The task table does not keep who invited whom."""
     message = report_invitation_task.message(
         "alice@example.com", [{"email": "bob@example.com"}]

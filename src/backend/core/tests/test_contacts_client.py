@@ -3,6 +3,7 @@
 
 import json
 import logging
+from collections.abc import Iterator
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -58,7 +59,7 @@ SERVICES = {
 
 
 @pytest.fixture(autouse=True)
-def clear_cache():
+def clear_cache() -> Iterator[None]:
     """Each test starts with Contacts deemed available."""
     cache.clear()
     yield
@@ -66,7 +67,7 @@ def clear_cache():
 
 
 @pytest.fixture
-def client():
+def client() -> ContactsClient:
     """A client calling Contacts through a channel."""
     return ContactsClient(
         "http://contacts.test/",
@@ -75,7 +76,7 @@ def client():
     )
 
 
-def _token_client(session):
+def _token_client(session: dict[str, object]) -> ContactsClient:
     """A client calling Contacts with the token of *session*."""
     request = SimpleNamespace(session=session)
     return ContactsClient("http://contacts.test", TokenAuth(request), 2)
@@ -84,7 +85,7 @@ def _token_client(session):
 class TestEntries:
     """JSContact cards become address book entries."""
 
-    def test_person(self):
+    def test_person(self) -> None:
         """A person comes with the preferred address."""
         assert AddressBookEntry.from_card(JEAN) == AddressBookEntry(
             id="11111111-1111-1111-1111-111111111111",
@@ -93,7 +94,7 @@ class TestEntries:
             email="jean.dupont@brigny.example",
         )
 
-    def test_lowest_preference(self):
+    def test_lowest_preference(self) -> None:
         """The preferred address is the one of the lowest ``pref``."""
         card = {
             **JEAN,
@@ -107,7 +108,7 @@ class TestEntries:
 
         assert AddressBookEntry.from_card(card).email == "a@brigny.example"
 
-    def test_group(self):
+    def test_group(self) -> None:
         """A group comes with the number of its members."""
         entry = AddressBookEntry.from_card(SERVICES)
 
@@ -115,7 +116,7 @@ class TestEntries:
         assert entry.email is None
         assert entry.members_count == 8
 
-    def test_organization(self):
+    def test_organization(self) -> None:
         """An organization comes with its address, as a person."""
         assert AddressBookEntry.from_card(MAIRIE) == AddressBookEntry(
             id="33333333-3333-3333-3333-333333333333",
@@ -124,7 +125,7 @@ class TestEntries:
             email="mairie@brigny.example",
         )
 
-    def test_first_address_without_preference(self):
+    def test_first_address_without_preference(self) -> None:
         """Without a preferred address, the first one."""
         card = {
             **JEAN,
@@ -136,13 +137,13 @@ class TestEntries:
 
         assert AddressBookEntry.from_card(card).email == "jean@perso.example"
 
-    def test_unknown_kind(self):
+    def test_unknown_kind(self) -> None:
         """A card of another kind is left out."""
         assert AddressBookEntry.from_card({**JEAN, "kind": "location"}) is None
 
 
 @responses.activate
-def test_search_with_the_user_token():
+def test_search_with_the_user_token() -> None:
     """Contacts sees the user's own token, and answers the known card kinds."""
     responses.get(
         f"{API}/search/",
@@ -162,13 +163,13 @@ def test_search_with_the_user_token():
 
 
 @responses.activate
-def test_refused_token_is_renewed_once():
+def test_refused_token_is_renewed_once() -> None:
     """The session may still trust a token Contacts finds expired."""
     session = {"oidc_access_token": "old-token"}
     responses.get(f"{API}/search/", status=401)
     responses.get(f"{API}/search/", json={"results": [JEAN]})
 
-    def refresh(request):
+    def refresh(request: SimpleNamespace) -> None:
         if request.session.get("oidc_id_token_expiration") == 0:
             request.session["oidc_access_token"] = "new-token"
 
@@ -183,7 +184,7 @@ def test_refused_token_is_renewed_once():
     ]
 
 
-def test_no_token_in_the_session():
+def test_no_token_in_the_session() -> None:
     """Without a token, Contacts is not called at all."""
     with patch("core.services.contacts.client.RefreshOIDCAccessToken") as middleware:
         middleware.return_value.process_request.return_value = None
@@ -192,11 +193,13 @@ def test_no_token_in_the_session():
 
 
 @responses.activate
-def test_failures_leave_contacts_alone(client, caplog):
+def test_failures_leave_contacts_alone(
+    client: ContactsClient, core_caplog: pytest.LogCaptureFixture
+) -> None:
     """Once it keeps failing, Contacts is no longer waited for."""
     responses.get(f"{API}/search/", body=requests.Timeout("http://x/?q=secret"))
 
-    with caplog.at_level(logging.WARNING):
+    with core_caplog.at_level(logging.WARNING):
         for _ in range(FAILURES_THRESHOLD):
             with pytest.raises(ContactsUnavailableError):
                 client.search("secret")
@@ -206,11 +209,11 @@ def test_failures_leave_contacts_alone(client, caplog):
         client.search("secret")
     assert len(responses.calls) == FAILURES_THRESHOLD
     # What the user typed stays out of the logs.
-    assert "secret" not in caplog.text
+    assert "secret" not in core_caplog.text
 
 
 @responses.activate
-def test_server_errors_count_as_failures(client):
+def test_server_errors_count_as_failures(client: ContactsClient) -> None:
     """A failing Contacts is left alone like an unreachable one."""
     responses.get(f"{API}/search/", status=502)
 
@@ -222,7 +225,7 @@ def test_server_errors_count_as_failures(client):
 
 
 @responses.activate
-def test_refusal_is_not_an_outage(client):
+def test_refusal_is_not_an_outage(client: ContactsClient) -> None:
     """A refused channel or token does not stop the calls of other users."""
     responses.get(f"{API}/search/", status=403)
 
@@ -243,7 +246,7 @@ def test_refusal_is_not_an_outage(client):
     ],
 )
 @responses.activate
-def test_unexpected_answer(client, answer):
+def test_unexpected_answer(client: ContactsClient, answer: object) -> None:
     """An answer of another shape is an unavailable Contacts, not a crash."""
     responses.get(f"{API}/search/", json=answer)
 
@@ -252,7 +255,7 @@ def test_unexpected_answer(client, answer):
 
 
 @responses.activate
-def test_group_members_pages(client):
+def test_group_members_pages(client: ContactsClient) -> None:
     """Members come page after page."""
     member = {**JEAN, "emails": {}}
     responses.get(
@@ -285,7 +288,7 @@ def test_group_members_pages(client):
 
 
 @responses.activate
-def test_group_too_large(client):
+def test_group_too_large(client: ContactsClient) -> None:
     """A group over the cap is refused from its first page."""
     responses.get(
         f"{API}/groups/{SERVICES['uid'][9:]}/members/",
@@ -306,7 +309,7 @@ def test_group_too_large(client):
 
 
 @responses.activate
-def test_report_invited(client):
+def test_report_invited(client: ContactsClient) -> None:
     """The people invited go to Contacts, on behalf of the organizer."""
     responses.post(f"{API}/interactions/", status=204)
 
@@ -324,6 +327,7 @@ def test_report_invited(client):
 
 @responses.activate
 def test_report_rejects_redirects(client: ContactsClient) -> None:
+    """A redirect must never forward channel credentials to another host."""
     responses.post(
         f"{API}/interactions/",
         status=307,
@@ -338,7 +342,7 @@ def test_report_rejects_redirects(client: ContactsClient) -> None:
 
 
 @responses.activate
-def test_report_invited_refused(client):
+def test_report_invited_refused(client: ContactsClient) -> None:
     """A report Contacts finds wrong is not mistaken for Contacts being down."""
     responses.post(
         f"{API}/interactions/",
@@ -361,7 +365,7 @@ def test_report_invited_refused(client):
         ({"CONTACTS_CHANNEL_API_KEY": None}, False),
     ],
 )
-def test_is_reporting_enabled(overrides, enabled):
+def test_is_reporting_enabled(overrides: dict[str, object], enabled: bool) -> None:
     """Reports are sent only through a channel."""
     settings = {
         "CONTACTS_BASE_URL": "http://contacts.test",
@@ -381,7 +385,7 @@ def test_is_reporting_enabled(overrides, enabled):
         ({"OIDC_STORE_ACCESS_TOKEN": True}, True),
     ],
 )
-def test_is_contacts_enabled(overrides, enabled):
+def test_is_contacts_enabled(overrides: dict[str, object], enabled: bool) -> None:
     """Contacts is called only once Calendars has what it needs to."""
     settings = {
         "CONTACTS_BASE_URL": "http://contacts.test",

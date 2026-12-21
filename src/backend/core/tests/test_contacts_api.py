@@ -10,6 +10,7 @@ Contacts.
 import json
 import logging
 import time
+from collections.abc import Iterator
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -19,9 +20,10 @@ import requests
 import responses
 from cryptography.fernet import Fernet
 from lasuite.oidc_login.backends import store_oidc_refresh_token
+from pytest_django.fixtures import SettingsWrapper
 from rest_framework.test import APIClient
 
-from core import factories
+from core import factories, models
 from core.api import viewsets_contacts
 from core.services.calendar_invitation_service import CalendarInvitationService
 from core.services.contacts.tasks import report_invitation_task
@@ -50,7 +52,7 @@ END:VCALENDAR"""
 
 
 @pytest.fixture(name="contacts")
-def contacts_fixture(settings):
+def contacts_fixture(settings: SettingsWrapper) -> Iterator[responses.RequestsMock]:
     """Turn on Contacts, with a channel for the reports."""
     settings.CONTACTS_BASE_URL = "http://contacts.test"
     settings.CONTACTS_CHANNEL_ID = "channel-id"
@@ -60,7 +62,7 @@ def contacts_fixture(settings):
         yield mock
 
 
-def card(name, email=None, **extra):
+def card(name: str, email: str | None = None, **extra: object) -> dict[str, object]:
     """Return a JSContact card as the search of Contacts returns it."""
     return {
         "@type": "Card",
@@ -73,7 +75,7 @@ def card(name, email=None, **extra):
     }
 
 
-def group_card():
+def group_card() -> dict[str, object]:
     return card(
         "Conseil municipal",
         uid=f"urn:uuid:{GROUP_ID}",
@@ -82,7 +84,7 @@ def group_card():
     )
 
 
-def logged_in_client(user):
+def logged_in_client(user: models.User) -> APIClient:
     """Return a client with an OIDC access token in its session."""
     client = APIClient()
     client.force_login(
@@ -95,14 +97,14 @@ def logged_in_client(user):
     return client
 
 
-def searcher():
+def searcher() -> models.User:
     """Return a user that a search for "john" does not match."""
     return factories.UserFactory(
         email="camille.martin@example.com", full_name="Camille Martin"
     )
 
 
-def send_invitation(sequence=0, **kwargs):
+def send_invitation(sequence: int = 0, **kwargs: bool) -> bool:
     return CalendarInvitationService().send_invitation(
         sender_email="mailto:alice@example.com",
         recipient_email="mailto:bob@example.com",
@@ -112,7 +114,7 @@ def send_invitation(sequence=0, **kwargs):
     )
 
 
-def reports(mock):
+def reports(mock: responses.RequestsMock) -> list[requests.PreparedRequest]:
     """The requests sent to the interactions endpoint of Contacts."""
     return [
         call.request
@@ -121,11 +123,11 @@ def reports(mock):
     ]
 
 
-def test_search_refuses_anonymous_users():
+def test_search_refuses_anonymous_users() -> None:
     assert APIClient().get(URL, {"q": "john"}).status_code == 401
 
 
-def test_search_suggests_the_users_of_the_organization_without_contacts():
+def test_search_suggests_the_users_of_the_organization_without_contacts() -> None:
     user = searcher()
     factories.UserFactory(
         email="john.doe@example.com",
@@ -147,7 +149,7 @@ def test_search_suggests_the_users_of_the_organization_without_contacts():
     ]
 
 
-def test_search_suggests_a_user_by_any_address():
+def test_search_suggests_a_user_by_any_address() -> None:
     user = searcher()
     factories.UserFactory(
         email=None,
@@ -202,14 +204,16 @@ def test_search_keeps_the_first_account_per_address() -> None:
     ]
 
 
-def test_search_of_the_organization_needs_three_characters():
+def test_search_of_the_organization_needs_three_characters() -> None:
     user = searcher()
     factories.UserFactory(email="john.doe@example.com", organization=user.organization)
 
     assert logged_in_client(user).get(URL, {"q": "jo"}).json() == []
 
 
-def test_search_suggests_the_contacts_and_groups_of_the_user(contacts):
+def test_search_suggests_the_contacts_and_groups_of_the_user(
+    contacts: responses.RequestsMock,
+) -> None:
     user = factories.UserFactory()
     contacts.get(
         f"{API}/search/",
@@ -254,7 +258,9 @@ def test_search_suggests_the_contacts_and_groups_of_the_user(contacts):
     assert sent.params["q"] == "f"
 
 
-def test_search_lists_the_organization_after_the_address_book(contacts):
+def test_search_lists_the_organization_after_the_address_book(
+    contacts: responses.RequestsMock,
+) -> None:
     user = searcher()
     john = factories.UserFactory(
         email="john.doe@example.com", organization=user.organization
@@ -282,7 +288,9 @@ def test_search_lists_the_organization_after_the_address_book(contacts):
     assert contacts.calls[0].request.params["limit"] == "10"
 
 
-def test_search_keeps_a_user_with_the_address_of_a_group(contacts):
+def test_search_keeps_a_user_with_the_address_of_a_group(
+    contacts: responses.RequestsMock,
+) -> None:
     user = searcher()
     john = factories.UserFactory(
         email="john.doe@example.com", organization=user.organization
@@ -310,7 +318,9 @@ def test_search_keeps_a_user_with_the_address_of_a_group(contacts):
     assert "invitation_name" not in response.json()[0]
 
 
-def test_search_lists_an_address_of_the_address_book_once(contacts):
+def test_search_lists_an_address_of_the_address_book_once(
+    contacts: responses.RequestsMock,
+) -> None:
     user = factories.UserFactory()
     contacts.get(
         f"{API}/search/",
@@ -339,7 +349,7 @@ def test_search_lists_an_address_of_the_address_book_once(contacts):
     ]
 
 
-def expired_session_client(settings, user):
+def expired_session_client(settings: SettingsWrapper, user: models.User) -> APIClient:
     """Return a client whose access token the real middleware refreshes."""
     settings.OIDC_OP_TOKEN_ENDPOINT = "https://oidc.test/token"
     settings.OIDC_OP_LOGOUT_ENDPOINT = "https://oidc.test/logout"
@@ -355,7 +365,7 @@ def expired_session_client(settings, user):
     return client
 
 
-def assert_logout_at_the_identity_provider(client):
+def assert_logout_at_the_identity_provider(client: APIClient) -> None:
     response = client.get("/api/v1.0/logout/")
 
     assert response.status_code == 302
@@ -363,7 +373,9 @@ def assert_logout_at_the_identity_provider(client):
     assert "id_token_hint=the-id-token" in response["Location"]
 
 
-def test_token_refresh_keeps_the_logout_at_the_identity_provider(contacts, settings):
+def test_token_refresh_keeps_the_logout_at_the_identity_provider(
+    contacts: responses.RequestsMock, settings: SettingsWrapper
+) -> None:
     """The real refresh middleware drops the ID token. Logout needs it."""
     client = expired_session_client(settings, factories.UserFactory())
     contacts.post(
@@ -385,8 +397,10 @@ def test_token_refresh_keeps_the_logout_at_the_identity_provider(contacts, setti
 
 
 def test_failed_token_refresh_falls_back_on_the_organization(
-    contacts, settings, caplog
-):
+    contacts: responses.RequestsMock,
+    settings: SettingsWrapper,
+    core_caplog: pytest.LogCaptureFixture,
+) -> None:
     """The middleware fails without a new refresh token (django-lasuite#132)."""
     user = searcher()
     john = factories.UserFactory(
@@ -399,7 +413,7 @@ def test_failed_token_refresh_falls_back_on_the_organization(
         json={"access_token": "new-access-token", "expires_in": 300},
     )
 
-    with caplog.at_level(logging.WARNING):
+    with core_caplog.at_level(logging.WARNING):
         search = client.get(URL, {"q": "john"})
         members = client.get(f"{URL}groups/{GROUP_ID}/members/")
 
@@ -407,15 +421,17 @@ def test_failed_token_refresh_falls_back_on_the_organization(
     assert [result["email"] for result in search.json()] == [john.email]
     assert members.status_code == 503
     assert not [call for call in contacts.calls if call.request.url.startswith(API)]
-    assert "AttributeError" in caplog.text
+    assert "AttributeError" in core_caplog.text
     for secret in ("new-access-token", "the-refresh-token", "the-id-token", "john"):
-        assert secret not in caplog.text
-    assert user.email not in caplog.text
+        assert secret not in core_caplog.text
+    assert user.email not in core_caplog.text
 
     assert_logout_at_the_identity_provider(client)
 
 
-def test_search_falls_back_on_the_organization_when_contacts_is_down(contacts):
+def test_search_falls_back_on_the_organization_when_contacts_is_down(
+    contacts: responses.RequestsMock,
+) -> None:
     user = searcher()
     john = factories.UserFactory(
         email="john.doe@example.com", organization=user.organization
@@ -427,7 +443,9 @@ def test_search_falls_back_on_the_organization_when_contacts_is_down(contacts):
     assert [result["email"] for result in response.json()] == [john.email]
 
 
-def test_group_members_are_listed_and_the_group_pick_is_reported(contacts):
+def test_group_members_are_listed_and_the_group_pick_is_reported(
+    contacts: responses.RequestsMock,
+) -> None:
     user = factories.UserFactory(email="camille@example.com")
     contacts.get(
         f"{API}/groups/{GROUP_ID}/members/",
@@ -463,7 +481,9 @@ def test_group_members_are_listed_and_the_group_pick_is_reported(contacts):
     assert report.params["on_behalf_of"] == "camille@example.com"
 
 
-def test_group_members_refuse_a_group_too_large(contacts, monkeypatch):
+def test_group_members_refuse_a_group_too_large(
+    contacts: responses.RequestsMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(viewsets_contacts, "MAX_GROUP_MEMBERS", 2)
     user = factories.UserFactory()
     contacts.get(
@@ -486,7 +506,9 @@ def test_group_members_refuse_a_group_too_large(contacts, monkeypatch):
     assert len(contacts.calls) == 1
 
 
-def test_group_members_have_their_own_throttle(contacts, monkeypatch):
+def test_group_members_have_their_own_throttle(
+    contacts: responses.RequestsMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cache.clear()
     monkeypatch.setattr(
         viewsets_contacts.GroupMembersThrottle,
@@ -503,7 +525,9 @@ def test_group_members_have_their_own_throttle(contacts, monkeypatch):
     assert client.get(URL, {"q": "jo"}).status_code == 200
 
 
-def test_group_members_answer_404_for_an_unknown_group(contacts):
+def test_group_members_answer_404_for_an_unknown_group(
+    contacts: responses.RequestsMock,
+) -> None:
     user = factories.UserFactory()
     contacts.get(f"{API}/groups/{GROUP_ID}/members/", status=404, json={})
 
@@ -512,7 +536,9 @@ def test_group_members_answer_404_for_an_unknown_group(contacts):
     assert response.status_code == 404
 
 
-def test_group_members_answer_503_when_contacts_is_down(contacts):
+def test_group_members_answer_503_when_contacts_is_down(
+    contacts: responses.RequestsMock,
+) -> None:
     user = factories.UserFactory()
     contacts.get(f"{API}/groups/{GROUP_ID}/members/", body=requests.ConnectionError())
 
@@ -521,7 +547,7 @@ def test_group_members_answer_503_when_contacts_is_down(contacts):
     assert response.status_code == 503
 
 
-def test_group_members_answer_404_without_contacts():
+def test_group_members_answer_404_without_contacts() -> None:
     user = factories.UserFactory()
 
     response = logged_in_client(user).get(f"{URL}groups/{GROUP_ID}/members/")
@@ -529,7 +555,9 @@ def test_group_members_answer_404_without_contacts():
     assert response.status_code == 404
 
 
-def test_first_invitation_is_reported_for_the_organizer(contacts):
+def test_first_invitation_is_reported_for_the_organizer(
+    contacts: responses.RequestsMock,
+) -> None:
     contacts.post(f"{API}/interactions/", status=204)
 
     assert send_invitation() is True
@@ -545,7 +573,9 @@ def test_first_invitation_is_reported_for_the_organizer(contacts):
     assert "Authorization" not in report.headers
 
 
-def test_new_attendee_of_a_known_event_is_reported(contacts):
+def test_new_attendee_of_a_known_event_is_reported(
+    contacts: responses.RequestsMock,
+) -> None:
     contacts.post(f"{API}/interactions/", status=204)
 
     assert send_invitation(sequence=2, is_new_attendee=True) is True
@@ -553,7 +583,9 @@ def test_new_attendee_of_a_known_event_is_reported(contacts):
     assert len(reports(contacts)) == 1
 
 
-def test_invitation_from_a_mailbox_is_reported(contacts, settings):
+def test_invitation_from_a_mailbox_is_reported(
+    contacts: responses.RequestsMock, settings: SettingsWrapper
+) -> None:
     # The mailbox of a user has the address of the user.
     settings.FEATURE_MESSAGES_INTEGRATION = True
     contacts.post(f"{API}/interactions/", status=204)
@@ -567,13 +599,15 @@ def test_invitation_from_a_mailbox_is_reported(contacts, settings):
     assert report.params["on_behalf_of"] == "alice@example.com"
 
 
-def test_update_is_not_reported(contacts):
+def test_update_is_not_reported(contacts: responses.RequestsMock) -> None:
     assert send_invitation(sequence=2) is True
 
     assert reports(contacts) == []
 
 
-def test_invitation_is_not_reported_without_a_channel(contacts, settings):
+def test_invitation_is_not_reported_without_a_channel(
+    contacts: responses.RequestsMock, settings: SettingsWrapper
+) -> None:
     settings.CONTACTS_CHANNEL_API_KEY = None
 
     assert send_invitation() is True
@@ -581,7 +615,9 @@ def test_invitation_is_not_reported_without_a_channel(contacts, settings):
     assert reports(contacts) == []
 
 
-def test_invitation_is_sent_when_contacts_refuses_the_report(contacts):
+def test_invitation_is_sent_when_contacts_refuses_the_report(
+    contacts: responses.RequestsMock,
+) -> None:
     # Contacts answers 403 when the organizer is not one of its users.
     contacts.post(f"{API}/interactions/", status=403, json={"detail": "Unknown user."})
 
@@ -590,17 +626,21 @@ def test_invitation_is_sent_when_contacts_refuses_the_report(contacts):
     assert len(reports(contacts)) == 1
 
 
-def test_invitation_is_sent_when_contacts_is_down(contacts):
+def test_invitation_is_sent_when_contacts_is_down(
+    contacts: responses.RequestsMock,
+) -> None:
     contacts.post(f"{API}/interactions/", body=requests.ConnectionError())
 
     assert send_invitation() is True
 
 
-def test_invitation_is_sent_without_contacts():
+def test_invitation_is_sent_without_contacts() -> None:
     assert send_invitation() is True
 
 
-def test_invitation_is_sent_when_the_report_cannot_be_queued(contacts):
+def test_invitation_is_sent_when_the_report_cannot_be_queued(
+    contacts: responses.RequestsMock,
+) -> None:
     with patch.object(
         report_invitation_task, "send", side_effect=ConnectionError
     ) as send:
@@ -610,5 +650,5 @@ def test_invitation_is_sent_when_the_report_cannot_be_queued(contacts):
     assert reports(contacts) == []
 
 
-def test_report_has_its_own_queue():
+def test_report_has_its_own_queue() -> None:
     assert report_invitation_task.queue_name == "contacts"

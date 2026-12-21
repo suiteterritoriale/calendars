@@ -10,6 +10,7 @@ from core import models
 from core.entitlements import EntitlementsUnavailableError, get_user_entitlements
 from core.enums import ChannelScope, ChannelScopeLevel
 from core.models import uuid_to_urlsafe
+from core.services.contacts import AddressBookEntry
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
@@ -282,6 +283,6 @@ class GroupSuggestionSerializer(serializers.Serializer):  # pylint: disable=abst
         help_text="The number of members. Null when it is not known.",
     )
 
-    def get_email(self, group) -> str:
+    def get_email(self, group: AddressBookEntry) -> str:
         """The address of the group, or an empty string."""
         return group.email or ""
