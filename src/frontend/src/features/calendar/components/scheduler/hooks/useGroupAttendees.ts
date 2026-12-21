@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { APIError } from "@/features/api/APIError";
 import { fetchGroupMembers } from "@/features/contacts/api/fetchGroupMembers";
 import type { GroupSuggestion } from "@/features/contacts/types";
-import { addPeople } from "../attendees-utils";
+import { addInvitees } from "../attendees-utils";
 
 import type { IcsAttendee } from "ts-ics";
 
@@ -95,7 +95,7 @@ export function useGroupAttendees(
       }
 
       const current = latest.current;
-      const next = addPeople(
+      const next = addInvitees(
         current.attendees,
         members.map(({ email, invitation_name }) => ({
           email: email.toLowerCase(),

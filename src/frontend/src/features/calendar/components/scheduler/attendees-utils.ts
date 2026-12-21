@@ -34,18 +34,18 @@ export const isValidEmail = (email: string): boolean => {
 export const toAttendeeName = (name: string): string => name.replace(/[":;,\s]+/g, " ").trim();
 
 /**
- * Add people to an attendee list. A person who is already in the list,
- * or who is the organizer, is not added. The addresses must be in
+ * Add invitees to an attendee list. An invitee who is already in the
+ * list, or who is the organizer, is not added. The addresses must be in
  * lowercase. Returns the same list when nobody is added.
  */
-export function addPeople(
+export function addInvitees(
   attendees: IcsAttendee[],
-  people: { email: string; name?: string }[],
+  invitees: { email: string; name?: string }[],
   organizerEmail?: string,
 ): IcsAttendee[] {
   const present = new Set(attendees.map((a) => a.email.toLowerCase()));
   const organizerAddress = organizerEmail?.toLowerCase();
-  const added = people
+  const added = invitees
     .filter(({ email }) => {
       // Two cards of a group can hold the same address.
       if (present.has(email) || email === organizerAddress) return false;

@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import { useContactSearch } from "@/features/contacts/hooks/useContactSearch";
 import type { ContactSuggestion } from "@/features/contacts/types";
 import { AttendeeSuggestions } from "./AttendeeSuggestions";
-import { addPeople, filterSuggestions, isValidEmail, parseAttendeeList } from "./attendees-utils";
+import { addInvitees, filterSuggestions, isValidEmail, parseAttendeeList } from "./attendees-utils";
 import type { GroupAttendees } from "./hooks/useGroupAttendees";
 import { getBadgeType, getPartstatIcon } from "./partstatBadge";
 import { CircleCheck, Enter, Retry, Warning, XMark } from "@gouvfr-lasuite/ui-components/icons";
@@ -115,8 +115,8 @@ export function AttendeesInput({
         return;
       }
 
-      const people = parsed.attendees.map(({ email, name = fullName }) => ({ email, name }));
-      const next = addPeople(attendees, people, organizerEmail);
+      const invitees = parsed.attendees.map(({ email, name = fullName }) => ({ email, name }));
+      const next = addInvitees(attendees, invitees, organizerEmail);
       if (next !== attendees) onChange(next);
 
       const hasInvalid = parsed.invalid.length > 0;

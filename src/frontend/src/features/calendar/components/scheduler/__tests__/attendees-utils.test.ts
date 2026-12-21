@@ -1,5 +1,5 @@
 import {
-  addPeople,
+  addInvitees,
   filterSuggestions,
   isValidEmail,
   parseAttendeeList,
@@ -261,11 +261,11 @@ describe("attendees-utils", () => {
     });
   });
 
-  describe("addPeople", () => {
+  describe("addInvitees", () => {
     const existing = { email: "a@example.com" } as IcsAttendee;
 
-    it("adds new people as attendees that must answer", () => {
-      expect(addPeople([existing], [{ email: "b@example.com", name: "Bob, Jr" }])).toEqual([
+    it("adds new invitees as attendees that must answer", () => {
+      expect(addInvitees([existing], [{ email: "b@example.com", name: "Bob, Jr" }])).toEqual([
         existing,
         {
           email: "b@example.com",
@@ -279,16 +279,16 @@ describe("attendees-utils", () => {
 
     it("returns the same list when it adds nobody", () => {
       const attendees = [existing];
-      const people = [{ email: "a@example.com" }, { email: "me@example.com" }];
-      expect(addPeople(attendees, people, "Me@example.com")).toBe(attendees);
+      const invitees = [{ email: "a@example.com" }, { email: "me@example.com" }];
+      expect(addInvitees(attendees, invitees, "Me@example.com")).toBe(attendees);
     });
 
-    it("adds an address once when two people share it", () => {
-      const people = [
+    it("adds an address once when two invitees share it", () => {
+      const invitees = [
         { email: "b@example.com", name: "Bob" },
         { email: "b@example.com", name: "Robert" },
       ];
-      expect(addPeople([], people).map((a) => [a.email, a.name])).toEqual([
+      expect(addInvitees([], invitees).map((a) => [a.email, a.name])).toEqual([
         ["b@example.com", "Bob"],
       ]);
     });
