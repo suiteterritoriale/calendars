@@ -168,35 +168,47 @@ export const useEventForm = ({
     }
   }, [event, calendarUrl, mode, organizer?.email]);
 
-  // Separate effect for resource/attendee splitting — only depends on
-  // event.attendees and availableResources, avoids resetting the entire
-  // form when the resource list loads asynchronously.
+  // The attendees that the user edits. The split below reads them.
+  const attendeesRef = useRef(attendees);
   useEffect(() => {
-    if (event?.attendees && event.attendees.length > 0) {
-      const resourceEmails = new Set(
-        availableResources.filter((r) => r.email).map((r) => r.email!.toLowerCase()),
-      );
-      const peopleAttendees: IcsAttendee[] = [];
-      const matchedResources: ResourcePrincipal[] = [];
+    attendeesRef.current = attendees;
+  });
+  const splitAttendeesRef = useRef<IcsAttendee[] | null | undefined>(null);
 
-      for (const att of event.attendees) {
-        const email = att.email.toLowerCase();
-        const resource = availableResources.find((r) => r.email && r.email.toLowerCase() === email);
-        if (resource && resourceEmails.has(email)) {
-          matchedResources.push(resource);
-        } else {
-          peopleAttendees.push(att);
-        }
+  // Separates the resources from the attendees. A new event resets both
+  // lists. The resources can load after the user edited the attendees:
+  // then only the attendees that are resources move.
+  useEffect(() => {
+    const eventChanged = splitAttendeesRef.current !== event?.attendees;
+    splitAttendeesRef.current = event?.attendees;
+    const source = eventChanged ? (event?.attendees ?? []) : attendeesRef.current;
+
+    const resourcesByEmail = new Map(
+      availableResources.filter((r) => r.email).map((r) => [r.email!.toLowerCase(), r]),
+    );
+    const peopleAttendees: IcsAttendee[] = [];
+    const matchedResources: ResourcePrincipal[] = [];
+    for (const att of source) {
+      const resource = resourcesByEmail.get(att.email.toLowerCase());
+      if (resource) {
+        matchedResources.push(resource);
+      } else {
+        peopleAttendees.push(att);
       }
+    }
 
-      setAttendees(peopleAttendees);
+    if (!eventChanged && matchedResources.length === 0) return;
+    setAttendees(peopleAttendees);
+    if (eventChanged) {
       setResources(matchedResources);
-      if (matchedResources.length > 0) {
-        setExpandedSections((prev) => new Set([...prev, "resources"]));
-      }
     } else {
-      setAttendees([]);
-      setResources([]);
+      setResources((prev) => [
+        ...prev,
+        ...matchedResources.filter((r) => !prev.some((p) => p.email === r.email)),
+      ]);
+    }
+    if (matchedResources.length > 0) {
+      setExpandedSections((prev) => new Set([...prev, "resources"]));
     }
   }, [event?.attendees, availableResources]);
 
@@ -291,7 +303,13 @@ export const useEventForm = ({
           cutype: r.resourceType,
         };
       });
-    const allAttendees = [...attendees, ...resourceAttendees];
+    // A group can hold the address of a selected resource. The resource
+    // entry wins.
+    const resourceEmails = new Set(resourceAttendees.map((a) => a.email.toLowerCase()));
+    const allAttendees = [
+      ...attendees.filter((a) => !resourceEmails.has(a.email.toLowerCase())),
+      ...resourceAttendees,
+    ];
 
     if (isAllDay) {
       const startDate = parseDateLocal(startDateTime);
