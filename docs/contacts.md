@@ -66,8 +66,9 @@ from holding the invitation emails, run a worker for this queue only
 - Calendars and Contacts use the same identity provider.
 - Add the OIDC client id of Calendars to the
   `OIDC_RS_ALLOWED_AUDIENCES` of Contacts.
-- If this client id is not `calendars`, add it to the `kinds` of the
-  `EXTERNAL_API` setting of Contacts, so that Contacts accepts the reports.
+- Keep `event_invite` in the `channel_kinds` of the `interactions` of the
+  `EXTERNAL_API` setting of Contacts. Contacts accepts the reports of a
+  channel only for these kinds. It is there by default.
 - Create the channel in Contacts:
 
   ```shell

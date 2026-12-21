@@ -16,6 +16,8 @@ from django.core.cache import cache
 import pytest
 import requests
 import responses
+from cryptography.fernet import Fernet
+from lasuite.oidc_login.backends import store_oidc_refresh_token
 from rest_framework.test import APIClient
 
 from core import factories
@@ -295,6 +297,42 @@ def test_search_lists_an_address_of_the_address_book_once(contacts):
         ("user", "felix@example.com", "Félix Marchand"),
         ("group", GROUP_ID, None),
     ]
+
+
+def test_token_refresh_keeps_the_logout_at_the_identity_provider(contacts, settings):
+    """The real refresh middleware drops the ID token. Logout needs it."""
+    settings.OIDC_OP_TOKEN_ENDPOINT = "https://oidc.test/token"
+    settings.OIDC_OP_LOGOUT_ENDPOINT = "https://oidc.test/logout"
+    settings.OIDC_STORE_ID_TOKEN = True
+    settings.OIDC_STORE_REFRESH_TOKEN = True
+    settings.OIDC_STORE_REFRESH_TOKEN_KEY = Fernet.generate_key().decode()
+    user = factories.UserFactory()
+    client = logged_in_client(user)
+    session = client.session
+    session["oidc_id_token"] = "the-id-token"
+    session["oidc_id_token_expiration"] = 0
+    store_oidc_refresh_token(session, "the-refresh-token")
+    session.save()
+    contacts.post(
+        "https://oidc.test/token",
+        json={
+            "access_token": "new-access-token",
+            "id_token": "unchecked-id-token",
+            "refresh_token": "new-refresh-token",
+            "expires_in": 300,
+        },
+    )
+    contacts.get(f"{API}/search/", json={"results": []})
+
+    assert client.get(URL, {"q": "f"}).status_code == 200
+    search = [call.request for call in contacts.calls if "/search/" in call.request.url]
+    assert search[0].headers["Authorization"] == "Bearer new-access-token"
+
+    response = client.get("/api/v1.0/logout/")
+
+    assert response.status_code == 302
+    assert response["Location"].startswith("https://oidc.test/logout?")
+    assert "id_token_hint=the-id-token" in response["Location"]
 
 
 def test_search_falls_back_on_the_organization_when_contacts_is_down(contacts):

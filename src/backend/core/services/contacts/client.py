@@ -156,10 +156,16 @@ class TokenAuth:
             # The session trusts a token for OIDC_RENEW_ID_TOKEN_EXPIRY_SECONDS,
             # which can outlast the token itself.
             self.request.session["oidc_id_token_expiration"] = 0
+        session = self.request.session
+        id_token = session.get("oidc_id_token")
         failure = RefreshOIDCAccessToken(lambda request: None).process_request(
             self.request
         )
-        return failure is None and bool(self.request.session.get("oidc_access_token"))
+        # A refresh drops the ID token, which logout at the identity provider
+        # needs. Without that logout, silent login signs the user back in.
+        if id_token and not session.get("oidc_id_token"):
+            session["oidc_id_token"] = id_token
+        return failure is None and bool(session.get("oidc_access_token"))
 
     def prepare(self) -> tuple[dict[str, str], dict[str, str]]:
         """The headers and query parameters naming the user to Contacts."""
