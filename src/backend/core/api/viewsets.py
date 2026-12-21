@@ -199,8 +199,6 @@ class ConfigView(views.APIView):
         if get_silent_login_blockers():
             dict_settings["FRONTEND_SILENT_LOGIN_ENABLED"] = False
 
-        # The attendee field searches from the first character with Contacts,
-        # from the third without.
         dict_settings["CONTACTS_ENABLED"] = is_contacts_enabled()
 
         dict_settings["theme_customization"] = self._load_theme_customization()
