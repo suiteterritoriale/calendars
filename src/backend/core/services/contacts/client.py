@@ -2,8 +2,9 @@
 
 Calendars searches the address book as the user, with the access token of
 their session, so that Contacts answers with what this user sees there. It
-reports the invitations through a Contacts channel, on behalf of the
-organizer: a worker sends them, with no session to take a token from.
+reports the invitations through a Contacts channel, on behalf of the user
+who sends them: a worker sends the reports, with no session to take a token
+from.
 """
 
 import logging

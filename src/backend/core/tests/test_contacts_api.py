@@ -44,7 +44,7 @@ UID:contact-search-1
 DTSTART:20260310T100000Z
 DTEND:20260310T110000Z
 SUMMARY:Team meeting
-ORGANIZER:mailto:alice@example.com
+ORGANIZER:mailto:{organizer}
 ATTENDEE;RSVP=TRUE:mailto:bob@example.com
 SEQUENCE:{sequence}
 END:VEVENT
@@ -114,7 +114,7 @@ def send_invitation(
         sender_email=f"mailto:{sender}",
         recipient_email="mailto:bob@example.com",
         method="REQUEST",
-        icalendar_data=ICS_REQUEST.format(sequence=sequence),
+        icalendar_data=ICS_REQUEST.format(sequence=sequence, organizer=sender),
         user_email=user_email,
         **kwargs,
     )
@@ -561,7 +561,7 @@ def test_group_members_answer_404_without_contacts() -> None:
     assert response.status_code == 404
 
 
-def test_first_invitation_is_reported_for_the_organizer(
+def test_first_invitation_is_reported_for_the_user(
     contacts: responses.RequestsMock,
 ) -> None:
     contacts.post(f"{API}/interactions/", status=204)
@@ -604,6 +604,17 @@ def test_invitation_from_a_mailbox_is_reported_for_the_user(
     assert report.params["on_behalf_of"] == "alice@example.com"
 
 
+def test_invitation_from_a_shared_calendar_is_reported_for_the_sharee(
+    contacts: responses.RequestsMock,
+) -> None:
+    contacts.post(f"{API}/interactions/", status=204)
+
+    assert send_invitation(sender="dana@example.com", user_email="carol@example.com")
+
+    [report] = reports(contacts)
+    assert report.params["on_behalf_of"] == "carol@example.com"
+
+
 def test_invitation_without_a_user_is_not_reported(
     contacts: responses.RequestsMock,
 ) -> None:
@@ -631,7 +642,7 @@ def test_invitation_is_not_reported_without_a_channel(
 def test_invitation_is_sent_when_contacts_refuses_the_report(
     contacts: responses.RequestsMock,
 ) -> None:
-    # Contacts answers 403 when the organizer is not one of its users.
+    # Contacts answers 403 when it has no user with this address.
     contacts.post(f"{API}/interactions/", status=403, json={"detail": "Unknown user."})
 
     assert send_invitation() is True
