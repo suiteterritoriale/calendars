@@ -32,6 +32,8 @@ interface AttendeesInputProps {
   groups: GroupAttendees;
 }
 
+const suggestionKey = (contact: ContactSuggestion) => `${contact.kind}:${contact.id}`;
+
 // A shorter query that finds nothing does not show the "no results" row.
 const MIN_NO_RESULTS_LENGTH = 3;
 
@@ -47,7 +49,9 @@ export function AttendeesInput({
   const { t } = useTranslation();
   const [inputValue, setInputValue] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  // The suggestions change while a group is added: the highlight follows a
+  // suggestion, not a position, or Enter could pick another one.
+  const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -62,6 +66,9 @@ export function AttendeesInput({
 
   // Filter out already-added attendees and the organizer
   const suggestions = filterSuggestions(searchResults ?? [], attendees, organizerEmail);
+
+  // -1 when the highlighted suggestion is gone.
+  const highlightedIndex = suggestions.findIndex((s) => suggestionKey(s) === highlightedKey);
 
   const trimmedInput = inputValue.trim();
   // The results of an older query must not show, or Enter picks one of them.
@@ -130,7 +137,7 @@ export function AttendeesInput({
       setInputValue(parsed.invalid.join(", "));
       setError(hasInvalid ? t("calendar.attendees.invalidEmail") : null);
       setShowSuggestions(false);
-      setHighlightedIndex(-1);
+      setHighlightedKey(null);
     },
     [appendAttendees, organizerEmail, t],
   );
@@ -146,7 +153,7 @@ export function AttendeesInput({
     const after = value.slice(selectionEnd ?? value.length);
     const text = before + pasted.replace(/[\r\n]+/g, ", ") + after;
     setInputValue(text.replace(/^[,\s]+|[,\s]+$/g, ""));
-    setHighlightedIndex(-1);
+    setHighlightedKey(null);
     setError(null);
   }, []);
 
@@ -157,7 +164,7 @@ export function AttendeesInput({
         groups.add(contact);
         setInputValue("");
         setShowSuggestions(false);
-        setHighlightedIndex(-1);
+        setHighlightedKey(null);
         return;
       }
       addAttendees(contact.email, contact.invitation_name);
@@ -179,7 +186,7 @@ export function AttendeesInput({
 
       if (e.key === "Escape") {
         setShowSuggestions(false);
-        setHighlightedIndex(-1);
+        setHighlightedKey(null);
         return;
       }
 
@@ -189,18 +196,20 @@ export function AttendeesInput({
         (e.key === "ArrowDown" || e.key === "ArrowUp")
       ) {
         e.preventDefault();
-        setHighlightedIndex((prev) => {
-          if (e.key === "ArrowDown") {
-            return prev < suggestions.length - 1 ? prev + 1 : 0;
-          }
-          return prev > 0 ? prev - 1 : suggestions.length - 1;
-        });
+        const last = suggestions.length - 1;
+        let next;
+        if (e.key === "ArrowDown") {
+          next = highlightedIndex < last ? highlightedIndex + 1 : 0;
+        } else {
+          next = highlightedIndex > 0 ? highlightedIndex - 1 : last;
+        }
+        setHighlightedKey(suggestionKey(suggestions[next]));
         return;
       }
 
       if (e.key === "Enter") {
         e.preventDefault();
-        if (shouldShowDropdown && highlightedIndex >= 0 && highlightedIndex < suggestions.length) {
+        if (shouldShowDropdown && highlightedIndex >= 0) {
           selectSuggestion(suggestions[highlightedIndex]);
         } else {
           addAttendees(inputValue);
@@ -227,7 +236,7 @@ export function AttendeesInput({
           onChange={(e) => {
             setInputValue(e.target.value);
             setShowSuggestions(true);
-            setHighlightedIndex(-1);
+            setHighlightedKey(null);
             if (error) setError(null);
           }}
           onKeyDown={handleKeyDown}
@@ -256,7 +265,7 @@ export function AttendeesInput({
             highlightedIndex={highlightedIndex}
             showEmpty={hasNoResults}
             onSelect={selectSuggestion}
-            onHighlight={setHighlightedIndex}
+            onHighlight={(index) => setHighlightedKey(suggestionKey(suggestions[index]))}
           />
         ) : null}
       </div>
