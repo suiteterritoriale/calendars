@@ -127,7 +127,7 @@ def test_search_refuses_anonymous_users():
 
 def test_search_suggests_the_users_of_the_organization_without_contacts():
     user = searcher()
-    john = factories.UserFactory(
+    factories.UserFactory(
         email="john.doe@example.com",
         full_name="John Doe",
         organization=user.organization,
@@ -140,7 +140,6 @@ def test_search_suggests_the_users_of_the_organization_without_contacts():
     assert response.json() == [
         {
             "kind": "individual",
-            "id": str(john.id),
             "email": "john.doe@example.com",
             "full_name": "John Doe",
             "invitation_name": "John Doe",
@@ -150,7 +149,7 @@ def test_search_suggests_the_users_of_the_organization_without_contacts():
 
 def test_search_suggests_a_user_by_any_address():
     user = searcher()
-    admin = factories.UserFactory(
+    factories.UserFactory(
         email=None,
         admin_email="john.admin@example.com",
         full_name="John Admin",
@@ -164,9 +163,7 @@ def test_search_suggests_a_user_by_any_address():
     response = logged_in_client(user).get(URL, {"q": "john"})
 
     assert response.status_code == 200
-    assert [(result["id"], result["email"]) for result in response.json()] == [
-        (str(admin.id), "john.admin@example.com")
-    ]
+    assert [result["email"] for result in response.json()] == ["john.admin@example.com"]
 
 
 def test_search_of_the_organization_needs_three_characters():
@@ -197,7 +194,6 @@ def test_search_suggests_the_contacts_and_groups_of_the_user(contacts):
     assert response.json() == [
         {
             "kind": "individual",
-            "id": "felix@example.com",
             "email": "felix@example.com",
             "full_name": "Félix Marchand",
             # The name the user gave stays out of the invitation.
@@ -205,7 +201,6 @@ def test_search_suggests_the_contacts_and_groups_of_the_user(contacts):
         },
         {
             "kind": "org",
-            "id": "mairie@example.com",
             "email": "mairie@example.com",
             "full_name": "Mairie de Brigny",
             "invitation_name": "",
@@ -240,9 +235,9 @@ def test_search_lists_the_organization_after_the_address_book(contacts):
 
     response = logged_in_client(user).get(URL, {"q": "joh"})
 
-    assert [result["id"] for result in response.json()] == [
+    assert [result["email"] for result in response.json()] == [
         "johanna.petit@example.com",
-        str(john.id),
+        john.email,
     ]
     # The field shows the name the user gave, the invitation the name of the
     # account.
@@ -272,9 +267,9 @@ def test_search_keeps_a_user_with_the_address_of_a_group(contacts):
 
     response = logged_in_client(user).get(URL, {"q": "john"})
 
-    assert [(result["kind"], result["id"]) for result in response.json()] == [
-        ("group", GROUP_ID),
-        ("individual", str(john.id)),
+    assert [(result["kind"], result["email"]) for result in response.json()] == [
+        ("group", "John.Doe@example.com"),
+        ("individual", john.email),
     ]
     assert "invitation_name" not in response.json()[0]
 
@@ -300,11 +295,11 @@ def test_search_lists_an_address_of_the_address_book_once(contacts):
     response = logged_in_client(user).get(URL, {"q": "f"})
 
     assert [
-        (result["kind"], result["id"], result.get("full_name"))
+        (result["kind"], result["email"], result.get("full_name"))
         for result in response.json()
     ] == [
         ("individual", "felix@example.com", "Félix Marchand"),
-        ("group", GROUP_ID, None),
+        ("group", "felix@example.com", None),
     ]
 
 
@@ -373,7 +368,7 @@ def test_failed_token_refresh_falls_back_on_the_organization(
         members = client.get(f"{URL}groups/{GROUP_ID}/members/")
 
     assert search.status_code == 200
-    assert [result["id"] for result in search.json()] == [str(john.id)]
+    assert [result["email"] for result in search.json()] == [john.email]
     assert members.status_code == 503
     assert not [call for call in contacts.calls if call.request.url.startswith(API)]
     assert "AttributeError" in caplog.text
@@ -393,7 +388,7 @@ def test_search_falls_back_on_the_organization_when_contacts_is_down(contacts):
 
     response = logged_in_client(user).get(URL, {"q": "john"})
 
-    assert [result["id"] for result in response.json()] == [str(john.id)]
+    assert [result["email"] for result in response.json()] == [john.email]
 
 
 def test_group_members_are_listed_and_the_group_pick_is_reported(contacts):
@@ -419,7 +414,6 @@ def test_group_members_are_listed_and_the_group_pick_is_reported(contacts):
     assert response.json() == [
         {
             "kind": "individual",
-            "id": "amandine@example.com",
             "email": "amandine@example.com",
             "full_name": "Amandine Aminoff",
             "invitation_name": "",

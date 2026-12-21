@@ -10,6 +10,7 @@ import {
 import { Input, Badge, Spinner } from "@gouvfr-lasuite/ui-components";
 import { useTranslation } from "react-i18next";
 import { useContactSearch } from "@/features/contacts/hooks/useContactSearch";
+import { suggestionKey } from "@/features/contacts/suggestionKey";
 import type { ContactSuggestion } from "@/features/contacts/types";
 import { AttendeeSuggestions } from "./AttendeeSuggestions";
 import { addInvitees, filterSuggestions, isValidEmail, parseAttendeeList } from "./attendees-utils";
@@ -31,8 +32,6 @@ interface AttendeesInputProps {
   /** The groups that the user picks, with their pending requests. */
   groups: GroupAttendees;
 }
-
-const suggestionKey = (contact: ContactSuggestion) => `${contact.kind}:${contact.id}`;
 
 // A shorter query that finds nothing does not show the "no results" row.
 const MIN_NO_RESULTS_LENGTH = 3;

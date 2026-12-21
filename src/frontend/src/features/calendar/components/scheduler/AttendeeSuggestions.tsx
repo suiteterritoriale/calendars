@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { suggestionKey } from "@/features/contacts/suggestionKey";
 import type { ContactSuggestion } from "@/features/contacts/types";
 
 interface AttendeeSuggestionsProps {
@@ -29,7 +30,7 @@ export function AttendeeSuggestions({
     <ul className="attendees-input__suggestions" role="listbox">
       {suggestions.map((contact, index) => (
         <li
-          key={`${contact.kind}:${contact.id}`}
+          key={suggestionKey(contact)}
           role="option"
           aria-selected={index === highlightedIndex}
           className={`attendees-input__suggestion${

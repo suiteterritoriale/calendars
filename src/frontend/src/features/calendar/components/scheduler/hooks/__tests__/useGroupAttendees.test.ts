@@ -20,7 +20,6 @@ const group: GroupSuggestion = {
 
 const member = (email: string): PersonSuggestion => ({
   kind: "individual",
-  id: email,
   email,
   full_name: email.split("@")[0],
   invitation_name: "",

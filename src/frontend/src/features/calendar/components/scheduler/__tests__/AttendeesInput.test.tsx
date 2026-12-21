@@ -12,7 +12,6 @@ import type { IcsAttendee } from "ts-ics";
 
 const alice: PersonSuggestion = {
   kind: "individual",
-  id: "alice@example.com",
   email: "alice@example.com",
   full_name: "Alice",
   invitation_name: "",

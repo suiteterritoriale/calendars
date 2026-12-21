@@ -2,11 +2,6 @@
 export interface PersonSuggestion {
   /** The JSContact kind. A user of the organization is an individual. */
   kind: "individual" | "org";
-  /**
-   * The account id for a user of the organization. The email address for a
-   * contact from Contacts, also when an account has this address.
-   */
-  id: string;
   email: string;
   /** The name to show to the user. It can come from their address book. */
   full_name: string;

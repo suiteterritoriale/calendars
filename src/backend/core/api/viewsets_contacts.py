@@ -57,13 +57,12 @@ def _contact(
     kind: str,
     email: str,
     name: str,
-    user_id: str | None = None,
     invitation_name: str = "",
 ) -> dict[str, Any]:
     """A contact as the API answers it: a person or an organization.
 
-    The kind is the JSContact kind: ``individual`` or ``org``. Without an
-    account, the address is the id.
+    The kind is the JSContact kind: ``individual`` or ``org``. The address
+    identifies a contact: a search lists each address once.
 
     ``full_name`` is for the user only. ``invitation_name`` is the name the
     invitation may give the attendee: the name of their account. A name from
@@ -71,7 +70,6 @@ def _contact(
     """
     return {
         "kind": kind,
-        "id": user_id or email,
         "email": email,
         "full_name": name,
         "invitation_name": invitation_name,
@@ -110,7 +108,6 @@ def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
             INDIVIDUAL,
             found.email or found.admin_email,
             found.full_name or "",
-            str(found.pk),
             found.full_name or "",
         )
         for found in users

@@ -35,7 +35,6 @@ describe("attendees-utils", () => {
   describe("filterSuggestions", () => {
     const makeUser = (email: string, name = "Test User"): PersonSuggestion => ({
       kind: "individual",
-      id: email,
       email,
       full_name: name,
       invitation_name: name,
@@ -62,7 +61,7 @@ describe("attendees-utils", () => {
       const attendees = [makeAttendee("alice@org.com")];
       const filtered = filterSuggestions(results, attendees);
       expect(filtered).toHaveLength(2);
-      expect(filtered.map((u) => u.id)).toEqual(["bob@org.com", "carol@org.com"]);
+      expect(filtered.map((u) => u.email)).toEqual(["bob@org.com", "carol@org.com"]);
     });
 
     it("filters case-insensitively", () => {
@@ -75,7 +74,7 @@ describe("attendees-utils", () => {
       const results = [makeUser("organizer@org.com"), makeUser("other@org.com")];
       const filtered = filterSuggestions(results, [], "organizer@org.com");
       expect(filtered).toHaveLength(1);
-      expect(filtered[0].id).toBe("other@org.com");
+      expect(filtered[0].email).toBe("other@org.com");
     });
 
     it("filters organizer case-insensitively", () => {
@@ -93,7 +92,7 @@ describe("attendees-utils", () => {
       const attendees = [makeAttendee("attendee@org.com")];
       const filtered = filterSuggestions(results, attendees, "organizer@org.com");
       expect(filtered).toHaveLength(1);
-      expect(filtered[0].id).toBe("available@org.com");
+      expect(filtered[0].email).toBe("available@org.com");
     });
 
     it("filters out users with no email", () => {
