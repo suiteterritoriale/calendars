@@ -476,6 +476,7 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
         org_id: str = "",
         is_new_attendee: bool = False,
         email_date: Optional[datetime] = None,
+        user_email: str = "",
     ) -> bool:
         """
         Send a calendar invitation email.
@@ -492,6 +493,9 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
                 an update
             email_date: The Date header of the email. If None, it is the
                 time of the send
+            user_email: The email of the user who made the change. It
+                differs from the sender for a mailbox. Without it, the
+                invitation is not reported to Contacts
 
         Returns:
             True if email was sent successfully, False otherwise
@@ -594,10 +598,11 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
                     event_uid=event.uid,
                     email_date=email_date,
                 )
-            # Only a first invitation counts. A mailbox can have the address
-            # of a user, so an invitation from a mailbox is reported too.
-            if sent and method == self.METHOD_REQUEST and not is_update:
-                queue_invitation_report(sender, [{"email": recipient}])
+            # Only a first invitation counts. Contacts knows users, not
+            # mailboxes: the report goes to the user, also for an
+            # invitation from their mailbox.
+            if sent and user_email and method == self.METHOD_REQUEST and not is_update:
+                queue_invitation_report(user_email, [{"email": recipient}])
             return sent
 
         except InvitationNotSentError:

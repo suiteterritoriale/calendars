@@ -104,12 +104,18 @@ def searcher() -> models.User:
     )
 
 
-def send_invitation(sequence: int = 0, **kwargs: bool) -> bool:
+def send_invitation(
+    sequence: int = 0,
+    sender: str = "alice@example.com",
+    user_email: str = "alice@example.com",
+    **kwargs: bool,
+) -> bool:
     return CalendarInvitationService().send_invitation(
-        sender_email="mailto:alice@example.com",
+        sender_email=f"mailto:{sender}",
         recipient_email="mailto:bob@example.com",
         method="REQUEST",
         icalendar_data=ICS_REQUEST.format(sequence=sequence),
+        user_email=user_email,
         **kwargs,
     )
 
@@ -583,20 +589,27 @@ def test_new_attendee_of_a_known_event_is_reported(
     assert len(reports(contacts)) == 1
 
 
-def test_invitation_from_a_mailbox_is_reported(
+def test_invitation_from_a_mailbox_is_reported_for_the_user(
     contacts: responses.RequestsMock, settings: SettingsWrapper
 ) -> None:
-    # The mailbox of a user has the address of the user.
     settings.FEATURE_MESSAGES_INTEGRATION = True
     contacts.post(f"{API}/interactions/", status=204)
 
     with patch.object(
         CalendarInvitationService, "_send_via_messages", return_value=True
     ):
-        assert send_invitation(is_mailbox=True) is True
+        assert send_invitation(sender="team@example.com", is_mailbox=True) is True
 
     [report] = reports(contacts)
     assert report.params["on_behalf_of"] == "alice@example.com"
+
+
+def test_invitation_without_a_user_is_not_reported(
+    contacts: responses.RequestsMock,
+) -> None:
+    assert send_invitation(user_email="") is True
+
+    assert reports(contacts) == []
 
 
 def test_update_is_not_reported(contacts: responses.RequestsMock) -> None:

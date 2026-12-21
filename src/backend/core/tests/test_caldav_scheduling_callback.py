@@ -53,6 +53,7 @@ def _post_callback():
         HTTP_X_LS_IS_MAILBOX="true",
         HTTP_X_LS_NEW_ATTENDEE="true",
         HTTP_X_LS_ORG_ID="org-1",
+        HTTP_X_LS_USER="carol@example.com",
     )
 
 
@@ -69,6 +70,7 @@ def test_callback_queues_the_email():
         is_mailbox=True,
         org_id="org-1",
         is_new_attendee=True,
+        user_email="carol@example.com",
     )
 
 
@@ -141,3 +143,20 @@ def test_send_invitation_task_dates_the_email_when_it_is_queued():
     assert mock_send.call_args.kwargs["email_date"] == datetime(
         2026, 3, 10, 9, 30, tzinfo=UTC
     )
+
+
+def test_send_invitation_task_passes_the_user():
+    with patch(
+        "core.services.calendar_invitation_service"
+        ".CalendarInvitationService.send_invitation",
+        return_value=True,
+    ) as mock_send:
+        send_invitation_task.fn(
+            sender_email="team@example.com",
+            recipient_email="bob@example.com",
+            method="REQUEST",
+            icalendar_data=ICS_REQUEST,
+            user_email="carol@example.com",
+        )
+
+    assert mock_send.call_args.kwargs["user_email"] == "carol@example.com"

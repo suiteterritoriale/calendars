@@ -963,6 +963,9 @@ END:VCALENDAR"""
                     f"Expected sender to be {mailbox_email}, got {sender}"
                 )
 
+                # The user who made the change comes with it.
+                assert request_data["headers"].get("X-LS-User") == user.email
+
             except NotFoundError:
                 pytest.skip("Shared calendar not found - check sync-mailbox-acls")
             except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught

@@ -562,6 +562,8 @@ class CalDAVSchedulingCallbackView(View):
         is_mailbox = request.headers.get("X-LS-Is-Mailbox") == "true"
         is_new_attendee = request.headers.get("X-LS-New-Attendee") == "true"
         org_id = request.headers.get("X-LS-Org-Id", "")
+        # The user who made the change. The sender can be their mailbox.
+        user_email = request.headers.get("X-LS-User", "").strip()
         via = "messages" if is_mailbox else "smtp"
 
         logger.info(
@@ -582,6 +584,7 @@ class CalDAVSchedulingCallbackView(View):
                 is_mailbox=is_mailbox,
                 org_id=org_id,
                 is_new_attendee=is_new_attendee,
+                user_email=user_email,
             )
         except Exception as e:  # pylint: disable=broad-exception-caught
             logger.exception("Failed to queue the calendar email: %s", e)
