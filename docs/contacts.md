@@ -57,6 +57,16 @@ token stops with the session of the user at the identity provider. Set the
 idle time of this session as long as a session of Calendars, or the field
 suggests only the users of the organization.
 
+A refresh keeps the ID token in the session, so that logout at the identity
+provider still works.
+
+django-lasuite 1.2.1 fails to refresh the token when the identity provider
+keeps the refresh token and sends only a new access token
+([django-lasuite#132](https://github.com/suitenumerique/django-lasuite/issues/132)).
+Until a fixed release, Calendars catches this failure: the field suggests
+only the users of the organization, and a group answers that its members
+are not available.
+
 The reports go in the `contacts` queue of the worker. To keep a slow Contacts
 from holding the invitation emails, run a worker for this queue only
 (`python worker.py --queues=contacts`) and exclude it from the others.

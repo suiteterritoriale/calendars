@@ -8,6 +8,7 @@ Contacts.
 # pylint: disable=missing-function-docstring
 
 import json
+import logging
 import time
 from unittest.mock import patch
 
@@ -299,20 +300,33 @@ def test_search_lists_an_address_of_the_address_book_once(contacts):
     ]
 
 
-def test_token_refresh_keeps_the_logout_at_the_identity_provider(contacts, settings):
-    """The real refresh middleware drops the ID token. Logout needs it."""
+def expired_session_client(settings, user):
+    """Return a client whose access token the real middleware refreshes."""
     settings.OIDC_OP_TOKEN_ENDPOINT = "https://oidc.test/token"
     settings.OIDC_OP_LOGOUT_ENDPOINT = "https://oidc.test/logout"
     settings.OIDC_STORE_ID_TOKEN = True
     settings.OIDC_STORE_REFRESH_TOKEN = True
     settings.OIDC_STORE_REFRESH_TOKEN_KEY = Fernet.generate_key().decode()
-    user = factories.UserFactory()
     client = logged_in_client(user)
     session = client.session
     session["oidc_id_token"] = "the-id-token"
     session["oidc_id_token_expiration"] = 0
     store_oidc_refresh_token(session, "the-refresh-token")
     session.save()
+    return client
+
+
+def assert_logout_at_the_identity_provider(client):
+    response = client.get("/api/v1.0/logout/")
+
+    assert response.status_code == 302
+    assert response["Location"].startswith("https://oidc.test/logout?")
+    assert "id_token_hint=the-id-token" in response["Location"]
+
+
+def test_token_refresh_keeps_the_logout_at_the_identity_provider(contacts, settings):
+    """The real refresh middleware drops the ID token. Logout needs it."""
+    client = expired_session_client(settings, factories.UserFactory())
     contacts.post(
         "https://oidc.test/token",
         json={
@@ -328,11 +342,38 @@ def test_token_refresh_keeps_the_logout_at_the_identity_provider(contacts, setti
     search = [call.request for call in contacts.calls if "/search/" in call.request.url]
     assert search[0].headers["Authorization"] == "Bearer new-access-token"
 
-    response = client.get("/api/v1.0/logout/")
+    assert_logout_at_the_identity_provider(client)
 
-    assert response.status_code == 302
-    assert response["Location"].startswith("https://oidc.test/logout?")
-    assert "id_token_hint=the-id-token" in response["Location"]
+
+def test_failed_token_refresh_falls_back_on_the_organization(
+    contacts, settings, caplog
+):
+    """The middleware fails without a new refresh token (django-lasuite#132)."""
+    user = searcher()
+    john = factories.UserFactory(
+        email="john.doe@example.com", organization=user.organization
+    )
+    client = expired_session_client(settings, user)
+    # RFC 6749 lets the identity provider keep the refresh token.
+    contacts.post(
+        "https://oidc.test/token",
+        json={"access_token": "new-access-token", "expires_in": 300},
+    )
+
+    with caplog.at_level(logging.WARNING):
+        search = client.get(URL, {"q": "john"})
+        members = client.get(f"{URL}groups/{GROUP_ID}/members/")
+
+    assert search.status_code == 200
+    assert [result["id"] for result in search.json()] == [str(john.id)]
+    assert members.status_code == 503
+    assert not [call for call in contacts.calls if call.request.url.startswith(API)]
+    assert "AttributeError" in caplog.text
+    for secret in ("new-access-token", "the-refresh-token", "the-id-token", "john"):
+        assert secret not in caplog.text
+    assert user.email not in caplog.text
+
+    assert_logout_at_the_identity_provider(client)
 
 
 def test_search_falls_back_on_the_organization_when_contacts_is_down(contacts):

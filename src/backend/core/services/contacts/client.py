@@ -158,13 +158,25 @@ class TokenAuth:
             self.request.session["oidc_id_token_expiration"] = 0
         session = self.request.session
         id_token = session.get("oidc_id_token")
-        failure = RefreshOIDCAccessToken(lambda request: None).process_request(
-            self.request
-        )
-        # A refresh drops the ID token, which logout at the identity provider
-        # needs. Without that logout, silent login signs the user back in.
-        if id_token and not session.get("oidc_id_token"):
-            session["oidc_id_token"] = id_token
+        try:
+            failure = RefreshOIDCAccessToken(lambda request: None).process_request(
+                self.request
+            )
+        except Exception as error:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            # The middleware fails when the identity provider keeps the
+            # refresh token (django-lasuite#132). Then no token is usable.
+            # Only the name of the error is logged: no token, no user.
+            logger.warning(
+                "Refreshing the access token for Contacts failed: %s",
+                type(error).__name__,
+            )
+            return False
+        finally:
+            # A refresh drops the ID token, which logout at the identity
+            # provider needs. Without that logout, silent login signs the
+            # user back in.
+            if id_token and not session.get("oidc_id_token"):
+                session["oidc_id_token"] = id_token
         return failure is None and bool(session.get("oidc_access_token"))
 
     def prepare(self) -> tuple[dict[str, str], dict[str, str]]:
