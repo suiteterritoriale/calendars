@@ -138,9 +138,12 @@ class ContactViewSet(viewsets.ViewSet):
         results = _search_contacts(request, query)
         # The address book holds the name the user gave: its entry is the
         # one listed for an address the organization knows too. The
-        # invitation keeps the name of the account.
+        # invitation keeps the name of the account. A group is not a contact,
+        # even with the address of a user.
         listed = {
-            result["email"].lower(): result for result in results if result["email"]
+            result["email"].lower(): result
+            for result in results
+            if result["kind"] == "user"
         }
         for user in _search_organization(request.user, query):
             entry = listed.get(user["email"].lower())

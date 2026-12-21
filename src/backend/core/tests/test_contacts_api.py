@@ -219,6 +219,34 @@ def test_search_lists_the_organization_after_the_address_book(contacts):
     assert contacts.calls[0].request.params["limit"] == "6"
 
 
+def test_search_keeps_a_user_with_the_address_of_a_group(contacts):
+    user = searcher()
+    john = factories.UserFactory(
+        email="john.doe@example.com", organization=user.organization
+    )
+    contacts.get(
+        f"{API}/search/",
+        json={
+            "results": [
+                card(
+                    "John's team",
+                    "John.Doe@example.com",
+                    uid=f"urn:uuid:{GROUP_ID}",
+                    kind="group",
+                )
+            ]
+        },
+    )
+
+    response = logged_in_client(user).get(URL, {"q": "john"})
+
+    assert [(result["kind"], result["id"]) for result in response.json()] == [
+        ("group", GROUP_ID),
+        ("user", str(john.id)),
+    ]
+    assert "invitation_name" not in response.json()[0]
+
+
 def test_search_falls_back_on_the_organization_when_contacts_is_down(contacts):
     user = searcher()
     john = factories.UserFactory(
