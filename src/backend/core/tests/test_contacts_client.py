@@ -367,8 +367,6 @@ def test_report_invited_refused(client):
     ("overrides", "enabled"),
     [
         ({}, True),
-        # Reports need the channel, whatever the other calls use.
-        ({"CONTACTS_AUTH_MODE": "token"}, True),
         ({"CONTACTS_BASE_URL": None}, False),
         ({"CONTACTS_CHANNEL_ID": None}, False),
         ({"CONTACTS_CHANNEL_API_KEY": None}, False),
@@ -378,7 +376,6 @@ def test_is_reporting_enabled(overrides, enabled):
     """Reports are sent only through a channel."""
     settings = {
         "CONTACTS_BASE_URL": "http://contacts.test",
-        "CONTACTS_AUTH_MODE": "channel",
         "CONTACTS_CHANNEL_ID": "channel-id",
         "CONTACTS_CHANNEL_API_KEY": "secret",
         **overrides,
@@ -391,10 +388,8 @@ def test_is_reporting_enabled(overrides, enabled):
     ("overrides", "enabled"),
     [
         ({"CONTACTS_BASE_URL": None}, False),
-        ({"CONTACTS_AUTH_MODE": "token", "OIDC_STORE_ACCESS_TOKEN": False}, False),
-        ({"CONTACTS_AUTH_MODE": "token", "OIDC_STORE_ACCESS_TOKEN": True}, True),
-        ({"CONTACTS_AUTH_MODE": "channel", "CONTACTS_CHANNEL_API_KEY": None}, False),
-        ({"CONTACTS_AUTH_MODE": "channel"}, True),
+        ({"OIDC_STORE_ACCESS_TOKEN": False}, False),
+        ({"OIDC_STORE_ACCESS_TOKEN": True}, True),
     ],
 )
 def test_is_contacts_enabled(overrides, enabled):

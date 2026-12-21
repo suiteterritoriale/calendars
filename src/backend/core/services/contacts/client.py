@@ -366,19 +366,14 @@ class ContactsClient:
 
 def is_contacts_enabled() -> bool:
     """Whether Calendars is set up to call Contacts."""
-    if not settings.CONTACTS_BASE_URL:
-        return False
-    if settings.CONTACTS_AUTH_MODE == "channel":
-        return bool(settings.CONTACTS_CHANNEL_ID and settings.CONTACTS_CHANNEL_API_KEY)
-    return bool(settings.OIDC_STORE_ACCESS_TOKEN)
+    return bool(settings.CONTACTS_BASE_URL and settings.OIDC_STORE_ACCESS_TOKEN)
 
 
 def is_reporting_enabled() -> bool:
     """Whether Calendars tells Contacts whom its users invite.
 
     Reports are sent from a worker, with no session to take a token from:
-    they need a Contacts channel holding ``interactions:write``, whatever
-    ``CONTACTS_AUTH_MODE`` says for the other calls.
+    they need a Contacts channel holding ``interactions:write``.
     """
     return bool(
         settings.CONTACTS_BASE_URL
@@ -404,13 +399,6 @@ def get_contacts_client(request: Any) -> ContactsClient:
     """The client calling Contacts for the user of *request*."""
     if not is_contacts_enabled():
         raise ContactsUnavailableError("Contacts is not configured")
-    auth: Auth
-    if settings.CONTACTS_AUTH_MODE == "channel":
-        auth = ChannelAuth(
-            settings.CONTACTS_CHANNEL_ID,
-            settings.CONTACTS_CHANNEL_API_KEY,
-            request.user.email,
-        )
-    else:
-        auth = TokenAuth(request)
-    return ContactsClient(settings.CONTACTS_BASE_URL, auth, settings.CONTACTS_TIMEOUT)
+    return ContactsClient(
+        settings.CONTACTS_BASE_URL, TokenAuth(request), settings.CONTACTS_TIMEOUT
+    )

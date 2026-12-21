@@ -26,14 +26,13 @@ The browser never calls Contacts. All calls go through the backend.
 
 | Setting | Default | Description |
 |---|---|---|
-| `CONTACTS_BASE_URL` | None | Base URL of Contacts. The integration is off while unset. |
-| `CONTACTS_AUTH_MODE` | `token` | `token`: Calendars calls Contacts as the user, with the access token of their session (needs `OIDC_STORE_ACCESS_TOKEN`). `channel`: Calendars calls Contacts with a channel, on behalf of the user (by email). |
-| `CONTACTS_CHANNEL_ID` | None | Id of the Contacts channel. Calendars sends the reports with it, in either mode. Without a channel, nothing is reported. |
+| `CONTACTS_BASE_URL` | None | Base URL of Contacts. The integration is off while unset. Calendars calls Contacts as the user, with the access token of their session: needs `OIDC_STORE_ACCESS_TOKEN`. |
+| `CONTACTS_CHANNEL_ID` | None | Id of the Contacts channel (scope `interactions:write`). Calendars sends the reports with it. Without a channel, nothing is reported. |
 | `CONTACTS_CHANNEL_API_KEY` | None | API key of the Contacts channel. Supports `_FILE`. |
 | `CONTACTS_TIMEOUT` | `2.0` | Timeout in seconds of a call to Contacts. The attendee field waits for it while the user types. |
 | `CONTACTS_UNAVAILABLE_COOLDOWN` | `30` | Seconds during which Calendars no longer calls Contacts once it keeps failing. |
 
-Example, in `token` mode:
+Example:
 
 ```shell
 CONTACTS_BASE_URL=https://contacts.example.org
@@ -48,14 +47,11 @@ API_USERS_LIST_THROTTLE_RATE_BURST=120/minute
 API_USERS_LIST_THROTTLE_RATE_SUSTAINED=1200/hour
 ```
 
-In `token` mode, the access token of the session can expire before the
-session does. When Contacts refuses it, Calendars refreshes it once and
-calls again. The refresh token stops with the session of the user at the
-identity provider. Set the idle time of this session as long as a session of
-Calendars, or the field suggests only the users of the organization.
-
-`channel` mode needs Contacts to accept a channel on its search and group
-endpoints. Today, Contacts accepts a channel on the reports only.
+The access token of the session can expire before the session does. When
+Contacts refuses it, Calendars refreshes it once and calls again. The refresh
+token stops with the session of the user at the identity provider. Set the
+idle time of this session as long as a session of Calendars, or the field
+suggests only the users of the organization.
 
 The reports go in the `contacts` queue of the worker. To keep them away from
 the emails, run a worker for this queue only
@@ -64,7 +60,7 @@ the emails, run a worker for this queue only
 ## Configure Contacts and the identity provider
 
 - Calendars and Contacts use the same identity provider.
-- In `token` mode, add the OIDC client id of Calendars to the
+- Add the OIDC client id of Calendars to the
   `OIDC_RS_ALLOWED_AUDIENCES` of Contacts.
 - If this client id is not `calendars`, add it to the `kinds` of the
   `EXTERNAL_API` setting of Contacts, so that Contacts accepts the reports.

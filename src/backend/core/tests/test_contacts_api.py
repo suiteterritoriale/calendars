@@ -45,9 +45,8 @@ END:VCALENDAR"""
 
 @pytest.fixture(name="contacts")
 def contacts_fixture(settings):
-    """Turn on Contacts, in token mode, with a channel for the reports."""
+    """Turn on Contacts, with a channel for the reports."""
     settings.CONTACTS_BASE_URL = "http://contacts.test"
-    settings.CONTACTS_AUTH_MODE = "token"
     settings.CONTACTS_CHANNEL_ID = "channel-id"
     settings.CONTACTS_CHANNEL_API_KEY = "channel-key"
     settings.OIDC_STORE_ACCESS_TOKEN = True

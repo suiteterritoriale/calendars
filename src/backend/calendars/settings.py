@@ -104,19 +104,14 @@ class Base(Configuration):
     )
 
     # La Suite Contacts, the address book of the user. The attendee field
-    # suggests its people and groups. Off while CONTACTS_BASE_URL is unset:
-    # the field then suggests the users of the organization.
+    # suggests its people and groups. Off while CONTACTS_BASE_URL is unset.
+    # Called as the user, with the access token of their session: needs
+    # OIDC_STORE_ACCESS_TOKEN.
     CONTACTS_BASE_URL = values.Value(
         None, environ_name="CONTACTS_BASE_URL", environ_prefix=None
     )
-    # "token": as the user, with the access token of their session (needs
-    # OIDC_STORE_ACCESS_TOKEN). "channel": as Calendars, on behalf of the
-    # user, through a Contacts channel.
-    CONTACTS_AUTH_MODE = values.Value(
-        "token", environ_name="CONTACTS_AUTH_MODE", environ_prefix=None
-    )
-    # A Contacts channel. Calendars reports the invitations with it, in
-    # either mode (scope interactions:write).
+    # The Contacts channel (interactions:write) that reports the invitations:
+    # they are sent from a worker, which has no session to take a token from.
     CONTACTS_CHANNEL_ID = values.Value(
         None, environ_name="CONTACTS_CHANNEL_ID", environ_prefix=None
     )
@@ -1012,9 +1007,6 @@ class Base(Configuration):
                     "OIDC_USERINFO_ORGANIZATION_CLAIM must be siret for the "
                     "DeployCenter backend."
                 )
-
-        if cls.CONTACTS_AUTH_MODE not in ("token", "channel"):
-            raise ValueError('CONTACTS_AUTH_MODE must be "token" or "channel".')
 
         if cls.FRONTEND_SILENT_LOGIN_ENABLED:
             missing = [
