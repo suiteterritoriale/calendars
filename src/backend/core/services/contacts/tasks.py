@@ -14,9 +14,9 @@ logger = logging.getLogger(__name__)
 
 
 # A report changes the ranks of the contacts. It can also add an unknown
-# address to the correspondents of the user. Reports have their own queue: a
-# worker for this queue only keeps a slow Contacts from holding the
-# invitations. A failed report is not tried again. A report older than one
+# address to the other contacts of the user, which Contacts collects.
+# Reports have their own queue: a worker for this queue only keeps a slow
+# Contacts from holding the invitations. A failed report is not tried again. A report older than one
 # hour is dropped.
 @register_task(
     queue="contacts",
