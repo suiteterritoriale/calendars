@@ -84,6 +84,7 @@ def test_api_config(is_authenticated):
         "MEDIA_BASE_URL": "http://testserver/",
         "SENTRY_DSN": "https://sentry.test/123",
         "CALENDAR_INVITATION_FROM_EMAIL": None,
+        "CONTACTS_ENABLED": False,
         "theme_customization": {},
     }
 

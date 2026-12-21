@@ -12,12 +12,14 @@ from rest_framework import exceptions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
 from core import models
 from core.services.contacts import (
     AddressBookEntry,
     ContactsRequestError,
     ContactsUnavailableError,
+    GroupTooLargeError,
     get_contacts_client,
     is_contacts_enabled,
 )
@@ -34,8 +36,14 @@ CONTACTS_SEARCH_LIMIT = 6
 MAX_QUERY_LENGTH = 200
 # A shorter query lists too many users of the organization.
 LOCAL_MIN_QUERY_LENGTH = 3
-# The most members a group is expanded into.
+# The most members a group is expanded into. A larger group is refused.
 MAX_GROUP_MEMBERS = 1000
+
+
+class GroupMembersThrottle(UserRateThrottle):
+    """Expanding a group pages through Contacts: rarer than a search."""
+
+    scope = "contacts_group_members"
 
 
 def _group_members_unavailable() -> Response:
@@ -45,9 +53,22 @@ def _group_members_unavailable() -> Response:
     )
 
 
-def _person(email: str, name: str, user_id: str | None = None) -> dict[str, Any]:
-    """A person as the API answers it. Without an account, the address is the id."""
-    return {"kind": "user", "id": user_id or email, "email": email, "full_name": name}
+def _person(
+    email: str, name: str, user_id: str | None = None, invitation_name: str = ""
+) -> dict[str, Any]:
+    """A person as the API answers it. Without an account, the address is the id.
+
+    ``full_name`` is for the user only. ``invitation_name`` is the name the
+    invitation may give the attendee: the name of their account. A name from
+    the address book of the user stays private.
+    """
+    return {
+        "kind": "user",
+        "id": user_id or email,
+        "email": email,
+        "full_name": name,
+        "invitation_name": invitation_name,
+    }
 
 
 def _serialize(entry: AddressBookEntry) -> dict[str, Any] | None:
@@ -76,7 +97,10 @@ def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
         .order_by("full_name", "email")[:SEARCH_LIMIT]
     )
     return [
-        _person(found.email, found.full_name or "", str(found.pk)) for found in users
+        _person(
+            found.email, found.full_name or "", str(found.pk), found.full_name or ""
+        )
+        for found in users
     ]
 
 
@@ -111,14 +135,23 @@ class ContactViewSet(viewsets.ViewSet):
             return Response([])
         results = _search_contacts(request, query)
         # The address book holds the name the user gave: its entry is the
-        # one listed for an address the organization knows too.
-        listed = {result["email"].lower() for result in results if result["email"]}
+        # one listed for an address the organization knows too. The
+        # invitation keeps the name of the account.
+        listed = {
+            result["email"].lower(): result for result in results if result["email"]
+        }
         for person in _search_organization(request.user, query):
-            if len(results) >= SEARCH_LIMIT:
-                break
-            if person["email"].lower() not in listed:
+            entry = listed.get(person["email"].lower())
+            if entry:
+                entry["invitation_name"] = person["invitation_name"]
+            elif len(results) < SEARCH_LIMIT:
                 results.append(person)
         return Response(results)
+
+    def get_throttles(self):
+        if self.action == "group_members":
+            return [GroupMembersThrottle()]
+        return super().get_throttles()
 
     @action(
         detail=False,
@@ -137,6 +170,15 @@ class ContactViewSet(viewsets.ViewSet):
         try:
             members = get_contacts_client(request).group_members(
                 group_id, MAX_GROUP_MEMBERS
+            )
+        except GroupTooLargeError as error:
+            return Response(
+                {
+                    "detail": "This group is too large to invite.",
+                    "members_count": error.count,
+                    "max_members": MAX_GROUP_MEMBERS,
+                },
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
         except ContactsRequestError as error:
             if error.status_code == status.HTTP_404_NOT_FOUND:

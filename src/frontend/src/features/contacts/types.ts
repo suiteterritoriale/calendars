@@ -4,7 +4,14 @@ export interface PersonSuggestion {
   /** The id of the user, or the email address when the person has no account. */
   id: string;
   email: string;
+  /** The name to show to the user. It can come from their address book. */
   full_name: string;
+  /**
+   * The name the invitation gives the attendee: the name of their account.
+   * Empty for a person known only by the address book of the user, whose
+   * name for them stays private.
+   */
+  invitation_name: string;
 }
 
 /** A group of contacts that the attendee field suggests. */

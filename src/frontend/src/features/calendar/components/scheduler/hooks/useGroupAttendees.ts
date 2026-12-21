@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { APIError } from "@/features/api/APIError";
 import { fetchGroupMembers } from "@/features/contacts/api/fetchGroupMembers";
 import type { GroupSuggestion } from "@/features/contacts/types";
 import { addPeople } from "../attendees-utils";
@@ -66,8 +67,12 @@ export function useGroupAttendees(
       let members;
       try {
         members = await fetchGroupMembers(group.id);
-      } catch {
-        if (end(group.id, token)) setError("calendar.attendees.groupUnavailable");
+      } catch (e) {
+        if (!end(group.id, token)) return;
+        const tooLarge = e instanceof APIError && e.code === 422;
+        setError(
+          tooLarge ? "calendar.attendees.groupTooLarge" : "calendar.attendees.groupUnavailable",
+        );
         return;
       }
       if (!end(group.id, token)) return;
@@ -79,7 +84,10 @@ export function useGroupAttendees(
       const current = latest.current;
       const next = addPeople(
         current.attendees,
-        members.map(({ email, full_name }) => ({ email: email.toLowerCase(), name: full_name })),
+        members.map(({ email, invitation_name }) => ({
+          email: email.toLowerCase(),
+          name: invitation_name,
+        })),
         current.organizerEmail,
       );
       if (next === current.attendees) return;

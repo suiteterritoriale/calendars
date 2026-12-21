@@ -160,7 +160,7 @@ export function AttendeesInput({
         setHighlightedIndex(-1);
         return;
       }
-      addAttendees(contact.email, contact.full_name);
+      addAttendees(contact.email, contact.invitation_name);
     },
     [addAttendees, groups],
   );

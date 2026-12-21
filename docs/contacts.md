@@ -11,7 +11,10 @@ With Contacts:
   the address book of the user, from the first character, most invited
   first. They come before the users of the organization. When a user is in
   the address book too, the field shows the name of the address book.
-- A group shows as one row. A pick adds each member that has an address.
+- A name from the address book stays with the user. The invitation gives an
+  attendee the name of their account, or no name.
+- A group shows as one row. A pick adds each member that has an address. A
+  group of more than 1000 members is refused.
 - When Contacts is unavailable, the field suggests only the users of the
   organization. After 5 failures in 30 seconds, Calendars stops calling
   Contacts for `CONTACTS_UNAVAILABLE_COOLDOWN` seconds.
@@ -31,6 +34,7 @@ The browser never calls Contacts. All calls go through the backend.
 | `CONTACTS_CHANNEL_API_KEY` | None | API key of the Contacts channel. Supports `_FILE`. |
 | `CONTACTS_TIMEOUT` | `2.0` | Timeout in seconds of a call to Contacts. The attendee field waits for it while the user types. |
 | `CONTACTS_UNAVAILABLE_COOLDOWN` | `30` | Seconds during which Calendars no longer calls Contacts once it keeps failing. |
+| `API_CONTACTS_GROUP_MEMBERS_THROTTLE_RATE` | `30/hour` | How often a user can add a group. |
 
 Example:
 

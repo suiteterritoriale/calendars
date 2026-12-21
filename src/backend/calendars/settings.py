@@ -465,6 +465,11 @@ class Base(Configuration):
                 environ_name="API_USERS_LIST_THROTTLE_RATE_BURST",
                 environ_prefix=None,
             ),
+            "contacts_group_members": values.Value(
+                default="30/hour",
+                environ_name="API_CONTACTS_GROUP_MEMBERS_THROTTLE_RATE",
+                environ_prefix=None,
+            ),
         },
     }
 

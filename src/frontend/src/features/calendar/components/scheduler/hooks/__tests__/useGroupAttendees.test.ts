@@ -1,5 +1,6 @@
 import { act, useState } from "react";
 
+import { APIError } from "@/features/api/APIError";
 import { fetchGroupMembers } from "@/features/contacts/api/fetchGroupMembers";
 import type { GroupSuggestion, PersonSuggestion } from "@/features/contacts/types";
 import { renderHook } from "../../../calendar-list/hooks/__tests__/render-hook";
@@ -22,11 +23,12 @@ const member = (email: string): PersonSuggestion => ({
   id: email,
   email,
   full_name: email.split("@")[0],
+  invitation_name: "",
 });
 
 const deferMembers = () => {
   let resolve!: (members: PersonSuggestion[]) => void;
-  let reject!: () => void;
+  let reject!: (error?: unknown) => void;
   vi.mocked(fetchGroupMembers).mockReturnValueOnce(
     new Promise((res, rej) => {
       resolve = res;
@@ -109,5 +111,31 @@ describe("useGroupAttendees", () => {
 
     expect(hook.current.groups.pending).toEqual([]);
     expect(hook.current.groups.error).toBe("calendar.attendees.groupUnavailable");
+  });
+
+  it("says when a group is too large", async () => {
+    const request = deferMembers();
+    const hook = render();
+
+    act(() => hook.current.groups.add(group));
+    await act(async () => request.reject(new APIError(422, { members_count: 1200 })));
+
+    expect(hook.current.attendees).toEqual([]);
+    expect(hook.current.groups.error).toBe("calendar.attendees.groupTooLarge");
+  });
+
+  it("keeps the names of the address book out of the invitation", async () => {
+    const request = deferMembers();
+    const hook = render();
+
+    act(() => hook.current.groups.add(group));
+    await act(async () =>
+      request.resolve([
+        { ...member("a@example.com"), full_name: "Alice potential replacement" },
+        { ...member("b@example.com"), invitation_name: "Bob Martin" },
+      ]),
+    );
+
+    expect(hook.current.attendees.map((a) => a.name)).toEqual([undefined, "Bob Martin"]);
   });
 });

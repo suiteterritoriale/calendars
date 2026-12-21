@@ -47,6 +47,14 @@ class ContactsUnavailableError(Exception):
     """Contacts cannot answer: off, unreachable, failing or refusing Calendars."""
 
 
+class GroupTooLargeError(Exception):
+    """The group has more members than the caller takes."""
+
+    def __init__(self, count: int) -> None:
+        super().__init__(f"The group has {count} members")
+        self.count = count
+
+
 class ContactsRequestError(Exception):
     """Contacts refused the request itself: a bad query, an unknown group."""
 
@@ -296,9 +304,11 @@ class ContactsClient:
             ]
 
     def group_members(self, group_id: str, max_members: int) -> list[AddressBookEntry]:
-        """The members of a group, up to *max_members*, in alphabetical order.
+        """All the members of a group, in alphabetical order.
 
-        Members without an address are listed too.
+        Members without an address are listed too. Raises GroupTooLargeError
+        when the group has more than *max_members*: a part of a group is not
+        the group.
         """
         members: list[AddressBookEntry] = []
         page = 1
@@ -310,15 +320,17 @@ class ContactsClient:
                 params={"page": page, "page_size": MEMBERS_PAGE_SIZE},
             )
             with self._reading("group members"):
+                if data["count"] > max_members:
+                    raise GroupTooLargeError(data["count"])
                 members.extend(
                     entry
                     for card in data["results"]
                     if (entry := AddressBookEntry.from_card(card)) is not None
                 )
-                if not data["next"] or len(members) >= max_members:
+                if not data["next"]:
                     break
             page += 1
-        return members[:max_members]
+        return members
 
     def report_invited(self, items: list[dict[str, str]]) -> None:
         """Tell Contacts that the user invited *items* to an event.

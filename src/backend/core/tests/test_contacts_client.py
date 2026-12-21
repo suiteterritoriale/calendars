@@ -18,6 +18,7 @@ from core.services.contacts import (
     ContactsClient,
     ContactsRequestError,
     ContactsUnavailableError,
+    GroupTooLargeError,
     is_contacts_enabled,
     is_reporting_enabled,
 )
@@ -251,8 +252,8 @@ def test_unexpected_answer(client, answer):
 
 
 @responses.activate
-def test_group_members_pages_up_to_the_cap(client):
-    """Members come page after page, no more than asked for."""
+def test_group_members_pages(client):
+    """Members come page after page."""
     member = {**JEAN, "emails": {}}
     responses.get(
         f"{API}/groups/{SERVICES['uid'][9:]}/members/",
@@ -275,12 +276,33 @@ def test_group_members_pages_up_to_the_cap(client):
         },
     )
 
-    members = client.group_members(SERVICES["uid"][9:], max_members=250)
+    members = client.group_members(SERVICES["uid"][9:], max_members=300)
 
-    assert len(members) == 250
+    assert len(members) == 300
     # Members without an address are listed too.
     assert members[0].email is None
     assert [call.request.params["page"] for call in responses.calls] == ["1", "2"]
+
+
+@responses.activate
+def test_group_too_large(client):
+    """A group over the cap is refused from its first page."""
+    responses.get(
+        f"{API}/groups/{SERVICES['uid'][9:]}/members/",
+        json={
+            "count": 301,
+            "next": "http://contacts.test/next",
+            "previous": None,
+            "group": SERVICES,
+            "results": [JEAN] * 200,
+        },
+    )
+
+    with pytest.raises(GroupTooLargeError) as error:
+        client.group_members(SERVICES["uid"][9:], max_members=300)
+
+    assert error.value.count == 301
+    assert len(responses.calls) == 1
 
 
 @responses.activate

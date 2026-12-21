@@ -11,12 +11,15 @@ import json
 import time
 from unittest.mock import patch
 
+from django.core.cache import cache
+
 import pytest
 import requests
 import responses
 from rest_framework.test import APIClient
 
 from core import factories
+from core.api import viewsets_contacts
 from core.services.calendar_invitation_service import CalendarInvitationService
 from core.services.contacts.tasks import report_invitation_task
 
@@ -137,6 +140,7 @@ def test_search_suggests_the_users_of_the_organization_without_contacts():
             "id": str(john.id),
             "email": "john.doe@example.com",
             "full_name": "John Doe",
+            "invitation_name": "John Doe",
         }
     ]
 
@@ -171,6 +175,8 @@ def test_search_suggests_the_contacts_and_groups_of_the_user(contacts):
             "id": "felix@example.com",
             "email": "felix@example.com",
             "full_name": "Félix Marchand",
+            # The name the user gave stays out of the invitation.
+            "invitation_name": "",
         },
         {
             "kind": "group",
@@ -206,7 +212,10 @@ def test_search_lists_the_organization_after_the_address_book(contacts):
         "johanna.petit@example.com",
         str(john.id),
     ]
+    # The field shows the name the user gave, the invitation the name of the
+    # account.
     assert response.json()[0]["full_name"] == "Jo Petit"
+    assert response.json()[0]["invitation_name"] == "Johanna Petit"
     assert contacts.calls[0].request.params["limit"] == "6"
 
 
@@ -248,6 +257,7 @@ def test_group_members_are_listed_and_the_group_pick_is_reported(contacts):
             "id": "amandine@example.com",
             "email": "amandine@example.com",
             "full_name": "Amandine Aminoff",
+            "invitation_name": "",
         }
     ]
     [report] = reports(contacts)
@@ -256,6 +266,46 @@ def test_group_members_are_listed_and_the_group_pick_is_reported(contacts):
         "items": [{"uid": f"urn:uuid:{GROUP_ID}"}],
     }
     assert report.params["on_behalf_of"] == "camille@example.com"
+
+
+def test_group_members_refuse_a_group_too_large(contacts, monkeypatch):
+    monkeypatch.setattr(viewsets_contacts, "MAX_GROUP_MEMBERS", 2)
+    user = factories.UserFactory()
+    contacts.get(
+        f"{API}/groups/{GROUP_ID}/members/",
+        json={
+            "count": 3,
+            "next": "http://contacts.test/next",
+            "group": group_card(),
+            "results": [card("Amandine Aminoff", "amandine@example.com")] * 2,
+        },
+    )
+    contacts.post(f"{API}/interactions/", status=204)
+
+    response = logged_in_client(user).get(f"{URL}groups/{GROUP_ID}/members/")
+
+    assert response.status_code == 422
+    assert response.json()["members_count"] == 3
+    assert response.json()["max_members"] == 2
+    # Only the first page is read, and the pick is not reported.
+    assert len(contacts.calls) == 1
+
+
+def test_group_members_have_their_own_throttle(contacts, monkeypatch):
+    cache.clear()
+    monkeypatch.setattr(
+        viewsets_contacts.GroupMembersThrottle,
+        "THROTTLE_RATES",
+        {"contacts_group_members": "1/hour"},
+    )
+    user = factories.UserFactory()
+    contacts.get(f"{API}/groups/{GROUP_ID}/members/", status=404, json={})
+    client = logged_in_client(user)
+
+    assert client.get(f"{URL}groups/{GROUP_ID}/members/").status_code == 404
+    assert client.get(f"{URL}groups/{GROUP_ID}/members/").status_code == 429
+    # The search keeps its own quota.
+    assert client.get(URL, {"q": "jo"}).status_code == 200
 
 
 def test_group_members_answer_404_for_an_unknown_group(contacts):

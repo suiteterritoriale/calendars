@@ -38,6 +38,7 @@ describe("attendees-utils", () => {
       id: email,
       email,
       full_name: name,
+      invitation_name: name,
     });
 
     const makeAttendee = (email: string): IcsAttendee => ({
@@ -280,6 +281,16 @@ describe("attendees-utils", () => {
       const attendees = [existing];
       const people = [{ email: "a@example.com" }, { email: "me@example.com" }];
       expect(addPeople(attendees, people, "Me@example.com")).toBe(attendees);
+    });
+
+    it("adds an address once when two people share it", () => {
+      const people = [
+        { email: "b@example.com", name: "Bob" },
+        { email: "b@example.com", name: "Robert" },
+      ];
+      expect(addPeople([], people).map((a) => [a.email, a.name])).toEqual([
+        ["b@example.com", "Bob"],
+      ]);
     });
   });
 });

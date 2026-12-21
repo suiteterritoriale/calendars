@@ -46,7 +46,12 @@ export function addPeople(
   const present = new Set(attendees.map((a) => a.email.toLowerCase()));
   const organizerAddress = organizerEmail?.toLowerCase();
   const added = people
-    .filter(({ email }) => !present.has(email) && email !== organizerAddress)
+    .filter(({ email }) => {
+      // Two cards of a group can hold the same address.
+      if (present.has(email) || email === organizerAddress) return false;
+      present.add(email);
+      return true;
+    })
     .map(({ email, name }): IcsAttendee => {
       const safeName = name && toAttendeeName(name);
       return {

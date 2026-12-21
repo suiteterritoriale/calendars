@@ -1,9 +1,12 @@
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchAPI } from "@/features/api/fetchApi";
+import { useConfig } from "@/features/config/ConfigProvider";
 import type { ContactSuggestion } from "../types";
 
 const DEBOUNCE_MS = 300;
+// Without Contacts, the server searches the organization from 3 characters.
+const MIN_QUERY_LENGTH = 3;
 
 function useDebouncedValue(value: string, delay: number): string {
   const [debounced, setDebounced] = useState(value);
@@ -15,11 +18,14 @@ function useDebouncedValue(value: string, delay: number): string {
 }
 
 /**
- * Search the people and groups to invite.
- * The server sets the minimum length of the query, and answers nothing below it.
+ * Search the people and groups to invite. With Contacts, from the first
+ * character. Without, from MIN_QUERY_LENGTH: a shorter query would use the
+ * search quota for nothing.
  * `isStale` is true while the results belong to an older query.
  */
 export const useContactSearch = (query: string) => {
+  const { config } = useConfig();
+  const minLength = config.CONTACTS_ENABLED ? 1 : MIN_QUERY_LENGTH;
   const trimmedQuery = query.trim();
   const debouncedQuery = useDebouncedValue(trimmedQuery, DEBOUNCE_MS);
 
@@ -31,7 +37,7 @@ export const useContactSearch = (query: string) => {
       });
       return (await response.json()) as ContactSuggestion[];
     },
-    enabled: debouncedQuery !== "",
+    enabled: debouncedQuery.length >= minLength,
   });
   return { data, isLoading, isStale: trimmedQuery !== debouncedQuery };
 };
