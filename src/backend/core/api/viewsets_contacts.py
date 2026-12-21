@@ -4,10 +4,16 @@ The suggestions are the users of the organization of the user. With
 Contacts, the address book of the user comes first.
 """
 
-from typing import Any
+from dataclasses import dataclass
 
 from django.db.models import Q
 
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    PolymorphicProxySerializer,
+    extend_schema,
+)
 from rest_framework import exceptions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.request import Request
@@ -26,7 +32,7 @@ from core.services.contacts import (
 from core.services.contacts.client import GROUP, INDIVIDUAL, UID_PREFIX
 from core.services.contacts.tasks import queue_invitation_report
 
-from . import permissions
+from . import permissions, serializers
 from .viewsets import UserListThrottleBurst, UserListThrottleSustained
 
 SEARCH_LIMIT = 15
@@ -53,13 +59,9 @@ def _group_members_unavailable() -> Response:
     )
 
 
-def _contact(
-    kind: str,
-    email: str,
-    name: str,
-    invitation_name: str = "",
-) -> dict[str, Any]:
-    """A contact as the API answers it: a person or an organization.
+@dataclass
+class ContactSuggestion:
+    """A person or an organization to invite.
 
     The kind is the JSContact kind: ``individual`` or ``org``. The address
     identifies a contact: a search lists each address once.
@@ -68,31 +70,46 @@ def _contact(
     invitation may give the attendee: the name of their account. A name from
     the address book of the user stays private.
     """
-    return {
-        "kind": kind,
-        "email": email,
-        "full_name": name,
-        "invitation_name": invitation_name,
-    }
+
+    kind: str
+    email: str
+    full_name: str
+    invitation_name: str = ""
 
 
-def _serialize(entry: AddressBookEntry) -> dict[str, Any] | None:
-    """An entry of the address book as the API answers it, or None."""
+Suggestion = ContactSuggestion | AddressBookEntry
+
+
+def _suggestion(entry: AddressBookEntry) -> Suggestion | None:
+    """The suggestion of an entry of the address book, or None."""
     if entry.kind == GROUP:
-        return {
-            "kind": GROUP,
-            "id": entry.id,
-            "name": entry.name,
-            "email": entry.email or "",
-            "members_count": entry.members_count,
-        }
+        return entry
     # A contact without an address cannot be invited.
     if not entry.email:
         return None
-    return _contact(entry.kind, entry.email, entry.name)
+    return ContactSuggestion(entry.kind, entry.email, entry.name)
 
 
-def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
+def _represent(suggestion: Suggestion) -> dict:
+    """The suggestion as the API answers it."""
+    if isinstance(suggestion, ContactSuggestion):
+        return serializers.ContactSuggestionSerializer(suggestion).data
+    return serializers.GroupSuggestionSerializer(suggestion).data
+
+
+SUGGESTION_SCHEMA = PolymorphicProxySerializer(
+    component_name="Suggestion",
+    serializers={
+        "individual": serializers.ContactSuggestionSerializer,
+        "org": serializers.ContactSuggestionSerializer,
+        GROUP: serializers.GroupSuggestionSerializer,
+    },
+    resource_type_field_name="kind",
+    many=True,
+)
+
+
+def _search_organization(user: models.User, query: str) -> list[ContactSuggestion]:
     """The active users of the organization of *user* matching *query*."""
     if not user.organization_id or len(query) < LOCAL_MIN_QUERY_LENGTH:
         return []
@@ -104,7 +121,7 @@ def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
         .order_by("full_name", "email")[:SEARCH_LIMIT]
     )
     return [
-        _contact(
+        ContactSuggestion(
             INDIVIDUAL,
             found.email or found.admin_email,
             found.full_name or "",
@@ -114,7 +131,7 @@ def _search_organization(user: models.User, query: str) -> list[dict[str, Any]]:
     ]
 
 
-def _search_contacts(request: Request, query: str) -> list[dict[str, Any]]:
+def _search_contacts(request: Request, query: str) -> list[Suggestion]:
     """The address book entries matching *query*, or none without Contacts."""
     if not is_contacts_enabled():
         return []
@@ -122,14 +139,14 @@ def _search_contacts(request: Request, query: str) -> list[dict[str, Any]]:
         entries = get_contacts_client(request).search(query, CONTACTS_SEARCH_LIMIT)
     except (ContactsUnavailableError, ContactsRequestError):
         return []
-    results = []
+    results: list[Suggestion] = []
     emails = set()
-    for result in map(_serialize, entries):
+    for result in map(_suggestion, entries):
         if not result:
             continue
         # Two cards can have the same address. The first one ranks higher.
-        if result["kind"] != GROUP:
-            email = result["email"].lower()
+        if isinstance(result, ContactSuggestion):
+            email = result.email.lower()
             if email in emails:
                 continue
             emails.add(email)
@@ -149,6 +166,10 @@ class ContactViewSet(viewsets.ViewSet):
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [UserListThrottleBurst, UserListThrottleSustained]
 
+    @extend_schema(
+        parameters=[OpenApiParameter("q", str, description="What the user typed")],
+        responses={200: SUGGESTION_SCHEMA},
+    )
     def list(self, request: Request) -> Response:
         """Search the contacts and groups to invite, best first."""
         query = request.query_params.get("q", "").strip()[:MAX_QUERY_LENGTH]
@@ -160,18 +181,27 @@ class ContactViewSet(viewsets.ViewSet):
         # invitation keeps the name of the account. A group is not a contact,
         # even with the address of a user.
         listed = {
-            result["email"].lower(): result
+            result.email.lower(): result
             for result in results
-            if result["kind"] != GROUP
+            if isinstance(result, ContactSuggestion)
         }
         for user in _search_organization(request.user, query):
-            entry = listed.get(user["email"].lower())
+            entry = listed.get(user.email.lower())
             if entry:
-                entry["invitation_name"] = user["invitation_name"]
+                entry.invitation_name = user.invitation_name
             elif len(results) < SEARCH_LIMIT:
                 results.append(user)
-        return Response(results)
+        return Response([_represent(result) for result in results])
 
+    @extend_schema(
+        parameters=[OpenApiParameter("group_id", str, OpenApiParameter.PATH)],
+        responses={
+            200: serializers.ContactSuggestionSerializer(many=True),
+            404: OpenApiResponse(description="The user sees no such group"),
+            422: OpenApiResponse(description="The group is too large to invite"),
+            503: OpenApiResponse(description="Contacts is not available"),
+        },
+    )
     @action(
         detail=False,
         methods=["get"],
@@ -211,9 +241,12 @@ class ContactViewSet(viewsets.ViewSet):
             request.user.email, [{"uid": f"{UID_PREFIX}{group_id}"}]
         )
         return Response(
-            [
-                _contact(member.kind, member.email, member.name)
-                for member in members
-                if member.email
-            ]
+            serializers.ContactSuggestionSerializer(
+                [
+                    ContactSuggestion(member.kind, member.email, member.name)
+                    for member in members
+                    if member.email
+                ],
+                many=True,
+            ).data
         )
