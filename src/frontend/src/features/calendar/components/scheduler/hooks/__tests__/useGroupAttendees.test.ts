@@ -110,7 +110,32 @@ describe("useGroupAttendees", () => {
     await act(async () => request.reject());
 
     expect(hook.current.groups.pending).toEqual([]);
-    expect(hook.current.groups.error).toBe("calendar.attendees.groupUnavailable");
+    expect(hook.current.groups.failed).toEqual([
+      { group, error: "calendar.attendees.groupUnavailable" },
+    ]);
+  });
+
+  it("keeps each failed group until it is dismissed or picked again", async () => {
+    const other: GroupSuggestion = { ...group, id: "g2", name: "Board" };
+    const first = deferMembers();
+    const second = deferMembers();
+    const hook = render();
+
+    act(() => hook.current.groups.add(group));
+    act(() => hook.current.groups.add(other));
+    await act(async () => first.reject());
+    await act(async () => second.resolve([member("a@example.com")]));
+
+    expect(hook.current.groups.failed.map((f) => f.group.id)).toEqual(["g1"]);
+
+    const retry = deferMembers();
+    act(() => hook.current.groups.add(group));
+    expect(hook.current.groups.failed).toEqual([]);
+    expect(hook.current.groups.pending).toEqual([group]);
+    await act(async () => retry.reject());
+
+    act(() => hook.current.groups.dismiss(group.id));
+    expect(hook.current.groups.failed).toEqual([]);
   });
 
   it("says when a group is too large", async () => {
@@ -121,7 +146,9 @@ describe("useGroupAttendees", () => {
     await act(async () => request.reject(new APIError(422, { members_count: 1200 })));
 
     expect(hook.current.attendees).toEqual([]);
-    expect(hook.current.groups.error).toBe("calendar.attendees.groupTooLarge");
+    expect(hook.current.groups.failed).toEqual([
+      { group, error: "calendar.attendees.groupTooLarge" },
+    ]);
   });
 
   it("keeps the names of the address book out of the invitation", async () => {

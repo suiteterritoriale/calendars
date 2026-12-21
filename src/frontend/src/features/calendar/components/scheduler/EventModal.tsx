@@ -433,7 +433,8 @@ export const EventModal = ({
                     !form.selectedCalendarUrl ||
                     hasInvalidDateRange ||
                     attendeesPendingInvalid ||
-                    groups.pending.length > 0
+                    groups.pending.length > 0 ||
+                    groups.failed.length > 0
                   }
                 >
                   {t("calendar.event.save")}
@@ -462,7 +463,8 @@ export const EventModal = ({
                     form.selectedCalendarUrl &&
                     !hasInvalidDateRange &&
                     !attendeesPendingInvalid &&
-                    groups.pending.length === 0;
+                    groups.pending.length === 0 &&
+                    groups.failed.length === 0;
                   if (canSave) handleSave();
                 }
               }}

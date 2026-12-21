@@ -15,7 +15,7 @@ import { AttendeeSuggestions } from "./AttendeeSuggestions";
 import { addPeople, filterSuggestions, isValidEmail, parseAttendeeList } from "./attendees-utils";
 import type { GroupAttendees } from "./hooks/useGroupAttendees";
 import { getBadgeType, getPartstatIcon } from "./partstatBadge";
-import { CircleCheck, Enter, XMark } from "@gouvfr-lasuite/ui-components/icons";
+import { CircleCheck, Enter, Retry, Warning, XMark } from "@gouvfr-lasuite/ui-components/icons";
 
 import type { IcsAttendee, IcsOrganizer } from "ts-ics";
 
@@ -210,7 +210,9 @@ export function AttendeesInput({
     [shouldShowDropdown, suggestions, highlightedIndex, selectSuggestion, addAttendees, inputValue],
   );
 
-  const shownError = error ?? (groups.error && t(groups.error));
+  const shownError =
+    error ??
+    (groups.failed.map(({ group, error: key }) => t(key, { name: group.name })).join(" ") || null);
 
   return (
     <div className="attendees-input" ref={containerRef}>
@@ -227,7 +229,6 @@ export function AttendeesInput({
             setShowSuggestions(true);
             setHighlightedIndex(-1);
             if (error) setError(null);
-            groups.clearError();
           }}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
@@ -279,6 +280,37 @@ export function AttendeesInput({
               className="attendees-input__pill-remove"
               onClick={() => groups.cancel(group.id)}
               aria-label={t("calendar.attendees.cancelGroup", { name: group.name })}
+            >
+              <XMark />
+            </button>
+          </Badge>
+        ))}
+        {groups.failed.map(({ group, error: key }) => (
+          <Badge
+            key={group.id}
+            type="danger"
+            className="attendees-input__pill"
+            title={t(key, { name: group.name })}
+          >
+            <Warning />
+            {group.name}
+            {key === "calendar.attendees.groupUnavailable" && (
+              <button
+                type="button"
+                className="attendees-input__pill-remove"
+                onClick={() => groups.add(group)}
+                aria-label={t("calendar.attendees.retryGroup", { name: group.name })}
+                title={t("calendar.attendees.retryGroup", { name: group.name })}
+              >
+                <Retry />
+              </button>
+            )}
+            <button
+              type="button"
+              className="attendees-input__pill-remove"
+              onClick={() => groups.dismiss(group.id)}
+              aria-label={t("calendar.attendees.dismissGroup", { name: group.name })}
+              title={t("calendar.attendees.dismissGroup", { name: group.name })}
             >
               <XMark />
             </button>
