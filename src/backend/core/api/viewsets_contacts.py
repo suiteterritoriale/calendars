@@ -29,9 +29,9 @@ from core.services.contacts.tasks import queue_invitation_report
 from . import permissions
 from .viewsets import UserListThrottleBurst, UserListThrottleSustained
 
-SEARCH_LIMIT = 25
+SEARCH_LIMIT = 15
 # Leaves room for the users of the organization.
-CONTACTS_SEARCH_LIMIT = 15
+CONTACTS_SEARCH_LIMIT = 10
 # Contacts refuses longer queries.
 MAX_QUERY_LENGTH = 200
 # A shorter query lists too many users of the organization.

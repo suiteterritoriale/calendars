@@ -240,7 +240,7 @@ def test_search_lists_the_organization_after_the_address_book(contacts):
     # account.
     assert response.json()[0]["full_name"] == "Jo Petit"
     assert response.json()[0]["invitation_name"] == "Johanna Petit"
-    assert contacts.calls[0].request.params["limit"] == "15"
+    assert contacts.calls[0].request.params["limit"] == "10"
 
 
 def test_search_keeps_a_user_with_the_address_of_a_group(contacts):
