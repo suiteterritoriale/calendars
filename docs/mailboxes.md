@@ -108,23 +108,8 @@ same user and calendar as a manual share, the sync takes over that
 share: it sets the access and the `is_sync_managed` flag.
 
 **Recurring background sync**: with `FEATURE_MESSAGES_INTEGRATION`,
-the worker sends `sync_all_mailbox_acls` every 15 minutes. It iterates
-users with an email and resyncs their mailbox shares. With `--enqueue`,
-the management command sends this task to the worker and exits.
-
-By default, each worker starts a scheduler process
-(`calendars/scheduler.py`). The schedulers try to get the
-`calendars:dramatiq-scheduler` Redis lock. The holder sends the periodic
-tasks and renews the lock every 5 seconds.
-
-When a scheduler gets the lock, it skips the runs of the past: the
-previous holder possibly sent them. While it holds the lock, the
-scheduler can send a task up to 5 minutes after its time. The worker can
-run the task later, when the queue is busy.
-
-The lock uses the broker Redis by default. Set
-`DRAMATIQ_CRONTAB_REDIS_URL` to use another Redis. Start a worker with
-`python worker.py --no-scheduler` to keep it out of the scheduling.
+the worker resyncs the mailbox shares of all users with an email every
+15 minutes.
 
 **Sync commands**:
 
