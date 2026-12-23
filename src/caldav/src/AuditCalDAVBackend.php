@@ -60,6 +60,10 @@ class AuditCalDAVBackend extends PDO
      * Accept only the read, read-write and no-access states. The other
      * states give the rights of the owner.
      *
+     * Lock the owner instance, so the sharing changes of a calendar run
+     * one after the other. Then check again that a sharee who sends the
+     * request still has the share right.
+     *
      * Write the shares and the levels in one transaction. A level must
      * agree with the access: "freebusy" with read, "admin" with
      * read-write. A CS:share request carries a level for each sharee (see
@@ -86,25 +90,59 @@ class AuditCalDAVBackend extends PDO
             }
         }
 
-        $stmt = $this->pdo->prepare(
-            'SELECT id, principaluri FROM ' . $this->calendarInstancesTableName
-            . ' WHERE calendarid = ? AND access = ?'
-        );
-        $stmt->execute([$calendarId[0], SharingPlugin::ACCESS_SHAREDOWNER]);
-        $owner = $stmt->fetch(\PDO::FETCH_ASSOC);
-        if ($owner) {
-            $this->refuseOwner($owner['principaluri'], $sharees);
-            $calendarId = [$calendarId[0], (int) $owner['id']];
-        }
-
         $this->pdo->beginTransaction();
         try {
+            $stmt = $this->pdo->prepare(
+                'SELECT ci.id, ci.principaluri, p.calendar_user_type'
+                . ' FROM ' . $this->calendarInstancesTableName . ' ci'
+                . ' LEFT JOIN principals p ON p.uri = ci.principaluri'
+                . ' WHERE ci.calendarid = ? AND ci.access = ?'
+                . ' FOR UPDATE OF ci'
+            );
+            $stmt->execute([$calendarId[0], SharingPlugin::ACCESS_SHAREDOWNER]);
+            $owner = $stmt->fetch(\PDO::FETCH_ASSOC);
+            if ($owner) {
+                $this->refuseOwner($owner['principaluri'], $sharees);
+                if ((int) $owner['id'] !== (int) $calendarId[1]) {
+                    $this->checkShareRight(
+                        (int) $calendarId[1],
+                        $owner['calendar_user_type'] === PrincipalBackend::TYPE_MAILBOX
+                    );
+                }
+                $calendarId = [$calendarId[0], (int) $owner['id']];
+            }
             parent::updateInvites($calendarId, $sharees);
             $this->updateShareLevels($calendarId[0], $sharees);
             $this->pdo->commit();
         } catch (\Throwable $e) {
             $this->pdo->rollBack();
             throw $e;
+        }
+    }
+
+    /**
+     * Refuse the request when the sharee instance lost its share right.
+     *
+     * The ACL check runs before the transaction, so a concurrent request
+     * can remove the right after the check. The owner row is locked, so
+     * this check sees the last committed state. A sharee keeps the share
+     * right with read-write access and the "admin" level. On a mailbox
+     * calendar, read-write access is enough.
+     */
+    private function checkShareRight(int $instanceId, bool $mailboxOwned): void
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT access, share_access_level FROM ' . $this->calendarInstancesTableName
+            . ' WHERE id = ?'
+        );
+        $stmt->execute([$instanceId]);
+        $instance = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        $allowed = $instance
+            && (int) $instance['access'] === SharingPlugin::ACCESS_READWRITE
+            && ($mailboxOwned || $instance['share_access_level'] === 'admin');
+        if (!$allowed) {
+            throw new Forbidden('You cannot share this calendar.');
         }
     }
 
