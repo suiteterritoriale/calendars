@@ -1,6 +1,11 @@
 import { APIError } from "@/features/api/APIError";
 
-import { getCalendarSaveErrorKey, getShareErrorKey, getShareeEmails } from "../utils";
+import {
+  getCalendarSaveErrorKey,
+  getShareErrorKey,
+  getShareeEmails,
+  mustCloseShareModal,
+} from "../utils";
 
 describe("getCalendarSaveErrorKey", () => {
   it("maps the mailbox role error code", () => {
@@ -89,5 +94,29 @@ describe("getShareeEmails", () => {
 
   it("keeps every email when the owner is unknown", () => {
     expect(getShareeEmails(users("alice@x.org"), undefined)).toEqual(["alice@x.org"]);
+  });
+});
+
+describe("mustCloseShareModal", () => {
+  it("closes when the user lost the access", () => {
+    expect(mustCloseShareModal({ status: 404 }, false)).toBe(true);
+    expect(mustCloseShareModal({ status: 403 }, true)).toBe(true);
+  });
+
+  it("stays open on a network error or a server error", () => {
+    expect(mustCloseShareModal({}, true)).toBe(false);
+    expect(mustCloseShareModal({ status: 500 }, true)).toBe(false);
+  });
+
+  it("closes when a sharee of a user calendar lost the share right", () => {
+    expect(mustCloseShareModal({ data: { canShare: false } }, true)).toBe(true);
+  });
+
+  it("stays open for the owner or a mailbox sharee without the share right", () => {
+    expect(mustCloseShareModal({ data: { canShare: false } }, false)).toBe(false);
+  });
+
+  it("stays open when the sharee keeps the share right", () => {
+    expect(mustCloseShareModal({ data: { canShare: true } }, true)).toBe(false);
   });
 });

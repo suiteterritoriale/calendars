@@ -299,12 +299,12 @@ export class CalDavService {
         depth: "0",
       });
       if (!result.success || !result.responses) {
-        throw new Error(result.error ?? `Calendar not found: ${result.status}`);
+        throw davFailure(result, "Calendar not found");
       }
 
       const rs = result.responses[0];
       if (!rs?.ok) {
-        throw new Error(`Calendar not found: ${rs?.status}`);
+        throw davFailure({ status: rs?.status }, "Calendar not found");
       }
 
       const calendar = this.parseCalendarPropfindResponse(calendarUrl, rs.props);
