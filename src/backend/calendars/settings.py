@@ -680,6 +680,11 @@ class Base(Configuration):
         },
     }
     DRAMATIQ_AUTODISCOVER_MODULES = ["tasks"]
+    # Redis of the scheduler lock, so that one worker schedules at a time.
+    # The default is the Redis of the broker.
+    DRAMATIQ_CRONTAB_REDIS_URL = values.Value(
+        None, environ_name="DRAMATIQ_CRONTAB_REDIS_URL", environ_prefix=None
+    )
 
     # Session
     SESSION_ENGINE = "django.contrib.sessions.backends.cache"
@@ -951,6 +956,14 @@ class Base(Configuration):
         Delegate to the module function to enable easier testing.
         """
         return get_release()
+
+    # pylint: disable=invalid-name
+    @property
+    def SCHEDULER_REDIS_URL(self) -> str | None:
+        """Redis URL of the scheduler lock."""
+        return self.DRAMATIQ_CRONTAB_REDIS_URL or self.DRAMATIQ_BROKER["OPTIONS"].get(
+            "url"
+        )
 
     # pylint: disable=invalid-name
     @property

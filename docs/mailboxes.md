@@ -107,10 +107,9 @@ without the `is_sync_managed` flag). When a Messages share targets the
 same user and calendar as a manual share, the sync takes over that
 share: it sets the access and the `is_sync_managed` flag.
 
-**Recurring background sync**: schedule `sync_all_mailbox_acls` via cron
-(or call the management command periodically). It iterates users with
-an email and resyncs their mailbox shares. With `--enqueue`, the
-management command sends this task to the worker and exits.
+**Recurring background sync**: with `FEATURE_MESSAGES_INTEGRATION`,
+the worker resyncs the mailbox shares of all users with an email every
+15 minutes.
 
 **Sync commands**:
 

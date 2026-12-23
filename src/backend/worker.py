@@ -9,12 +9,13 @@ Usage:
     python worker.py --exclude=sync           # Process all except sync
     python worker.py --concurrency=4          # Set worker concurrency
     python worker.py -v 2                     # Verbose logging
+    python worker.py --no-scheduler           # Do not run the scheduler
 
-Queue priority order (highest to lowest):
-    1. default  - General / high-priority tasks
-    2. import   - File import processing
-    3. sync     - Background sync tasks
-    4. contacts - Reports of the invitations to La Suite Contacts
+Queues (their order does not set a priority):
+    default  - General tasks
+    import   - File import processing
+    sync     - Background sync tasks
+    contacts - Reports of the invitations to La Suite Contacts
 """
 
 import argparse
@@ -44,7 +45,10 @@ import django  # pylint: disable=wrong-import-position
 
 django.setup()
 
-# Queue definitions in priority order
+# Periodic task scheduler, forked by dramatiq. The schedulers use a
+# Redis lock to avoid duplicate sends.
+SCHEDULER = "calendars.scheduler:run_scheduler"
+
 ALL_QUEUES = ["default", "import", "sync", "contacts"]
 DEFAULT_QUEUES = ALL_QUEUES
 
@@ -134,7 +138,40 @@ def parse_args():
         default=1,
         help="Verbosity level (0=minimal, 1=normal, 2=verbose). Default: 1",
     )
+    parser.add_argument(
+        "--no-scheduler",
+        dest="scheduler",
+        action="store_false",
+        help="Do not run the periodic task scheduler.",
+    )
     return parser.parse_args()
+
+
+def build_argv(
+    args: argparse.Namespace, queues: list[str], tasks_modules: list[str]
+) -> list[str]:
+    """Return the dramatiq CLI arguments of a worker."""
+    dramatiq_args = [
+        "dramatiq",
+        "--path",
+        ".",
+        "--processes",
+        str(args.concurrency or 4),
+        "--threads",
+        "1",
+        "--worker-shutdown-timeout",
+        "600000",
+    ]
+
+    if args.scheduler:
+        dramatiq_args.extend(["--fork-function", SCHEDULER])
+
+    if args.verbosity > 1:
+        dramatiq_args.append("-v")
+
+    dramatiq_args.extend(tasks_modules)
+    dramatiq_args.extend(["--queues", *queues])
+    return dramatiq_args
 
 
 def main():
@@ -169,35 +206,15 @@ def main():
         sys.stderr.write("Error: No queues to process after exclusions.\n")
         sys.exit(1)
 
-    # Discover task modules
-    tasks_modules = discover_tasks_modules()
-
     # Build dramatiq CLI arguments and call main() directly.
     # This avoids rundramatiq's os.execvp which replaces the process and
     # discards our multiprocessing.set_start_method("fork") workaround.
-    dramatiq_args = [
-        "dramatiq",
-        "--path",
-        ".",
-        "--processes",
-        str(args.concurrency or 4),
-        "--threads",
-        "1",
-        "--worker-shutdown-timeout",
-        "600000",
-    ]
-
-    if args.verbosity > 1:
-        dramatiq_args.append("-v")
-
-    dramatiq_args.extend(tasks_modules)
-    dramatiq_args.extend(["--queues", *queues])
+    sys.argv = build_argv(args, queues, discover_tasks_modules())
 
     logger.info("Starting worker with queues: %s", ", ".join(queues))
 
     import dramatiq.cli  # noqa: PLC0415  # pylint: disable=wrong-import-position
 
-    sys.argv = dramatiq_args
     dramatiq.cli.main()
 
 

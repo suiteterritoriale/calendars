@@ -17,6 +17,8 @@ from core.services.calendar_invitation_service import (
 from core.services.import_service import ICSImportService
 from core.task_utils import register_task, set_task_progress
 
+from calendars.scheduler import cron
+
 logger = logging.getLogger(__name__)
 
 
@@ -149,8 +151,12 @@ def send_invitation_task(  # noqa: PLR0913  # pylint: disable=too-many-arguments
 def sync_all_mailbox_acls():
     """Sync Messages mailbox ACLs for all users.
 
-    Scheduled externally (cron). Iterates all users with an email and
-    syncs their mailbox shares via the Messages API.
+    With the Messages integration, the worker scheduler sends it every
+    15 minutes. Iterates all users with an email and syncs their mailbox
+    shares via the Messages API.
+
+    Raises MessagesServiceError when the Messages configuration is not
+    complete, and RuntimeError when the sync fails for all users.
     """
     if not settings.FEATURE_MESSAGES_INTEGRATION:
         logger.info("sync_all_mailbox_acls: Messages integration disabled, skipping")
@@ -158,26 +164,17 @@ def sync_all_mailbox_acls():
 
     from django.contrib.auth import get_user_model  # noqa: PLC0415
 
-    from core.services.messages_service import MessagesServiceError  # noqa: PLC0415
     from core.services.setup_service import SetupService  # noqa: PLC0415
 
     User = get_user_model()  # pylint: disable=invalid-name
 
-    # Eagerly probe ``service.messages`` so a missing Messages
-    # configuration fails fast with a single error log instead of
-    # silently exploding once per user inside the loop below. We can't
-    # do this from ``SetupService.__init__`` itself: ``SetupService``
-    # is also used for standalone (non-mailbox) calendar creation,
-    # which legitimately runs without Messages settings configured.
-    try:
-        service = SetupService()
-        _ = service.messages
-    except MessagesServiceError as exc:
-        logger.error("sync_all_mailbox_acls: cannot init service: %s", exc)
-        return
+    # Check the Messages configuration one time, before the loop on the users.
+    # SetupService does not check it: some of its operations do not use Messages.
+    service = SetupService()
+    _ = service.messages
 
     # Future: sync based on mailboxes instead of users for efficiency.
-    total = 0
+    synced = 0
     errors = 0
     # A user without an email cannot have mailbox access.
     users = (
@@ -188,7 +185,7 @@ def sync_all_mailbox_acls():
     for user in users.iterator():
         try:
             service.sync_user_mailboxes(user)
-            total += 1
+            synced += 1
         except Exception:  # pylint: disable=broad-exception-caught
             logger.exception("sync_all_mailbox_acls: failed for user %s", user.pk)
             errors += 1
@@ -196,9 +193,16 @@ def sync_all_mailbox_acls():
     logger.log(
         logging.WARNING if errors else logging.INFO,
         "sync_all_mailbox_acls: synced %d users, %d errors",
-        total,
+        synced,
         errors,
     )
+    # The log shows a partial failure. The task fails only when all syncs fail.
+    if errors and not synced:
+        raise RuntimeError("The mailbox sync failed for all users.")
+
+
+if settings.FEATURE_MESSAGES_INTEGRATION:
+    cron("*/15 * * * *")(sync_all_mailbox_acls)
 
 
 # A failed sync is not retried. The next scheduled sync of all users

@@ -25,6 +25,7 @@ license = { file = "LICENSE" }
 readme = "README.md"
 requires-python = "~=3.14.10"
 dependencies = [
+    "apscheduler==3.11.3",
     "Brotli==1.2.1",
     "dj-database-url==3.0.1",
     "caldav==2.2.3",
