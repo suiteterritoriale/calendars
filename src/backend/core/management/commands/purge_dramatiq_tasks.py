@@ -1,7 +1,8 @@
-"""Management command purging the task history of the Django admin.
+"""Delete the dramatiq task history of the Django admin by creation date.
 
-Deletes the ``django_dramatiq`` task rows created more than ``--days`` days
-ago (default 30).
+By default, delete the rows created 30 days ago or before, for all statuses.
+A later update of a row does not change its age. ``--days 0`` deletes all the
+rows. The purge does not cancel a task that is in the queue or that runs.
 """
 
 from argparse import ArgumentParser
@@ -15,17 +16,17 @@ SECONDS_PER_DAY = 24 * 60 * 60
 
 
 class Command(BaseCommand):
-    """Delete old django_dramatiq task rows."""
+    """Purge the task history."""
 
-    help = "Delete the django_dramatiq task rows older than --days days."
+    help = "Delete the task history by creation date. This does not cancel a task."
 
     def add_arguments(self, parser: ArgumentParser) -> None:
-        """Add the age option."""
+        """Add the options."""
         parser.add_argument(
             "--days",
             type=int,
             default=30,
-            help="Delete the rows created more than this number of days ago.",
+            help="Minimum age in days of the rows to delete. 0 deletes all rows.",
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
@@ -35,5 +36,5 @@ class Command(BaseCommand):
             raise CommandError("--days must be 0 or more.")
         Task.tasks.delete_old_tasks(days * SECONDS_PER_DAY)
         self.stdout.write(
-            self.style.SUCCESS(f"Purged the tasks older than {days} day(s).")
+            self.style.SUCCESS(f"Purged the task history, minimum age {days} day(s).")
         )
