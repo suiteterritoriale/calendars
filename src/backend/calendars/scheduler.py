@@ -1,19 +1,19 @@
-"""Periodic task scheduler in a dramatiq fork process.
+"""Scheduler of the periodic dramatiq tasks.
 
-By default, each worker starts a scheduler. The schedulers try to get one
-Redis lock. The holder sends the tasks that ``@cron`` declares.
+By default, each start of ``worker.py`` starts one scheduler process, for any
+number of worker processes. The schedulers try to get one Redis lock to avoid
+duplicate sends.
 
 dramatiq does not restart the scheduler process when it stops. Thus the
-scheduler tries again after a Redis error, until the process gets a signal.
+scheduler tries to get the lock again after a Redis error.
 """
 
-import functools
 import logging
 import time
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import datetime
-from typing import Any, NoReturn
+from typing import NoReturn
 
 from django.conf import settings
 from django.utils import timezone
@@ -53,20 +53,20 @@ _JOBS: dict[str, tuple[CronTrigger, dramatiq.Actor]] = {}
 
 
 def cron(schedule: str) -> Callable[[dramatiq.Actor], dramatiq.Actor]:
-    """Send the actor at each time of ``schedule``, a five-field crontab.
+    """Register the schedule of an actor, as a five-field crontab.
 
     An actor can have one schedule only. The day of week must be a name, such
     as ``Mon``, or ``*``: APScheduler reads ``0`` as Monday, but crontab reads
-    it as Sunday. The actor sends a Sentry cron check-in each time it runs.
+    it as Sunday.
+
+    Each run of the actor sends a Sentry cron check-in, also when the scheduler
+    did not send it.
     """
-    fields = schedule.split()
-    if len(fields) != 5:
-        raise ValueError(f"Expected a five-field crontab: {schedule!r}")
-    if any(char.isdigit() for char in fields[-1]):
-        raise ValueError(f"Use a day name in the day of week: {schedule!r}")
     trigger = CronTrigger.from_crontab(
         schedule, timezone=timezone.get_default_timezone()
     )
+    if any(char.isdigit() for char in schedule.split()[-1]):
+        raise ValueError(f"Use a day name in the day of week: {schedule!r}")
 
     def register(actor: dramatiq.Actor) -> dramatiq.Actor:
         if actor.actor_name in _JOBS:
@@ -105,22 +105,17 @@ class _Lease:
         return time.monotonic() < self._deadline
 
 
-def _skip_unless_held(func: Callable[..., Any], lease: _Lease) -> Callable[..., Any]:
-    """Wrap ``func`` so that it skips a run when ``lease`` has ended.
+def _send(actor: dramatiq.Actor, lease: _Lease | None) -> None:
+    """Send the actor, unless the lease has ended.
 
-    The check occurs before the run. The lease can end while ``func`` runs.
-    A Redis call can hang until the lock expires. Another worker then takes the
-    lock, but the scheduler thread of this worker continues to run the jobs.
+    A renewal of the lock can block while APScheduler continues to start the
+    jobs. Thus each send checks the lease first. A send that is in progress can
+    continue after the end of the lease.
     """
-
-    @functools.wraps(func)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        if not lease.held:
-            logger.warning("The scheduler lease expired: skip this run.")
-            return None
-        return func(*args, **kwargs)
-
-    return wrapper
+    if lease is not None and not lease.held:
+        logger.warning("The scheduler lease expired: skip %s.", actor.actor_name)
+        return
+    actor.send()
 
 
 def _build_scheduler(lease: _Lease | None = None) -> BackgroundScheduler:
@@ -131,7 +126,8 @@ def _build_scheduler(lease: _Lease | None = None) -> BackgroundScheduler:
     sched = BackgroundScheduler(timezone=timezone.get_default_timezone())
     for trigger, actor in _JOBS.values():
         sched.add_job(
-            _skip_unless_held(actor.send, lease) if lease else actor.send,
+            _send,
+            args=(actor, lease),
             trigger=trigger,
             id=actor.actor_name,
             name=actor.actor_name,
@@ -195,7 +191,11 @@ def _resume(sched: BackgroundScheduler) -> None:
 def _hold(
     lock: Lock, sched: BackgroundScheduler, lease: _Lease, refresh: float
 ) -> None:
-    """Run the scheduler and renew the lock, until this worker loses the lock."""
+    """Run the scheduler while this worker can renew the lock.
+
+    It stops when another worker has the lock. It also stops after a Redis
+    error, because it cannot know who has the lock.
+    """
     logger.info("This worker holds the scheduler lock.")
     try:
         _resume(sched)
@@ -209,8 +209,6 @@ def _hold(
         # example after its TTL expired during a Redis outage.
         logger.warning("This worker lost the scheduler lock.")
     except RedisError:
-        # The worker cannot know if it still holds the lock: it stops
-        # scheduling to be safe.
         logger.exception("Cannot reach Redis to extend the scheduler lock.")
     finally:
         lease.end()

@@ -11,11 +11,11 @@ Usage:
     python worker.py -v 2                     # Verbose logging
     python worker.py --no-scheduler           # Do not run the scheduler
 
-Queue priority order (highest to lowest):
-    1. default  - General / high-priority tasks
-    2. import   - File import processing
-    3. sync     - Background sync tasks
-    4. contacts - Reports of the invitations to La Suite Contacts
+Queues (their order does not set a priority):
+    default  - General tasks
+    import   - File import processing
+    sync     - Background sync tasks
+    contacts - Reports of the invitations to La Suite Contacts
 """
 
 import argparse
@@ -45,11 +45,10 @@ import django  # pylint: disable=wrong-import-position
 
 django.setup()
 
-# Periodic task scheduler, forked by dramatiq. A Redis lock makes sure that
-# only one worker sends the periodic tasks.
+# Periodic task scheduler, forked by dramatiq. The schedulers use a
+# Redis lock to avoid duplicate sends.
 SCHEDULER = "calendars.scheduler:run_scheduler"
 
-# Queue definitions in priority order
 ALL_QUEUES = ["default", "import", "sync", "contacts"]
 DEFAULT_QUEUES = ALL_QUEUES
 

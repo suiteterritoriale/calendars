@@ -168,17 +168,13 @@ def sync_all_mailbox_acls():
 
     User = get_user_model()  # pylint: disable=invalid-name
 
-    # Eagerly probe ``service.messages`` so a missing Messages
-    # configuration fails fast with a single error instead of
-    # silently exploding once per user inside the loop below. We can't
-    # do this from ``SetupService.__init__`` itself: ``SetupService``
-    # is also used for standalone (non-mailbox) calendar creation,
-    # which legitimately runs without Messages settings configured.
+    # Check the Messages configuration one time, before the loop on the users.
+    # SetupService does not check it: some of its operations do not use Messages.
     service = SetupService()
     _ = service.messages
 
     # Future: sync based on mailboxes instead of users for efficiency.
-    total = 0
+    synced = 0
     errors = 0
     # A user without an email cannot have mailbox access.
     users = (
@@ -189,7 +185,7 @@ def sync_all_mailbox_acls():
     for user in users.iterator():
         try:
             service.sync_user_mailboxes(user)
-            total += 1
+            synced += 1
         except Exception:  # pylint: disable=broad-exception-caught
             logger.exception("sync_all_mailbox_acls: failed for user %s", user.pk)
             errors += 1
@@ -197,11 +193,11 @@ def sync_all_mailbox_acls():
     logger.log(
         logging.WARNING if errors else logging.INFO,
         "sync_all_mailbox_acls: synced %d users, %d errors",
-        total,
+        synced,
         errors,
     )
-    # One user that always fails must not make each run a failure.
-    if errors and not total:
+    # The log shows a partial failure. The task fails only when all syncs fail.
+    if errors and not synced:
         raise RuntimeError("The mailbox sync failed for all users.")
 
 

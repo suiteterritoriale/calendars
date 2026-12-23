@@ -149,10 +149,13 @@ def test_no_task_is_sent_after_the_lease_expires() -> None:
     ttl = 0.3
     sent = []
     lease = scheduler._Lease(ttl)
+    actor = mock.Mock(actor_name="task")
+    actor.send.side_effect = lambda: sent.append(time.monotonic())
     sched = BackgroundScheduler()
     sched.add_job(
-        scheduler._skip_unless_held(lambda: sent.append(time.monotonic()), lease),
-        IntervalTrigger(seconds=0.02),
+        scheduler._send,
+        args=(actor, lease),
+        trigger=IntervalTrigger(seconds=0.02),
     )
     sched.start(paused=True)
     try:
