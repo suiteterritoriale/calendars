@@ -62,6 +62,21 @@ export const getShareErrorKey = ({ error, status }: ShareErrorResult, fallbackKe
 };
 
 /**
+ * Tell if the share modal must close after a refresh of the calendar.
+ *
+ * A 403 or 404 status means that the user lost the access. A sharee of
+ * a user calendar also loses the modal with the share right. A network
+ * error or a server error does not close the modal.
+ */
+export const mustCloseShareModal = (
+  result: { status?: number; data?: { canShare?: boolean } },
+  shareeOfUserCalendar: boolean,
+): boolean => {
+  if (result.status === 403 || result.status === 404) return true;
+  return shareeOfUserCalendar && result.data?.canShare === false;
+};
+
+/**
  * Returns the emails to share with: each person once (case-insensitive),
  * without the owner. The server fails with an unclear error when a sharee
  * is the owner, and a duplicate recipient can cause an insert failure.

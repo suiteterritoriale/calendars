@@ -7,6 +7,8 @@
  * instances whose owner is a MAILBOX principal. This grants {DAV:}share
  * privilege to read-write sharees of mailbox calendars, allowing them
  * to manage read-only shares via standard CS:share without proxy hacks.
+ * An "admin" sharee of a user calendar gets a ReshareableCalendar, so
+ * this sharee can also manage the shares.
  */
 
 namespace Calendars\SabreDav;
@@ -24,6 +26,9 @@ class CustomCalendarHome extends CalendarHome
 
     /** @var array<int,bool> Per-instance cache: calendarId → isMailboxOwned */
     private $mailboxOwnedCache = [];
+
+    /** @var array<int,true>|null Instance ids of the "admin" shares of this home */
+    private $adminInstanceIds = null;
 
     /** @var string|null Path of this home when getChildren() leaves out hidden calendars */
     private $hiddenFilterPath = null;
@@ -127,6 +132,7 @@ class CustomCalendarHome extends CalendarHome
      *    isolation is enforced by ResourceAutoSchedulePlugin's
      *    cross-org guard).
      *  - Mailbox-owned shared instance → MailboxSharedCalendar
+     *  - "admin" shared instance → ReshareableCalendar
      *  - Otherwise → SharedCalendar
      */
     private function wrapCalendar(array $calendar)
@@ -154,7 +160,43 @@ class CustomCalendarHome extends CalendarHome
             return new MailboxSharedCalendar($this->caldavBackend, $calendar);
         }
 
+        if ($isShared && $this->isAdminInstance($calendar)) {
+            return new ReshareableCalendar($this->caldavBackend, $calendar);
+        }
+
         return new SharedCalendar($this->caldavBackend, $calendar);
+    }
+
+    /**
+     * Tell if the instance is an "admin" share of this home.
+     *
+     * One query loads all the "admin" instances of the home. On a DB
+     * error, no instance is "admin", so no sharee gets the share privilege.
+     */
+    private function isAdminInstance(array $calendarInfo): bool
+    {
+        if (!$this->pdo) {
+            return false;
+        }
+
+        if ($this->adminInstanceIds === null) {
+            $this->adminInstanceIds = [];
+            try {
+                $stmt = $this->pdo->prepare(
+                    'SELECT id FROM calendarinstances '
+                    . "WHERE principaluri = ? AND share_access_level = 'admin'"
+                );
+                $stmt->execute([$this->principalInfo['uri']]);
+                foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN, 0) as $id) {
+                    $this->adminInstanceIds[(int) $id] = true;
+                }
+            } catch (\Exception $e) {
+                error_log("[CustomCalendarHome] admin lookup DB error: " . $e->getMessage());
+            }
+        }
+
+        $instanceId = is_array($calendarInfo['id']) ? ($calendarInfo['id'][1] ?? null) : null;
+        return $instanceId !== null && isset($this->adminInstanceIds[(int) $instanceId]);
     }
 
     /**

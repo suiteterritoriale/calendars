@@ -12,7 +12,8 @@ import { useMailboxContext } from "@/features/mailbox/MailboxContext";
 import { addToast, ToasterItem } from "../../../ui/components/toaster/Toaster";
 import { fetchAPI } from "@/features/api/fetchApi";
 import { Info } from "@gouvfr-lasuite/ui-components/icons";
-import { getShareErrorKey, getShareeEmails } from "./utils";
+import { getShareErrorKey, getShareeEmails, mustCloseShareModal } from "./utils";
+import { isCalendarOwner } from "../../utils/calendar-ownership";
 
 import type {
   CalDavCalendar,
@@ -82,7 +83,10 @@ export const CalendarShareModal = ({ isOpen, calendar, onClose }: CalendarShareM
   }, [mailboxData]);
 
   const isMailboxAdmin = mailboxData?.role === "admin";
-  const ownerEmail = isMailbox ? mailboxEmail : user?.email;
+  // An "admin" sharee of a user calendar also opens this modal. Then
+  // the owner is not the current user.
+  const isSharee = calendar ? !isCalendarOwner(calendar) : false;
+  const ownerEmail = isMailbox ? mailboxEmail : isSharee ? calendar?.ownerEmail : user?.email;
 
   // Seed/reset the share list when the modal opens or the calendar
   // changes. The initial sharees come from ``calendar.sharees`` —
@@ -98,17 +102,32 @@ export const CalendarShareModal = ({ isOpen, calendar, onClose }: CalendarShareM
     }
   }, [isOpen, calendar]);
 
+  // The URL of the calendar that the modal shows, or null when the modal
+  // is closed. A refresh that ends after a change of this value is stale.
+  const shownUrl = useRef<string | null>(null);
+  useEffect(() => {
+    shownUrl.current = isOpen && calendar ? calendar.url : null;
+  }, [isOpen, calendar]);
+
   // After a mutation, refresh the sharees of the modal and the calendar
   // list. ``CS:invite`` comes with the standard calendar fetch. The
   // delete dialog reads the sharees from the calendar list.
+  // The modal closes when an admin sharee loses its access or its share
+  // right, because the server then refuses all changes.
   const refreshSharees = useCallback(async () => {
     if (!calendar) return;
     const result = await caldavService.fetchCalendar(calendar.url);
-    if (result.success && result.data) {
+    void refreshCalendars();
+    if (shownUrl.current !== calendar.url) return;
+
+    if (mustCloseShareModal(result, isSharee && !isMailbox)) {
+      onClose();
+      return;
+    }
+    if (result.data) {
       setRawSharees(result.data.sharees ?? []);
     }
-    void refreshCalendars();
-  }, [calendar, caldavService, refreshCalendars]);
+  }, [calendar, caldavService, refreshCalendars, onClose, isSharee, isMailbox]);
 
   // Project the raw sharee list into the ShareModal's expected shape,
   // injecting the owner row at the top for non-mailbox calendars and
@@ -131,19 +150,19 @@ export const CalendarShareModal = ({ isOpen, calendar, onClose }: CalendarShareM
           },
         } as ShareAccess;
       });
-    if (isMailbox || !user) return shareeAccesses;
+    if (isMailbox || !ownerEmail) return shareeAccesses;
     const ownerAccess: ShareAccess = {
       id: "owner",
       role: "owner",
       can_delete: false,
       user: {
-        id: user.id,
-        full_name: user.email,
-        email: user.email,
+        id: ownerEmail,
+        full_name: ownerEmail,
+        email: ownerEmail,
       },
     };
     return [ownerAccess, ...shareeAccesses];
-  }, [rawSharees, isMailbox, mailboxUsers, user]);
+  }, [rawSharees, isMailbox, mailboxUsers, ownerEmail]);
 
   const searchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -303,15 +322,16 @@ export const CalendarShareModal = ({ isOpen, calendar, onClose }: CalendarShareM
           ? access.id
           : `mailto:${access.user.email}`;
         const result = await caldavService.unshareCalendar(calendar.url, shareeHref);
-        if (result.success) {
-          await refreshSharees();
-        } else {
+        if (!result.success) {
           addToast(
             <ToasterItem type="error">
               {t(getShareErrorKey(result, "calendar.shareCalendar.errorRemove"))}
             </ToasterItem>,
           );
         }
+        // Refresh after both outcomes: the user can lose the share right
+        // while the modal is open.
+        await refreshSharees();
       } catch {
         addToast(<ToasterItem type="error">{t("calendar.shareCalendar.errorRemove")}</ToasterItem>);
       } finally {
