@@ -18,6 +18,7 @@ from dramatiq.brokers.stub import StubBroker
 from dramatiq.middleware import TimeLimit
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
+import core.tasks  # pylint: disable=unused-import
 from core.task_utils import AdminMiddleware
 
 from calendars import scheduler
@@ -70,6 +71,14 @@ def test_mailbox_sync_schedule(enabled: bool) -> None:
     line = f"sync_all_mailbox_acls UTC {trigger}"
     assert (line in result.stdout.splitlines()) is enabled
     assert ("sync_all_mailbox_acls" in result.stdout) is enabled
+
+
+def test_purge_schedule() -> None:
+    """The purge of the task history runs each day at 04:00, in UTC."""
+    trigger, _ = scheduler._JOBS["purge_dramatiq_tasks_task"]
+
+    assert str(trigger.timezone) == "UTC"
+    assert str(trigger) == str(CronTrigger.from_crontab("0 4 * * *"))
 
 
 @pytest.mark.parametrize(
