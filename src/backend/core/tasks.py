@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 
 from django.conf import settings
+from django.core.management import call_command
 
 from dramatiq.middleware import CurrentMessage
 
@@ -213,3 +214,10 @@ def sync_mailbox_task(mailbox_email):
     from core.services.setup_service import SetupService  # noqa: PLC0415
 
     SetupService().sync_mailbox(mailbox_email)
+
+
+@cron("0 4 * * *")
+@register_task(queue="default", store_results=False)
+def purge_dramatiq_tasks_task() -> None:
+    """Delete the old task history of the Django admin."""
+    call_command("purge_dramatiq_tasks")
