@@ -105,17 +105,14 @@ export const CalendarShareModal = ({ isOpen, calendar, onClose }: CalendarShareM
   // After a mutation, refresh the sharees of the modal and the calendar
   // list. ``CS:invite`` comes with the standard calendar fetch. The
   // delete dialog reads the sharees from the calendar list.
-  // An admin sharee can remove its own access or its share right. Then
-  // the modal closes, because the server refuses all other changes.
+  // The modal closes when an admin sharee loses its access or its share
+  // right, because the server then refuses all changes.
   const refreshSharees = useCallback(async () => {
     if (!calendar) return;
     const result = await caldavService.fetchCalendar(calendar.url);
     void refreshCalendars();
-    if (!result.success || !result.data) {
-      onClose();
-      return;
-    }
-    if (isSharee && !isMailbox && !result.data.canShare) {
+    const lostShareRight = isSharee && !isMailbox && !result.data?.canShare;
+    if (!result.success || !result.data || lostShareRight) {
       onClose();
       return;
     }

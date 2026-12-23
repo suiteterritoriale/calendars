@@ -67,7 +67,6 @@ class AuditCalDAVBackend extends PDO
      * access keeps "freebusy", the most restricted level, and a
      * read-write access removes the level.
      *
-     * @param mixed $calendarId
      * @param \Sabre\DAV\Xml\Element\Sharee[] $sharees
      */
     public function updateInvites($calendarId, array $sharees)

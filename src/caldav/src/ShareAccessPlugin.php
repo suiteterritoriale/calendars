@@ -89,8 +89,8 @@ class ShareAccessPlugin extends ServerPlugin
     public function initialize(Server $server)
     {
         $this->server = $server;
-        // CalDAV\SharingPlugin registers its own parser first. This one
-        // also reads LS:share-access.
+        // Replace the CS:share parser of CalDAV\SharingPlugin, so this
+        // plugin must load after it.
         $server->xml->elementMap['{http://calendarserver.org/ns/}share'] = ShareRequest::class;
         $server->on('propFind', [$this, 'propFindShareAccess'], 200);
         $server->on('propFind', [$this, 'propFindShareAccessMap'], 200);
