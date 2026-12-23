@@ -30,6 +30,7 @@ from django.utils import timezone
 import icalendar
 
 from core.models import User
+from core.services.contacts.tasks import queue_invitation_report
 from core.services.translation_service import TranslationService
 
 logger = logging.getLogger(__name__)
@@ -475,6 +476,7 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
         org_id: str = "",
         is_new_attendee: bool = False,
         email_date: Optional[datetime] = None,
+        user_email: str = "",
     ) -> bool:
         """
         Send a calendar invitation email.
@@ -491,6 +493,10 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
                 an update
             email_date: The Date header of the email. If None, it is the
                 time of the send
+            user_email: The email of the user who made the change. It can
+                differ from the sender for a shared calendar or a mailbox.
+                If it is empty, Calendars does not report the invitation to
+                Contacts
 
         Returns:
             True if email was sent successfully, False otherwise
@@ -570,7 +576,7 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
                         event.uid,
                     )
                     return False
-                return self._send_via_messages(
+                sent = self._send_via_messages(
                     mailbox_email=sender,
                     to_email=recipient,
                     subject=subject,
@@ -581,18 +587,22 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
                     event_uid=event.uid,
                     email_date=email_date,
                 )
-
-            return self._send_email(
-                from_email=sender,
-                to_email=recipient,
-                subject=subject,
-                text_body=text_body,
-                html_body=html_body,
-                ics_content=ics_content,
-                ics_method=method,
-                event_uid=event.uid,
-                email_date=email_date,
-            )
+            else:
+                sent = self._send_email(
+                    from_email=sender,
+                    to_email=recipient,
+                    subject=subject,
+                    text_body=text_body,
+                    html_body=html_body,
+                    ics_content=ics_content,
+                    ics_method=method,
+                    event_uid=event.uid,
+                    email_date=email_date,
+                )
+            # Only the first invitation to an attendee counts.
+            if sent and user_email and method == self.METHOD_REQUEST and not is_update:
+                queue_invitation_report(user_email, [{"email": recipient}])
+            return sent
 
         except InvitationNotSentError:
             raise

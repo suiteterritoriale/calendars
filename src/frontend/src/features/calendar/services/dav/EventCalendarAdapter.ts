@@ -31,6 +31,7 @@ import type {
 import { DEFAULT_EVENT_COLOR } from "@/features/calendar/constants";
 import type { CalDavCalendar, CalDavEvent } from "./types/caldav-service";
 import { TimezoneConverter, type DateComponents } from "./helpers/timezone";
+import { hidesAttendees, meetingHidesAttendees, withHiddenAttendees } from "./helpers/ics";
 import type {
   EventCalendarEvent,
   EventCalendarEventInput,
@@ -137,6 +138,8 @@ export type CalDavExtendedProps = {
   organizer?: ExtendedOrganizer;
   /** Event attendees */
   attendees?: ExtendedAttendee[];
+  /** The guests do not see the guest list */
+  hideAttendees?: boolean;
   /** Event categories/tags */
   categories?: string[];
   /** Event priority (1-9, 1 highest) */
@@ -186,6 +189,9 @@ export class EventCalendarAdapter {
 
     for (const caldavEvent of caldavEvents) {
       const icsEvents = caldavEvent.data.events ?? [];
+      // The guest list setting of the meeting comes from all its stored VEVENTs.
+      // The expanded events of a window can miss the master or an override.
+      const stored = opts.storedEvents?.get(caldavEvent.url) ?? icsEvents;
 
       // Build a map of source events (with recurrenceRule) by UID
       const sourceEventRules = new Map<string, IcsRecurrenceRule>();
@@ -222,7 +228,10 @@ export class EventCalendarAdapter {
         }
 
         // If this is a recurring instance without recurrenceRule, copy it from source
-        const enrichedEvent = { ...icsEvent };
+        const enrichedEvent = withHiddenAttendees(
+          icsEvent,
+          meetingHidesAttendees(stored, icsEvent.uid),
+        );
         if (icsEvent.recurrenceId && !icsEvent.recurrenceRule) {
           const sourceRule = sourceEventRules.get(icsEvent.uid);
           if (sourceRule) {
@@ -313,6 +322,7 @@ export class EventCalendarAdapter {
           cutype: att.cutype,
         })),
       ),
+      hideAttendees: hidesAttendees(icsEvent) || undefined,
       categories: icsEvent.categories,
       priority: icsEvent.priority != null ? Number(icsEvent.priority) : undefined,
       // SECURITY: scheme-allowlist the ICS URL property at the data boundary
@@ -524,6 +534,7 @@ export class EventCalendarAdapter {
       );
     }
 
+    if (extProps.hideAttendees) return withHiddenAttendees(icsEvent, true);
     return icsEvent;
   }
 

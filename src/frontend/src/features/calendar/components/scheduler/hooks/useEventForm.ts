@@ -18,6 +18,7 @@ import type {
   IcsOrganizer,
 } from "ts-ics";
 import type { EventCalendarAdapter } from "../../../services/dav/EventCalendarAdapter";
+import { hidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
 import type { AttachmentMeta, EventFormSectionId } from "../types";
 
@@ -58,6 +59,7 @@ export const useEventForm = ({
   const [status, setStatus] = useState<IcsEventStatusType>("CONFIRMED");
   const [visibility, setVisibility] = useState<IcsClassType>("PUBLIC");
   const [availability, setAvailability] = useState<IcsTimeTransparentType>("OPAQUE");
+  const [hideAttendees, setHideAttendees] = useState(false);
   const [expandedSections, setExpandedSections] = useState<Set<EventFormSectionId>>(new Set());
 
   // Reset form when event changes
@@ -67,6 +69,7 @@ export const useEventForm = ({
     setStatus(event?.status || "CONFIRMED");
     setVisibility(event?.class || "PUBLIC");
     setAvailability(event?.timeTransparent || "OPAQUE");
+    setHideAttendees(hidesAttendees(event));
 
     // Clean and deduplicate description / location / url for display
     const cleaned = cleanEventForDisplay({
@@ -165,35 +168,47 @@ export const useEventForm = ({
     }
   }, [event, calendarUrl, mode, organizer?.email]);
 
-  // Separate effect for resource/attendee splitting — only depends on
-  // event.attendees and availableResources, avoids resetting the entire
-  // form when the resource list loads asynchronously.
+  // The attendees that the user edits. The split below reads them.
+  const attendeesRef = useRef(attendees);
   useEffect(() => {
-    if (event?.attendees && event.attendees.length > 0) {
-      const resourceEmails = new Set(
-        availableResources.filter((r) => r.email).map((r) => r.email!.toLowerCase()),
-      );
-      const peopleAttendees: IcsAttendee[] = [];
-      const matchedResources: ResourcePrincipal[] = [];
+    attendeesRef.current = attendees;
+  });
+  const splitAttendeesRef = useRef<IcsAttendee[] | null | undefined>(null);
 
-      for (const att of event.attendees) {
-        const email = att.email.toLowerCase();
-        const resource = availableResources.find((r) => r.email && r.email.toLowerCase() === email);
-        if (resource && resourceEmails.has(email)) {
-          matchedResources.push(resource);
-        } else {
-          peopleAttendees.push(att);
-        }
+  // Set the people and the resources from the attendees of the event, when
+  // these attendees change. When the resources load later, keep the edits
+  // of the user and move only the matching attendees to the resources.
+  useEffect(() => {
+    const eventChanged = splitAttendeesRef.current !== event?.attendees;
+    splitAttendeesRef.current = event?.attendees;
+    const source = eventChanged ? (event?.attendees ?? []) : attendeesRef.current;
+
+    const resourcesByEmail = new Map(
+      availableResources.filter((r) => r.email).map((r) => [r.email!.toLowerCase(), r]),
+    );
+    const peopleAttendees: IcsAttendee[] = [];
+    const matchedResources: ResourcePrincipal[] = [];
+    for (const att of source) {
+      const resource = resourcesByEmail.get(att.email.toLowerCase());
+      if (resource) {
+        matchedResources.push(resource);
+      } else {
+        peopleAttendees.push(att);
       }
+    }
 
-      setAttendees(peopleAttendees);
+    if (!eventChanged && matchedResources.length === 0) return;
+    setAttendees(peopleAttendees);
+    if (eventChanged) {
       setResources(matchedResources);
-      if (matchedResources.length > 0) {
-        setExpandedSections((prev) => new Set([...prev, "resources"]));
-      }
     } else {
-      setAttendees([]);
-      setResources([]);
+      setResources((prev) => [
+        ...prev,
+        ...matchedResources.filter((r) => !prev.some((p) => p.email === r.email)),
+      ]);
+    }
+    if (matchedResources.length > 0) {
+      setExpandedSections((prev) => new Set([...prev, "resources"]));
     }
   }, [event?.attendees, availableResources]);
 
@@ -288,7 +303,13 @@ export const useEventForm = ({
           cutype: r.resourceType,
         };
       });
-    const allAttendees = [...attendees, ...resourceAttendees];
+    // A group can hold the address of a selected resource. The resource
+    // entry wins.
+    const resourceEmails = new Set(resourceAttendees.map((a) => a.email.toLowerCase()));
+    const allAttendees = [
+      ...attendees.filter((a) => !resourceEmails.has(a.email.toLowerCase())),
+      ...resourceAttendees,
+    ];
 
     if (isAllDay) {
       const startDate = parseDateLocal(startDateTime);
@@ -300,24 +321,27 @@ export const useEventForm = ({
         Date.UTC(endDate.getFullYear(), endDate.getMonth(), endDate.getDate() + 1),
       );
 
-      return {
-        ...eventWithoutDuration,
-        uid: event?.uid || crypto.randomUUID(),
-        summary: title,
-        description: description || undefined,
-        location: location || undefined,
-        stamp: event?.stamp || { date: new Date() },
-        start: { date: utcStart, type: "DATE" },
-        end: { date: utcEnd, type: "DATE" },
-        organizer,
-        attendees: allAttendees.length > 0 ? allAttendees : undefined,
-        recurrenceRule: recurrence,
-        alarms: alarms.length > 0 ? alarms : undefined,
-        url: videoConferenceUrl || undefined,
-        status,
-        class: visibility,
-        timeTransparent: availability,
-      } as IcsEvent;
+      return withHiddenAttendees(
+        {
+          ...eventWithoutDuration,
+          uid: event?.uid || crypto.randomUUID(),
+          summary: title,
+          description: description || undefined,
+          location: location || undefined,
+          stamp: event?.stamp || { date: new Date() },
+          start: { date: utcStart, type: "DATE" },
+          end: { date: utcEnd, type: "DATE" },
+          organizer,
+          attendees: allAttendees.length > 0 ? allAttendees : undefined,
+          recurrenceRule: recurrence,
+          alarms: alarms.length > 0 ? alarms : undefined,
+          url: videoConferenceUrl || undefined,
+          status,
+          class: visibility,
+          timeTransparent: availability,
+        } as IcsEvent,
+        hideAttendees,
+      );
     }
 
     const startDate = parseDateTimeLocal(startDateTime);
@@ -343,40 +367,43 @@ export const useEventForm = ({
       ),
     );
 
-    return {
-      ...eventWithoutDuration,
-      uid: event?.uid || crypto.randomUUID(),
-      summary: title,
-      description: description || undefined,
-      location: location || undefined,
-      stamp: event?.stamp || { date: new Date() },
-      start: {
-        date: fakeUtcStart,
-        type: "DATE-TIME",
-        local: {
+    return withHiddenAttendees(
+      {
+        ...eventWithoutDuration,
+        uid: event?.uid || crypto.randomUUID(),
+        summary: title,
+        description: description || undefined,
+        location: location || undefined,
+        stamp: event?.stamp || { date: new Date() },
+        start: {
           date: fakeUtcStart,
-          timezone: BROWSER_TIMEZONE,
-          tzoffset: adapter.getTimezoneOffset(startDate, BROWSER_TIMEZONE),
+          type: "DATE-TIME",
+          local: {
+            date: fakeUtcStart,
+            timezone: BROWSER_TIMEZONE,
+            tzoffset: adapter.getTimezoneOffset(startDate, BROWSER_TIMEZONE),
+          },
         },
-      },
-      end: {
-        date: fakeUtcEnd,
-        type: "DATE-TIME",
-        local: {
+        end: {
           date: fakeUtcEnd,
-          timezone: BROWSER_TIMEZONE,
-          tzoffset: adapter.getTimezoneOffset(endDate, BROWSER_TIMEZONE),
+          type: "DATE-TIME",
+          local: {
+            date: fakeUtcEnd,
+            timezone: BROWSER_TIMEZONE,
+            tzoffset: adapter.getTimezoneOffset(endDate, BROWSER_TIMEZONE),
+          },
         },
-      },
-      organizer,
-      attendees: allAttendees.length > 0 ? allAttendees : undefined,
-      recurrenceRule: recurrence,
-      alarms: alarms.length > 0 ? alarms : undefined,
-      url: videoConferenceUrl || undefined,
-      status,
-      class: visibility,
-      timeTransparent: availability,
-    } as IcsEvent;
+        organizer,
+        attendees: allAttendees.length > 0 ? allAttendees : undefined,
+        recurrenceRule: recurrence,
+        alarms: alarms.length > 0 ? alarms : undefined,
+        url: videoConferenceUrl || undefined,
+        status,
+        class: visibility,
+        timeTransparent: availability,
+      } as IcsEvent,
+      hideAttendees,
+    );
   }, [
     event,
     isAllDay,
@@ -394,6 +421,7 @@ export const useEventForm = ({
     status,
     visibility,
     availability,
+    hideAttendees,
     adapter,
   ]);
 
@@ -432,6 +460,8 @@ export const useEventForm = ({
     setVisibility,
     availability,
     setAvailability,
+    hideAttendees,
+    setHideAttendees,
 
     // Section management
     toggleSection,

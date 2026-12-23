@@ -7,17 +7,16 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
 } from "react";
-import { Input, Badge } from "@gouvfr-lasuite/ui-components";
+import { Input, Badge, Spinner } from "@gouvfr-lasuite/ui-components";
 import { useTranslation } from "react-i18next";
-import { useUserSearch, type UserSearchResult } from "@/features/users/hooks/useUserSearch";
-import {
-  filterSuggestions,
-  isValidEmail,
-  parseAttendeeList,
-  toAttendeeName,
-} from "./attendees-utils";
+import { useContactSearch } from "@/features/contacts/hooks/useContactSearch";
+import { suggestionKey } from "@/features/contacts/suggestionKey";
+import type { ContactSuggestion } from "@/features/contacts/types";
+import { AttendeeSuggestions } from "./AttendeeSuggestions";
+import { addInvitees, filterSuggestions, isValidEmail, parseAttendeeList } from "./attendees-utils";
+import type { GroupAttendees } from "./hooks/useGroupAttendees";
 import { getBadgeType, getPartstatIcon } from "./partstatBadge";
-import { CircleCheck, Enter, XMark } from "@gouvfr-lasuite/ui-components/icons";
+import { CircleCheck, Enter, Retry, Warning, XMark } from "@gouvfr-lasuite/ui-components/icons";
 
 import type { IcsAttendee, IcsOrganizer } from "ts-ics";
 
@@ -30,7 +29,12 @@ interface AttendeesInputProps {
   lockedEmail?: string;
   /** Reports whether the input holds non-empty text that isn't a valid email. */
   onPendingInvalidChange?: (invalid: boolean) => void;
+  /** The groups that the user picks, with their pending requests. */
+  groups: GroupAttendees;
 }
+
+// A shorter query that finds nothing does not show the "no results" row.
+const MIN_NO_RESULTS_LENGTH = 3;
 
 export function AttendeesInput({
   attendees,
@@ -39,27 +43,41 @@ export function AttendeesInput({
   organizer,
   lockedEmail,
   onPendingInvalidChange,
+  groups,
 }: AttendeesInputProps) {
   const { t } = useTranslation();
   const [inputValue, setInputValue] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  // The suggestions change while a group is added: the highlight follows a
+  // suggestion, not a position, or Enter could pick another one.
+  const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // A list of addresses is not a search query.
   const isList =
     /[,;<>]/.test(inputValue) || (inputValue.includes("@") && /\s/.test(inputValue.trim()));
-  const { data: searchResults, isLoading: isSearching } = useUserSearch(isList ? "" : inputValue);
+  const {
+    data: searchResults,
+    isLoading: isSearching,
+    isStale,
+  } = useContactSearch(isList ? "" : inputValue);
 
   // Filter out already-added attendees and the organizer
   const suggestions = filterSuggestions(searchResults ?? [], attendees, organizerEmail);
 
-  // Show suggestions when we have results or are searching with enough chars
+  // -1 when the highlighted suggestion is gone.
+  const highlightedIndex = suggestions.findIndex((s) => suggestionKey(s) === highlightedKey);
+
   const trimmedInput = inputValue.trim();
-  const shouldShowDropdown = showSuggestions && !isList && trimmedInput.length >= 3 && !isSearching;
+  // The results of an older query must not show, or Enter picks one of them.
+  const shouldShowDropdown =
+    showSuggestions && !isList && trimmedInput !== "" && !isSearching && !isStale;
   const hasNoResults =
-    shouldShowDropdown && suggestions.length === 0 && searchResults !== undefined;
+    shouldShowDropdown &&
+    trimmedInput.length >= MIN_NO_RESULTS_LENGTH &&
+    suggestions.length === 0 &&
+    searchResults !== undefined;
 
   const pendingCount = useMemo(() => {
     if (trimmedInput === "") return 0;
@@ -96,26 +114,14 @@ export function AttendeesInput({
         return;
       }
 
-      const present = new Set(attendees.map((a) => a.email.toLowerCase()));
-      const organizerAddress = organizerEmail?.toLowerCase();
-      const added = parsed.attendees
-        .filter(({ email }) => !present.has(email) && email !== organizerAddress)
-        .map(({ email, name = fullName }): IcsAttendee => {
-          const safeName = name && toAttendeeName(name);
-          return {
-            email,
-            partstat: "NEEDS-ACTION",
-            rsvp: true,
-            role: "REQ-PARTICIPANT",
-            ...(safeName && { name: safeName }),
-          };
-        });
-
-      if (added.length > 0) onChange([...attendees, ...added]);
+      const invitees = parsed.attendees.map(({ email, name = fullName }) => ({ email, name }));
+      const next = addInvitees(attendees, invitees, organizerEmail);
+      if (next !== attendees) onChange(next);
 
       const hasInvalid = parsed.invalid.length > 0;
       const onlyOrganizer =
-        parsed.attendees.length === 1 && parsed.attendees[0].email === organizerAddress;
+        parsed.attendees.length === 1 &&
+        parsed.attendees[0].email === organizerEmail?.toLowerCase();
       if (!hasInvalid && onlyOrganizer) {
         setError(t("calendar.attendees.cannotAddOrganizer"));
         return;
@@ -124,7 +130,7 @@ export function AttendeesInput({
       setInputValue(parsed.invalid.join(", "));
       setError(hasInvalid ? t("calendar.attendees.invalidEmail") : null);
       setShowSuggestions(false);
-      setHighlightedIndex(-1);
+      setHighlightedKey(null);
     },
     [attendees, onChange, organizerEmail, t],
   );
@@ -140,15 +146,24 @@ export function AttendeesInput({
     const after = value.slice(selectionEnd ?? value.length);
     const text = before + pasted.replace(/[\r\n]+/g, ", ") + after;
     setInputValue(text.replace(/^[,\s]+|[,\s]+$/g, ""));
-    setHighlightedIndex(-1);
+    setHighlightedKey(null);
     setError(null);
   }, []);
 
   const selectSuggestion = useCallback(
-    (user: UserSearchResult) => {
-      addAttendees(user.email, user.full_name);
+    (contact: ContactSuggestion) => {
+      if (contact.kind === "group") {
+        // A group is not an attendee. Its members with an address are.
+        groups.add(contact);
+        setError(null);
+        setInputValue("");
+        setShowSuggestions(false);
+        setHighlightedKey(null);
+        return;
+      }
+      addAttendees(contact.email, contact.invitation_name);
     },
-    [addAttendees],
+    [addAttendees, groups],
   );
 
   const removeAttendee = useCallback(
@@ -165,7 +180,7 @@ export function AttendeesInput({
 
       if (e.key === "Escape") {
         setShowSuggestions(false);
-        setHighlightedIndex(-1);
+        setHighlightedKey(null);
         return;
       }
 
@@ -175,18 +190,20 @@ export function AttendeesInput({
         (e.key === "ArrowDown" || e.key === "ArrowUp")
       ) {
         e.preventDefault();
-        setHighlightedIndex((prev) => {
-          if (e.key === "ArrowDown") {
-            return prev < suggestions.length - 1 ? prev + 1 : 0;
-          }
-          return prev > 0 ? prev - 1 : suggestions.length - 1;
-        });
+        const last = suggestions.length - 1;
+        let next;
+        if (e.key === "ArrowDown") {
+          next = highlightedIndex < last ? highlightedIndex + 1 : 0;
+        } else {
+          next = highlightedIndex > 0 ? highlightedIndex - 1 : last;
+        }
+        setHighlightedKey(suggestionKey(suggestions[next]));
         return;
       }
 
       if (e.key === "Enter") {
         e.preventDefault();
-        if (shouldShowDropdown && highlightedIndex >= 0 && highlightedIndex < suggestions.length) {
+        if (shouldShowDropdown && highlightedIndex >= 0) {
           selectSuggestion(suggestions[highlightedIndex]);
         } else {
           addAttendees(inputValue);
@@ -195,6 +212,10 @@ export function AttendeesInput({
     },
     [shouldShowDropdown, suggestions, highlightedIndex, selectSuggestion, addAttendees, inputValue],
   );
+
+  const shownError =
+    error ??
+    (groups.failed.map(({ group, error: key }) => t(key, { name: group.name })).join(" ") || null);
 
   return (
     <div className="attendees-input" ref={containerRef}>
@@ -209,14 +230,14 @@ export function AttendeesInput({
           onChange={(e) => {
             setInputValue(e.target.value);
             setShowSuggestions(true);
-            setHighlightedIndex(-1);
+            setHighlightedKey(null);
             if (error) setError(null);
           }}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           onFocus={() => setShowSuggestions(true)}
-          state={error ? "error" : "default"}
-          text={error || undefined}
+          state={shownError ? "error" : "default"}
+          text={shownError || undefined}
           rightIcon={
             pendingCount > 0 ? (
               <button
@@ -233,31 +254,13 @@ export function AttendeesInput({
         />
 
         {(shouldShowDropdown && suggestions.length > 0) || hasNoResults ? (
-          <ul className="attendees-input__suggestions" role="listbox">
-            {suggestions.map((user, index) => (
-              <li
-                key={user.id}
-                role="option"
-                aria-selected={index === highlightedIndex}
-                className={`attendees-input__suggestion${
-                  index === highlightedIndex ? " attendees-input__suggestion--highlighted" : ""
-                }`}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  selectSuggestion(user);
-                }}
-                onMouseEnter={() => setHighlightedIndex(index)}
-              >
-                <span className="attendees-input__suggestion-name">{user.full_name}</span>
-                <span className="attendees-input__suggestion-email">{user.email}</span>
-              </li>
-            ))}
-            {hasNoResults && (
-              <li className="attendees-input__suggestion attendees-input__suggestion--empty">
-                {t("calendar.attendees.noResults")}
-              </li>
-            )}
-          </ul>
+          <AttendeeSuggestions
+            suggestions={suggestions}
+            highlightedIndex={highlightedIndex}
+            showEmpty={hasNoResults}
+            onSelect={selectSuggestion}
+            onHighlight={(index) => setHighlightedKey(suggestionKey(suggestions[index]))}
+          />
         ) : null}
       </div>
 
@@ -271,6 +274,51 @@ export function AttendeesInput({
             </span>
           </Badge>
         )}
+        {groups.pending.map((group) => (
+          <Badge key={group.id} type="neutral" className="attendees-input__pill">
+            <Spinner size="sm" />
+            {group.name}
+            <button
+              type="button"
+              className="attendees-input__pill-remove"
+              onClick={() => groups.cancel(group.id)}
+              aria-label={t("calendar.attendees.cancelGroup", { name: group.name })}
+            >
+              <XMark />
+            </button>
+          </Badge>
+        ))}
+        {groups.failed.map(({ group, error: key }) => (
+          <Badge
+            key={group.id}
+            type="danger"
+            className="attendees-input__pill"
+            title={t(key, { name: group.name })}
+          >
+            <Warning />
+            {group.name}
+            {key === "calendar.attendees.groupUnavailable" && (
+              <button
+                type="button"
+                className="attendees-input__pill-remove"
+                onClick={() => groups.add(group)}
+                aria-label={t("calendar.attendees.retryGroup", { name: group.name })}
+                title={t("calendar.attendees.retryGroup", { name: group.name })}
+              >
+                <Retry />
+              </button>
+            )}
+            <button
+              type="button"
+              className="attendees-input__pill-remove"
+              onClick={() => groups.dismiss(group.id)}
+              aria-label={t("calendar.attendees.dismissGroup", { name: group.name })}
+              title={t("calendar.attendees.dismissGroup", { name: group.name })}
+            >
+              <XMark />
+            </button>
+          </Badge>
+        ))}
         {attendees.map((attendee) => (
           <Badge
             key={attendee.email}

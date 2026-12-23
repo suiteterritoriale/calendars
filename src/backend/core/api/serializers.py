@@ -10,6 +10,7 @@ from core import models
 from core.entitlements import EntitlementsUnavailableError, get_user_entitlements
 from core.enums import ChannelScope, ChannelScopeLevel
 from core.models import uuid_to_urlsafe
+from core.services.contacts import AddressBookEntry
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
@@ -245,3 +246,43 @@ class ChannelUpdateSerializer(serializers.Serializer):  # pylint: disable=abstra
         ),
         required=False,
     )
+
+
+class ContactSuggestionSerializer(serializers.Serializer):  # pylint: disable=abstract-method
+    """A person or an organization to invite."""
+
+    kind = serializers.ChoiceField(
+        choices=[("individual", "individual"), ("org", "org")],
+        read_only=True,
+        help_text="The JSContact kind. A user of the organization is an individual.",
+    )
+    email = serializers.EmailField(read_only=True)
+    full_name = serializers.CharField(
+        read_only=True,
+        help_text="The name to show to the user. It can come from their address book.",
+    )
+    invitation_name = serializers.CharField(
+        read_only=True,
+        help_text="The account name to put in the invitation, or an empty string. "
+        "The names of the personal address book stay private.",
+    )
+
+
+class GroupSuggestionSerializer(serializers.Serializer):  # pylint: disable=abstract-method
+    """A group of the address book. Its members are the attendees."""
+
+    kind = serializers.ChoiceField(choices=[("group", "group")], read_only=True)
+    id = serializers.CharField(read_only=True)
+    name = serializers.CharField(read_only=True)
+    email = serializers.SerializerMethodField(
+        help_text="The address of the group itself, or an empty string."
+    )
+    members_count = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text="The number of members. Null when it is not known.",
+    )
+
+    def get_email(self, group: AddressBookEntry) -> str:
+        """The address of the group, or an empty string."""
+        return group.email or ""

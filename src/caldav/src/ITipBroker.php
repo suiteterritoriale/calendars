@@ -13,6 +13,13 @@
  * copy has no alarm. The events match by the instant of RECURRENCE-ID. A new
  * occurrence takes the alarms of the master of the copy, if the copy has a
  * master.
+ *
+ * When the meeting hides its guest list, each message to a guest lists
+ * only this guest among the people (see HiddenGuestList). A change of this
+ * setting alone is not significant: it sends no email, but the local
+ * delivery still updates the copies of the guests on this server. The
+ * alarms that the copy keeps lose the addresses that the guest must not
+ * see.
  */
 
 namespace Calendars\SabreDav;
@@ -27,6 +34,17 @@ class ITipBroker extends Broker
     public function __construct()
     {
         array_push($this->significantChangeProperties, 'SUMMARY', 'LOCATION', 'DESCRIPTION', 'URL');
+    }
+
+    protected function parseEventForOrganizer(VCalendar $calendar, array $eventInfo, array $oldEventInfo)
+    {
+        $messages = parent::parseEventForOrganizer($calendar, $eventInfo, $oldEventInfo);
+        if (HiddenGuestList::isHidden($calendar)) {
+            foreach ($messages as $message) {
+                HiddenGuestList::filterMessage($message->message, $message->recipient, $eventInfo['organizer']);
+            }
+        }
+        return $messages;
     }
 
     protected function processMessageRequest(Message $itipMessage, ?VCalendar $existingObject = null)
@@ -44,6 +62,7 @@ class ITipBroker extends Broker
             return $result;
         }
 
+        $hidden = HiddenGuestList::isHidden($itipMessage->message);
         foreach ($result->select('VEVENT') as $vevent) {
             $kept = $alarms[$this->recurrenceKey($vevent)] ?? $alarms[''] ?? null;
             if (null === $kept) {
@@ -52,6 +71,11 @@ class ITipBroker extends Broker
             $vevent->remove('VALARM');
             foreach ($kept as $alarm) {
                 $vevent->add(clone $alarm);
+            }
+            // The copy can hold an EMAIL alarm of the organizer from a time
+            // when the list was visible.
+            if ($hidden) {
+                HiddenGuestList::filterAlarms($vevent, $itipMessage->recipient, $itipMessage->sender);
             }
         }
         return $result;

@@ -367,7 +367,7 @@ $server->addPlugin(new FreeBusyOrgScopePlugin($pdo));
 
 // Add CalDAV scheduling support
 // See https://sabre.io/dav/scheduling/
-$schedulePlugin = new SchedulePlugin();
+$schedulePlugin = new SchedulePlugin($caldavBackend);
 $server->addPlugin($schedulePlugin);
 
 // Resource principal management: auto-scheduling + MKCALENDAR blocking
@@ -387,7 +387,7 @@ $server->addPlugin(new DAV\PropertyStorage\Plugin(
 ));
 
 // Shared calendar privacy: CLASS enforcement, freebusy shares, VALARM stripping
-$server->addPlugin(new SharedCalendarPrivacyPlugin($pdo));
+$server->addPlugin(new SharedCalendarPrivacyPlugin($pdo, $caldavBackend));
 
 // Start server
 $server->start();

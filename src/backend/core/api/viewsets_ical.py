@@ -84,6 +84,12 @@ class ICalExportView(View):
                 content_type="text/plain",
             )
 
+        # The calendar was deleted, or the user lost access to it. The
+        # channel stays: the calendar can come back with the access.
+        if response.status_code == 404:
+            logger.warning("ical-feed channel %s has no calendar", channel.id)
+            raise Http404("Calendar not found")
+
         if response.status_code != 200:
             logger.error(
                 "CalDAV server returned %d for iCal export: %s",

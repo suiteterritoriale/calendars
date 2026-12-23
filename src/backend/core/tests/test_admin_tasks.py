@@ -4,6 +4,7 @@ import pytest
 from django_dramatiq.models import Task
 
 from core import factories
+from core.services.contacts.tasks import report_invitation_task
 from core.task_utils import AdminMiddleware
 from core.tasks import InvitationSendError, send_invitation_task
 
@@ -86,6 +87,25 @@ def test_admin_middleware_deletes_a_done_email_task():
     message = _create_task(EMPTY_ICS, Task.STATUS_RUNNING)
 
     AdminMiddleware().after_process_message(None, message)
+
+    assert not Task.tasks.filter(id=message.message_id).exists()
+
+
+def test_admin_middleware_deletes_a_done_invitation_report() -> None:
+    """The task table does not keep who invited whom."""
+    message = report_invitation_task.message(
+        "alice@example.com", [{"email": "bob@example.com"}]
+    )
+    Task.tasks.create_or_update_from_message(
+        message,
+        status=Task.STATUS_RUNNING,
+        actor_name=message.actor_name,
+        queue_name=message.queue_name,
+    )
+    middleware = AdminMiddleware()
+
+    middleware.after_process_message(None, message)
+    middleware.after_enqueue(None, message, None)
 
     assert not Task.tasks.filter(id=message.message_id).exists()
 

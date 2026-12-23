@@ -20,6 +20,7 @@ from core.services.caldav_service import (
     normalize_caldav_path,
     verify_caldav_access,
 )
+from core.services.contacts import is_contacts_enabled
 from core.services.import_service import MAX_FILE_SIZE
 from core.services.messages_service import MessagesServiceError
 from core.services.resource_service import ResourceProvisioningError, ResourceService
@@ -197,6 +198,8 @@ class ConfigView(views.APIView):
 
         if get_silent_login_blockers():
             dict_settings["FRONTEND_SILENT_LOGIN_ENABLED"] = False
+
+        dict_settings["CONTACTS_ENABLED"] = is_contacts_enabled()
 
         dict_settings["theme_customization"] = self._load_theme_customization()
 

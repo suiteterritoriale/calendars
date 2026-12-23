@@ -27,13 +27,18 @@
 
 namespace Calendars\SabreDav;
 
+use Sabre\CalDAV\Backend\BackendInterface;
 use Sabre\CalDAV\ICalendarObject;
 use Sabre\CalDAV\Schedule\ISchedulingObject;
 use Sabre\CalDAV\Schedule\Plugin;
 use Sabre\DAV\Exception\Forbidden;
 use Sabre\DAV\Exception\NotFound;
 use Sabre\DAV\INode;
+use Sabre\DAV\PropFind;
 use Sabre\DAV\Server;
+use Sabre\DAV\Sharing\Plugin as SharingPlugin;
+use Sabre\DAV\Xml\Property\LocalHref;
+use Sabre\DAVACL\IPrincipal;
 use Sabre\HTTP\RequestInterface;
 use Sabre\HTTP\ResponseInterface;
 use Sabre\Uri;
@@ -54,12 +59,74 @@ class SchedulePlugin extends Plugin
      */
     private ?array $transfer = null;
 
+    public function __construct(private BackendInterface $caldavBackend)
+    {
+    }
+
     public function initialize(Server $server)
     {
         parent::initialize($server);
         $server->on('beforeMethod:MOVE', [$this, 'beforeMoveMethod']);
         $server->on('beforeMove', [$this, 'beforeMove']);
         $server->on('afterMove', [$this, 'afterMove']);
+    }
+
+    public function propFind(PropFind $propFind, INode $node)
+    {
+        if ($node instanceof IPrincipal) {
+            // PropFind keeps the first value that a handler gives. Thus this
+            // value replaces the value of the parent.
+            $propFind->handle(
+                '{'.self::NS_CALDAV.'}schedule-default-calendar-URL',
+                fn () => $this->defaultCalendarUrl($node->getPrincipalUrl())
+            );
+        }
+        parent::propFind($propFind, $node);
+    }
+
+    /**
+     * Gives the calendar that gets the new invitations of a principal.
+     *
+     * Only an owned calendar that accepts events can get invitations. If no
+     * calendar can get invitations, the result is null.
+     *
+     * For a mailbox, the calendar `default` has priority. If it cannot get
+     * invitations, the oldest calendar gets them. The calendar order has no
+     * effect: the members of a mailbox can have different orders.
+     *
+     * For another principal, the first calendar in the calendar order gets
+     * the invitations, as in SabreDAV. The oldest calendar comes first when
+     * two calendars have the same order. The oldest calendar has the lowest
+     * id.
+     */
+    private function defaultCalendarUrl(string $principalUrl): ?LocalHref
+    {
+        $home = $this->server->getPlugin('caldav')->getCalendarHomeForPrincipal($principalUrl);
+        if (!$home) {
+            return null;
+        }
+
+        $components = '{'.self::NS_CALDAV.'}supported-calendar-component-set';
+        $owned = array_filter(
+            $this->caldavBackend->getCalendarsForUser($principalUrl),
+            fn ($calendar) => in_array(
+                $calendar['share-access'] ?? SharingPlugin::ACCESS_NOTSHARED,
+                [SharingPlugin::ACCESS_NOTSHARED, SharingPlugin::ACCESS_SHAREDOWNER],
+                true
+            ) && (!isset($calendar[$components])
+                || in_array('VEVENT', $calendar[$components]->getValue(), true))
+        );
+        if (!$owned) {
+            return null;
+        }
+
+        $order = '{http://apple.com/ns/ical/}calendar-order';
+        $key = str_starts_with($principalUrl, 'principals/mailboxes/')
+            ? fn ($calendar) => [$calendar['uri'] !== 'default', $calendar['id'][0]]
+            : fn ($calendar) => [(int) ($calendar[$order] ?? 0), $calendar['id'][0]];
+        usort($owned, fn ($a, $b) => $key($a) <=> $key($b));
+
+        return new LocalHref($home.'/'.$owned[0]['uri'].'/');
     }
 
     protected function createITipBroker(): Broker

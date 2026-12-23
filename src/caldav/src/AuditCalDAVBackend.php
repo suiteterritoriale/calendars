@@ -38,6 +38,33 @@ class AuditCalDAVBackend extends PDO
         $this->currentChannelId = $channelId;
     }
 
+    /** @var callable|null Gives the stored data as the client sees it */
+    private $queryView = null;
+
+    /**
+     * Make calendarQuery() match its filters against the data as the
+     * client sees it. SharedCalendarPrivacyPlugin sets it for a masked share.
+     */
+    public function setQueryView(?callable $view): void
+    {
+        $this->queryView = $view;
+    }
+
+    protected function validateFilterForObject(array $object, array $filters)
+    {
+        if ($this->queryView !== null) {
+            if (!isset($object['calendardata'])) {
+                return false;
+            }
+            $data = $object['calendardata'];
+            if (is_resource($data)) {
+                $data = stream_get_contents($data);
+            }
+            $object['calendardata'] = ($this->queryView)((string) $data);
+        }
+        return parent::validateFilterForObject($object, $filters);
+    }
+
     /**
      * Creates a new calendar object with audit columns.
      *

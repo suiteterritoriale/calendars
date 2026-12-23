@@ -2931,6 +2931,68 @@ class TestSyncAclEdgeCases:
             f"got {len(cals)}: {[str(c.url) for c in cals]}"
         )
 
+    def test_sync_accepts_a_repeated_mailbox(self):
+        """The shares give a mailbox twice, then another mailbox. The sync
+        shares the calendars of both mailboxes."""
+        org = factories.OrganizationFactory(external_id="sync-repeated")
+        owner, _, _ = _create_user_with_calendar(org, "owner-syncrep")
+        sharee = factories.UserFactory(
+            email="sharee@sync-repeated.com", organization=org
+        )
+        first = "first@sync-repeated.com"
+        second = "second@sync-repeated.com"
+        _create_mailbox_calendar(owner, first, org)
+        _create_mailbox_calendar(owner, second, org)
+
+        resp = _sync_mailbox_acls(
+            owner,
+            [
+                {
+                    "user_email": sharee.email,
+                    "mailbox_email": mailbox,
+                    "privilege": "read",
+                }
+                for mailbox in (first, first, second)
+            ],
+            full_sync_users=[sharee.email],
+        )
+
+        assert {a["mailbox_email"] for a in resp.json()["active"]} == {first, second}
+        cals = CalDAVHTTPClient().get_dav_client(sharee).principal().calendars()
+        assert len(cals) == 2, [str(c.url) for c in cals]
+
+    def test_sync_accepts_a_repeated_user(self):
+        """The shares give a user twice, then another user, for one mailbox.
+        The sync shares the mailbox calendar with both users."""
+        org = factories.OrganizationFactory(external_id="sync-rep-user")
+        owner, _, _ = _create_user_with_calendar(org, "owner-syncrepuser")
+        first = factories.UserFactory(email="first@sync-rep-user.com", organization=org)
+        second = factories.UserFactory(
+            email="second@sync-rep-user.com", organization=org
+        )
+        mailbox = "team@sync-rep-user.com"
+        _create_mailbox_calendar(owner, mailbox, org)
+
+        resp = _sync_mailbox_acls(
+            owner,
+            [
+                {
+                    "user_email": user.email,
+                    "mailbox_email": mailbox,
+                    "privilege": "read",
+                }
+                for user in (first, first, second)
+            ],
+        )
+
+        assert {a["user_email"] for a in resp.json()["active"]} == {
+            first.email,
+            second.email,
+        }
+        for user in (first, second):
+            cals = CalDAVHTTPClient().get_dav_client(user).principal().calendars()
+            assert len(cals) == 1, [str(c.url) for c in cals]
+
     def test_sync_refuses_non_mailbox_principal(self):
         """sync-mailbox-acls must NEVER create sync-managed rows under a
         non-MAILBOX principal.

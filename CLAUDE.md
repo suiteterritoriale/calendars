@@ -116,6 +116,8 @@ PHP SabreDAV server providing CalDAV protocol support, running against the share
 - Use Django REST Framework viewsets for APIs
 - Business logic in models and services, keep views thin
 - Use `select_related`/`prefetch_related` for query optimization
+- Type new functions and changed signatures (arguments and return value).
+  Do not type untouched code only for the types.
 
 ### TypeScript/React
 - Feature-based folder structure under `src/features/`

@@ -1,11 +1,12 @@
 import {
+  addInvitees,
   filterSuggestions,
   isValidEmail,
   parseAttendeeList,
   toAttendeeName,
 } from "../attendees-utils";
 
-import type { UserSearchResult } from "@/features/users/hooks/useUserSearch";
+import type { ContactSuggestion, PersonSuggestion } from "@/features/contacts/types";
 import type { IcsAttendee } from "ts-ics";
 
 describe("attendees-utils", () => {
@@ -32,10 +33,11 @@ describe("attendees-utils", () => {
   });
 
   describe("filterSuggestions", () => {
-    const makeUser = (email: string, name = "Test User"): UserSearchResult => ({
-      id: email,
+    const makeUser = (email: string, name = "Test User"): PersonSuggestion => ({
+      kind: "individual",
       email,
       full_name: name,
+      invitation_name: name,
     });
 
     const makeAttendee = (email: string): IcsAttendee => ({
@@ -94,8 +96,19 @@ describe("attendees-utils", () => {
     });
 
     it("filters out users with no email", () => {
-      const results = [{ id: "1", email: "", full_name: "No Email" }];
+      const results = [makeUser("")];
       expect(filterSuggestions(results, [])).toHaveLength(0);
+    });
+
+    it("keeps a group, also when it has no address", () => {
+      const group: ContactSuggestion = {
+        kind: "group",
+        id: "group-1",
+        name: "Council",
+        email: "",
+        members_count: 8,
+      };
+      expect(filterSuggestions([group, makeUser("alice@org.com")], [])).toHaveLength(2);
     });
 
     it("returns empty array for empty results", () => {
@@ -244,6 +257,39 @@ describe("attendees-utils", () => {
         attendees: [{ email: "a@x.org" }],
         invalid: ['"abc'],
       });
+    });
+  });
+
+  describe("addInvitees", () => {
+    const existing = { email: "a@example.com" } as IcsAttendee;
+
+    it("adds new invitees as attendees that must answer", () => {
+      expect(addInvitees([existing], [{ email: "b@example.com", name: "Bob, Jr" }])).toEqual([
+        existing,
+        {
+          email: "b@example.com",
+          name: "Bob Jr",
+          partstat: "NEEDS-ACTION",
+          rsvp: true,
+          role: "REQ-PARTICIPANT",
+        },
+      ]);
+    });
+
+    it("returns the same list when it adds nobody", () => {
+      const attendees = [existing];
+      const invitees = [{ email: "a@example.com" }, { email: "me@example.com" }];
+      expect(addInvitees(attendees, invitees, "Me@example.com")).toBe(attendees);
+    });
+
+    it("adds an address once when two invitees share it", () => {
+      const invitees = [
+        { email: "b@example.com", name: "Bob" },
+        { email: "b@example.com", name: "Robert" },
+      ];
+      expect(addInvitees([], invitees).map((a) => [a.email, a.name])).toEqual([
+        ["b@example.com", "Bob"],
+      ]);
     });
   });
 });

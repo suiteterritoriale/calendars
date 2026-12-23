@@ -15,6 +15,7 @@ Queue priority order (highest to lowest):
     1. default  - General / high-priority tasks
     2. import   - File import processing
     3. sync     - Background sync tasks
+    4. contacts - Reports of the invitations to La Suite Contacts
 """
 
 import argparse
@@ -49,7 +50,7 @@ django.setup()
 SCHEDULER = "calendars.scheduler:run_scheduler"
 
 # Queue definitions in priority order
-ALL_QUEUES = ["default", "import", "sync"]
+ALL_QUEUES = ["default", "import", "sync", "contacts"]
 DEFAULT_QUEUES = ALL_QUEUES
 
 

@@ -1,13 +1,17 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@gouvfr-lasuite/ui-components";
 import { SectionRow } from "./SectionRow";
 import { generateVisioRoomId } from "./generateVisioRoomId";
+import { CustomVisioLinkInput } from "./CustomVisioLinkInput";
+import { VisioLinkDisplay } from "./VisioLinkDisplay";
 import { sanitizeIcsUrl } from "../../../services/dav/EventCalendarAdapter";
-import { XMark, Meet } from "@gouvfr-lasuite/ui-components/icons";
+import { Meet } from "@gouvfr-lasuite/ui-components/icons";
 
 interface VideoConferenceSectionProps {
   url: string;
   onChange: (url: string) => void;
+  /** Empty when the instance has no visio service: only custom links. */
   baseUrl: string;
   alwaysOpen?: boolean;
   isExpanded?: boolean;
@@ -23,6 +27,7 @@ export const VideoConferenceSection = ({
   onToggle,
 }: VideoConferenceSectionProps) => {
   const { t } = useTranslation();
+  const [isEditing, setIsEditing] = useState(false);
 
   // SECURITY: even though EventCalendarAdapter sanitizes the ICS URL
   // property at the data boundary, also sanitize here at the sink so
@@ -38,8 +43,45 @@ export const VideoConferenceSection = ({
     onChange(`${baseUrl.replace(/\/$/, "")}/${roomId}`);
   };
 
-  const handleRemove = () => {
-    onChange("");
+  const handleSubmitCustom = (customUrl: string) => {
+    onChange(customUrl);
+    setIsEditing(false);
+  };
+
+  const renderContent = () => {
+    if (isEditing || (!safeUrl && !baseUrl)) {
+      // Without a link or a visio service, there is nothing to go back to.
+      const canCancel = !!safeUrl || !!baseUrl;
+      return (
+        <CustomVisioLinkInput
+          initialValue={safeUrl ?? ""}
+          onSubmit={handleSubmitCustom}
+          onCancel={canCancel ? () => setIsEditing(false) : undefined}
+          autoFocus
+        />
+      );
+    }
+
+    if (safeUrl) {
+      return (
+        <VisioLinkDisplay
+          url={safeUrl}
+          onEdit={() => setIsEditing(true)}
+          onRemove={() => onChange("")}
+        />
+      );
+    }
+
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "wrap" }}>
+        <Button size="small" color="brand" variant="secondary" onClick={handleCreateVisio}>
+          {t("calendar.event.sections.createVisio")}
+        </Button>
+        <Button size="small" color="neutral" variant="tertiary" onClick={() => setIsEditing(true)}>
+          {t("calendar.event.sections.useCustomVisio")}
+        </Button>
+      </div>
+    );
   };
 
   return (
@@ -51,30 +93,7 @@ export const VideoConferenceSection = ({
       isExpanded={isExpanded}
       onToggle={onToggle}
     >
-      {safeUrl ? (
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <a
-            href={safeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ wordBreak: "break-all" }}
-          >
-            {safeUrl}
-          </a>
-          <Button
-            size="small"
-            color="neutral"
-            variant="tertiary"
-            icon={<XMark />}
-            onClick={handleRemove}
-            aria-label={t("calendar.event.sections.removeVisio")}
-          />
-        </div>
-      ) : (
-        <Button size="small" color="neutral" variant="tertiary" onClick={handleCreateVisio}>
-          {t("calendar.event.sections.createVisio")}
-        </Button>
-      )}
+      {renderContent()}
     </SectionRow>
   );
 };
