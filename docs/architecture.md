@@ -71,10 +71,6 @@ The Django backend serves as the **orchestration layer** and **business logic en
 
 **Important**: Django does not store calendars, events or shares. The CalDAV server stores them.
 
-The worker deletes the task history of the Django admin that is older than
-30 days, each day at 04:00 UTC. To delete it by hand, run
-`python manage.py purge_dramatiq_tasks --days <days>`.
-
 ### CalDAV Server
 
 The CalDAV server is a **standards-compliant CalDAV server** that handles all calendar data storage and protocol operations.
