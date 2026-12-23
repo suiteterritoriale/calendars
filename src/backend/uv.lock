@@ -93,6 +93,7 @@ name = "calendars"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
+    { name = "apscheduler" },
     { name = "brotli" },
     { name = "caldav" },
     { name = "dj-database-url" },
@@ -110,7 +111,6 @@ dependencies = [
     { name = "djangorestframework" },
     { name = "djangorestframework-api-key" },
     { name = "dramatiq", extra = ["redis"] },
-    { name = "dramatiq-crontab", extra = ["sentry"] },
     { name = "drf-spectacular" },
     { name = "drf-standardized-errors" },
     { name = "factory-boy" },
@@ -151,6 +151,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "apscheduler", specifier = "==3.11.3" },
     { name = "brotli", specifier = "==1.2.1" },
     { name = "caldav", specifier = "==2.2.3" },
     { name = "dj-database-url", specifier = "==3.0.1" },
@@ -170,7 +171,6 @@ requires-dist = [
     { name = "djangorestframework", specifier = "==3.18.3" },
     { name = "djangorestframework-api-key", specifier = "==3.1.0" },
     { name = "dramatiq", extras = ["redis"], specifier = "==2.2.1" },
-    { name = "dramatiq-crontab", extras = ["sentry"], specifier = "==1.1.1" },
     { name = "drf-spectacular", specifier = "==0.29.0" },
     { name = "drf-spectacular-sidecar", marker = "extra == 'dev'", specifier = "==2025.12.1" },
     { name = "drf-standardized-errors", specifier = "==0.15.0" },
@@ -647,25 +647,6 @@ wheels = [
 [package.optional-dependencies]
 redis = [
     { name = "redis" },
-]
-
-[[package]]
-name = "dramatiq-crontab"
-version = "1.1.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "apscheduler" },
-    { name = "django" },
-    { name = "dramatiq" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/f0/0d/768927f5772b218d1ffdf41cec01e1def0e3206ec10cffcd0a2b6bc24579/dramatiq_crontab-1.1.1.tar.gz", hash = "sha256:b6f75c761015474d72b804ba888088210fd667595c94049b03d71107524a2ced", size = 8291, upload-time = "2026-10-07T13:44:46.793Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/09/571b918534108a9a9a05fd1dcd21c2d66d4595fc1c5904d5b5c1157a9650/dramatiq_crontab-1.1.1-py3-none-any.whl", hash = "sha256:0951017e0d7a71cbd83d5f25c3fcae00d94754bcc25129c04f5db072f7b13cf5", size = 8917, upload-time = "2026-10-07T13:44:45.645Z" },
-]
-
-[package.optional-dependencies]
-sentry = [
-    { name = "sentry-sdk" },
 ]
 
 [[package]]

@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 from django.conf import settings
 
 from dramatiq.middleware import CurrentMessage
-from dramatiq_crontab import cron
 
 from core.services.calendar_invitation_service import (
     InvitationNotSentError,
@@ -17,6 +16,8 @@ from core.services.calendar_invitation_service import (
 )
 from core.services.import_service import ICSImportService
 from core.task_utils import register_task, set_task_progress
+
+from calendars.scheduler import cron
 
 logger = logging.getLogger(__name__)
 
