@@ -56,11 +56,14 @@ def test_sync_user_mailboxes_without_mailbox_raises():
 
 @override_settings(FEATURE_MESSAGES_INTEGRATION=True)
 def test_sync_all_mailbox_acls_counts_caldav_errors(core_caplog):
-    """The sync task counts a CalDAV error and logs a warning."""
+    """The sync task counts a CalDAV error, and fails when all users fail."""
     factories.UserFactory(organization=factories.OrganizationFactory())
     service = _service(mock.Mock(side_effect=requests.ConnectionError("refused")))
 
-    with mock.patch("core.services.setup_service.SetupService", return_value=service):
+    with (
+        mock.patch("core.services.setup_service.SetupService", return_value=service),
+        pytest.raises(RuntimeError),
+    ):
         sync_all_mailbox_acls()
 
     assert (

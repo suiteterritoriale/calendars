@@ -1,5 +1,8 @@
 """Tests for the periodic task schedule."""
 
+import os
+import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta
@@ -11,9 +14,11 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from dramatiq.brokers.redis import RedisBroker
+from dramatiq.brokers.stub import StubBroker
+from dramatiq.middleware import TimeLimit
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
-import core.tasks  # pylint: disable=unused-import
+from core.task_utils import AdminMiddleware
 
 from calendars import scheduler
 
@@ -35,12 +40,36 @@ class StalledLock:
         """Release nothing."""
 
 
-def test_mailbox_sync_schedule() -> None:
-    """The sync of all mailbox ACLs runs every 15 minutes, in UTC."""
-    trigger, _ = scheduler._JOBS["sync_all_mailbox_acls"]
+_PRINT_SCHEDULE = """
+from configurations import importer
+importer.install()
+import django
+django.setup()
+import core.tasks
+from calendars import scheduler
+for name, (trigger, _) in scheduler._JOBS.items():
+    print(name, trigger.timezone, trigger)
+"""
 
-    assert str(trigger.timezone) == "UTC"
-    assert str(trigger) == str(CronTrigger.from_crontab("*/15 * * * *"))
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_mailbox_sync_schedule(enabled: bool) -> None:
+    """With the Messages integration only, the sync runs every 15 minutes, in UTC.
+
+    The tasks module reads the setting when it loads, so it needs a new process.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", _PRINT_SCHEDULE],
+        env={**os.environ, "FEATURE_MESSAGES_INTEGRATION": str(enabled)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    trigger = CronTrigger.from_crontab("*/15 * * * *")
+    line = f"sync_all_mailbox_acls UTC {trigger}"
+    assert (line in result.stdout.splitlines()) is enabled
+    assert ("sync_all_mailbox_acls" in result.stdout) is enabled
 
 
 @pytest.mark.parametrize(
@@ -77,8 +106,11 @@ def test_cron_rejects_a_second_schedule() -> None:
 
 @pytest.fixture(name="paused_scheduler")
 def fixture_paused_scheduler() -> Iterator[BackgroundScheduler]:
-    """A paused scheduler with the cron jobs."""
-    sched = scheduler._build_scheduler()
+    """A paused scheduler with one cron job."""
+    actor = mock.Mock(actor_name="daily_task", fn=lambda: None)
+    with mock.patch.object(scheduler, "_JOBS", {}):
+        scheduler.cron("0 3 * * *")(actor)
+        sched = scheduler._build_scheduler()
     try:
         yield sched
     finally:
@@ -154,6 +186,16 @@ def test_broker_client_gets_socket_timeouts() -> None:
     options = broker.client.connection_pool.connection_kwargs
     assert options["socket_timeout"] == scheduler._REDIS_TIMEOUT
     assert options["socket_connect_timeout"] == scheduler._REDIS_TIMEOUT
+
+
+def test_scheduler_does_not_write_the_task_history() -> None:
+    """The scheduler removes only the task history middleware of its broker."""
+    timeout = TimeLimit()
+    broker = StubBroker(middleware=[timeout, AdminMiddleware()])
+    with mock.patch("dramatiq.get_broker", return_value=broker):
+        scheduler._disable_task_history()
+
+    assert broker.middleware == [timeout]
 
 
 def test_refresh_interval_leaves_room_for_socket_timeout() -> None:

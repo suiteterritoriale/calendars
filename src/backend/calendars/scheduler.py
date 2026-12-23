@@ -22,6 +22,7 @@ import dramatiq
 import redis
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from django_dramatiq.middleware import AdminMiddleware
 from redis.exceptions import LockError, RedisError
 from redis.lock import Lock
 from sentry_sdk.crons import monitor
@@ -164,6 +165,21 @@ def _set_broker_timeouts() -> None:
     )
 
 
+def _disable_task_history() -> None:
+    """Do not write the task history when this process sends a task.
+
+    A write to a PostgreSQL that does not answer can block the send, and
+    APScheduler then skips the next runs of this job. The worker writes the
+    row when it starts the task.
+    """
+    broker = dramatiq.get_broker()
+    broker.middleware = [
+        middleware
+        for middleware in broker.middleware
+        if not isinstance(middleware, AdminMiddleware)
+    ]
+
+
 def _resume(sched: BackgroundScheduler) -> None:
     """Resume the scheduler, without the runs of the past.
 
@@ -228,6 +244,7 @@ def run_scheduler() -> NoReturn:
     blocks then try to release the lock. They ignore a Redis error.
     """
     _set_broker_timeouts()
+    _disable_task_history()
     url = settings.SCHEDULER_REDIS_URL
     if not url:
         _run_without_lock(_LOCK_REFRESH_INTERVAL)

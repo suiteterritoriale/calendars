@@ -107,10 +107,10 @@ without the `is_sync_managed` flag). When a Messages share targets the
 same user and calendar as a manual share, the sync takes over that
 share: it sets the access and the `is_sync_managed` flag.
 
-**Recurring background sync**: the worker sends `sync_all_mailbox_acls`
-every 15 minutes. It iterates users with an email and resyncs their
-mailbox shares. With `--enqueue`, the management command sends this
-task to the worker and exits.
+**Recurring background sync**: with `FEATURE_MESSAGES_INTEGRATION`,
+the worker sends `sync_all_mailbox_acls` every 15 minutes. It iterates
+users with an email and resyncs their mailbox shares. With `--enqueue`,
+the management command sends this task to the worker and exits.
 
 By default, each worker starts a scheduler process
 (`calendars/scheduler.py`). The schedulers try to get the

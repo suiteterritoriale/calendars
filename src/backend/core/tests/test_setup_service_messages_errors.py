@@ -82,7 +82,7 @@ def test_messages_empty_answer_removes_the_shares():
 
 
 def test_sync_task_counts_a_messages_failure(core_caplog):
-    """The sync task counts a Messages error and sends no sync to CalDAV."""
+    """The sync task counts a Messages error, and fails when all users fail."""
     factories.UserFactory(organization=factories.OrganizationFactory())
     service, internal_request = _service()
 
@@ -91,6 +91,7 @@ def test_sync_task_counts_a_messages_failure(core_caplog):
         mock.patch.object(
             MessagesService, "_request", side_effect=requests.ConnectionError("down")
         ),
+        pytest.raises(RuntimeError),
     ):
         sync_all_mailbox_acls()
 
@@ -98,6 +99,33 @@ def test_sync_task_counts_a_messages_failure(core_caplog):
         core_caplog.record_tuples
     )
     internal_request.assert_not_called()
+
+
+def test_sync_task_succeeds_when_some_users_fail(core_caplog):
+    """One user that fails does not make the sync task fail."""
+    org = factories.OrganizationFactory()
+    factories.UserFactory.create_batch(2, organization=org)
+    service, _ = _service()
+
+    with (
+        mock.patch("core.services.setup_service.SetupService", return_value=service),
+        mock.patch.object(
+            service, "sync_user_mailboxes", side_effect=[MessagesServiceError, {}]
+        ),
+    ):
+        sync_all_mailbox_acls()
+
+    assert ("core.tasks", logging.WARNING, SYNC_SUMMARY.format(1, 1)) in (
+        core_caplog.record_tuples
+    )
+
+
+def test_sync_task_fails_without_messages_configuration(settings):
+    """A missing Messages setting makes the sync task fail."""
+    settings.MESSAGES_API_URL = None
+
+    with pytest.raises(MessagesServiceError):
+        sync_all_mailbox_acls()
 
 
 def test_mailbox_lookup_by_email_failure_raises():
