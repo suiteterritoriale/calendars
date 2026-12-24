@@ -89,7 +89,7 @@ describe("splitSeries", () => {
     const events = source();
     const master = events.find((e) => !e.recurrenceId)!;
 
-    const result = splitSeries(events, master, edited(events), wall(17, 9));
+    const result = splitSeries(events, master, edited(events), wall(17, 9), wall(17, 8));
 
     expect(partstatOf(result.master, "guest@x.test")).toBe("ACCEPTED");
   });
@@ -98,7 +98,7 @@ describe("splitSeries", () => {
     const events = source();
     const master = events.find((e) => !e.recurrenceId)!;
 
-    const { overrides } = splitSeries(events, master, edited(events), wall(17, 9));
+    const { overrides } = splitSeries(events, master, edited(events), wall(17, 9), wall(17, 8));
 
     const first = overrides.find(
       (e) => e.recurrenceId?.value.date.getTime() === wall(17, 10).getTime(),
@@ -112,7 +112,7 @@ describe("splitSeries", () => {
     const events = source();
     const master = events.find((e) => !e.recurrenceId)!;
 
-    const result = splitSeries(events, master, edited(events), wall(17, 9));
+    const result = splitSeries(events, master, edited(events), wall(17, 9), wall(17, 8));
 
     const moved = result.overrides.find((e) => e.summary === "Weekly (moved)")!;
     expect(moved.uid).toBe("new");
@@ -128,7 +128,7 @@ describe("splitSeries", () => {
     const events = source();
     const master = events.find((e) => !e.recurrenceId)!;
 
-    const result = splitSeries(events, master, edited(events), wall(17, 9));
+    const result = splitSeries(events, master, edited(events), wall(17, 9), wall(17, 8));
 
     const answer = result.overrides.find((e) => e.summary === "Weekly (answer)")!;
     const jan7 = new Date(Date.UTC(2027, 0, 7, 10));
@@ -142,7 +142,7 @@ describe("splitSeries", () => {
     const master = events.find((e) => !e.recurrenceId)!;
     const longer = edited(events, 12);
 
-    const result = splitSeries(events, master, longer, wall(17, 9));
+    const result = splitSeries(events, master, longer, wall(17, 9), wall(17, 8));
 
     const answer = result.overrides.find((e) => e.summary === "Weekly (answer)")!;
     expect(answer.end?.local?.date).toEqual(new Date(Date.UTC(2027, 0, 7, 12)));
@@ -157,7 +157,7 @@ describe("splitSeries", () => {
     const master = events.find((e) => !e.recurrenceId)!;
     const longer = withDuration(edited(events), 2);
 
-    const result = splitSeries(events, master, longer, wall(17, 9));
+    const result = splitSeries(events, master, longer, wall(17, 9), wall(17, 8));
 
     const answer = result.overrides.find((e) => e.summary === "Weekly (answer)")!;
     expect(answer.end).toBeUndefined();
@@ -207,6 +207,7 @@ describe("splitSeries", () => {
       master,
       unchanged,
       new Date(Date.UTC(2026, 2, 22, 0)),
+      new Date("2026-03-21T23:00:00Z"),
     );
 
     expect(overrides[0].end?.local?.date).toEqual(new Date(Date.UTC(2026, 2, 29, 5)));
@@ -219,7 +220,13 @@ describe("splitSeries", () => {
     const events = source().map(withoutEnd);
     const master = events.find((e) => !e.recurrenceId)!;
 
-    const result = splitSeries(events, master, withoutEnd(edited(events)), wall(17, 9));
+    const result = splitSeries(
+      events,
+      master,
+      withoutEnd(edited(events)),
+      wall(17, 9),
+      wall(17, 8),
+    );
 
     const answer = result.overrides.find((e) => e.summary === "Weekly (answer)")!;
     expect(answer.start.local?.date).toEqual(new Date(Date.UTC(2027, 0, 7, 10)));
@@ -238,7 +245,7 @@ describe("splitSeries", () => {
       ],
     };
 
-    const result = splitSeries(events, master, next, wall(17, 9));
+    const result = splitSeries(events, master, next, wall(17, 9), wall(17, 8));
 
     for (const override of result.overrides) {
       expect(override.attendees?.map((a) => a.email)).toEqual(["org@x.test", "new@x.test"]);
@@ -258,7 +265,7 @@ describe("splitSeries", () => {
       url: "https://visio.example/new",
     };
 
-    const result = splitSeries(events, master, next, wall(17, 9));
+    const result = splitSeries(events, master, next, wall(17, 9), wall(17, 8));
 
     const answer = result.overrides.find((e) => partstatOf(e, "guest@x.test") === "TENTATIVE")!;
     expect(answer).toMatchObject({
@@ -277,7 +284,7 @@ describe("splitSeries", () => {
     const master = events.find((e) => !e.recurrenceId)!;
     const next: IcsEvent = { ...edited(events), class: "PRIVATE", timeTransparent: "TRANSPARENT" };
 
-    const result = splitSeries(events, master, next, wall(17, 9));
+    const result = splitSeries(events, master, next, wall(17, 9), wall(17, 8));
 
     const answer = result.overrides.find((e) => e.summary === "Weekly (answer)")!;
     expect(answer.class).toBe("PRIVATE");
@@ -291,7 +298,7 @@ describe("splitSeries", () => {
     const master = events.find((e) => !e.recurrenceId)!;
     const next: IcsEvent = { ...edited(events), class: "PRIVATE" };
 
-    const result = splitSeries(events, master, next, wall(17, 9));
+    const result = splitSeries(events, master, next, wall(17, 9), wall(17, 8));
 
     for (const override of result.overrides) expect(override.class).toBe("PRIVATE");
   });
@@ -301,7 +308,7 @@ describe("splitSeries", () => {
     const master = events.find((e) => !e.recurrenceId)!;
     const next: IcsEvent = { ...edited(events), organizer: { email: "other@x.test" } };
 
-    const result = splitSeries(events, master, next, wall(17, 9));
+    const result = splitSeries(events, master, next, wall(17, 9), wall(17, 8));
 
     expect(result.overrides.length).toBeGreaterThan(1);
     for (const override of result.overrides) {
@@ -315,7 +322,7 @@ describe("splitSeries", () => {
     const next: IcsEvent = { ...edited(events), attendees: master.attendees };
     const withoutEdited = events.filter((e) => !e.recurrenceId);
 
-    const result = splitSeries(withoutEdited, master, next, wall(17, 9));
+    const result = splitSeries(withoutEdited, master, next, wall(17, 9), wall(17, 8));
 
     expect(result.overrides).toEqual([]);
   });
@@ -345,6 +352,7 @@ describe("splitSeries, later dates that a fixed offset cannot place", () => {
       master,
       editedOn(events, 18, { frequency: "WEEKLY" }),
       wall(17, 9),
+      wall(17, 8),
     );
 
     const moved = result.overrides.find((e) => e.summary === "Weekly (moved)")!;
@@ -363,6 +371,7 @@ describe("splitSeries, later dates that a fixed offset cannot place", () => {
       master,
       editedOn(events, 17, { frequency: "WEEKLY", interval: 2 }),
       wall(17, 9),
+      wall(17, 8),
     );
 
     expect(result.master.exceptionDates).toBeUndefined();
@@ -378,6 +387,7 @@ describe("splitSeries, later dates that a fixed offset cannot place", () => {
       master,
       editedOn(events, 18, { frequency: "MONTHLY" }),
       wall(17, 9),
+      wall(17, 8),
     );
 
     expect(result.master.exceptionDates).toBeUndefined();
@@ -393,6 +403,7 @@ describe("splitSeries, later dates that a fixed offset cannot place", () => {
       master,
       editedOn(events, 17, { frequency: "MONTHLY", interval: 1 }),
       wall(17, 9),
+      wall(17, 8),
     );
 
     const moved = result.overrides.find((e) => e.summary === "Weekly (moved)")!;
@@ -405,7 +416,13 @@ describe("splitSeries, later dates that a fixed offset cannot place", () => {
     const events = withRule(source(), thursdays);
     const master = events.find((e) => !e.recurrenceId)!;
 
-    const result = splitSeries(events, master, editedOn(events, 24, thursdays), wall(17, 9));
+    const result = splitSeries(
+      events,
+      master,
+      editedOn(events, 24, thursdays),
+      wall(17, 9),
+      wall(17, 8),
+    );
 
     const answer = result.overrides.find((e) => e.summary === "Weekly (answer)")!;
     expect(answer.recurrenceId!.value.local?.date).toEqual(new Date(Date.UTC(2027, 0, 14, 10)));
@@ -423,6 +440,7 @@ describe("splitSeries, later dates that a fixed offset cannot place", () => {
       master,
       editedOn(events, 18, { frequency: "WEEKLY", byDay: [{ day: "TH" }] }),
       wall(17, 9),
+      wall(17, 8),
     );
 
     expect(result.master.exceptionDates).toBeUndefined();
@@ -436,7 +454,13 @@ describe("splitSeries, later dates that a fixed offset cannot place", () => {
     const events = withRule(source(), rule);
     const master = events.find((e) => !e.recurrenceId)!;
 
-    const result = splitSeries(events, master, editedOn(events, 24, rule), wall(17, 9));
+    const result = splitSeries(
+      events,
+      master,
+      editedOn(events, 24, rule),
+      wall(17, 9),
+      wall(17, 8),
+    );
 
     expect(result.overrides.find((e) => e.summary === "Weekly (answer)")).toBeUndefined();
     expect(result.overrides.find((e) => e.summary === "Weekly (moved)")).toBeDefined();
@@ -463,7 +487,7 @@ describe("splitSeries, series in UTC", () => {
     expect(master.start.local).toBeUndefined();
 
     // The form writes the edit in the timezone of the browser.
-    const result = splitSeries(events, master, edited(source()), wall(17, 9));
+    const result = splitSeries(events, master, edited(source()), wall(17, 9), wall(17, 8));
 
     expect(result.master.exceptionDates?.map((d) => d.local?.date)).toEqual([wall(31, 10)]);
     const first = result.overrides.find((e) => partstatOf(e, "guest@x.test") === "DECLINED");
@@ -520,7 +544,13 @@ describe("splitSeries, series in UTC", () => {
       summary: "Weekly sync",
     } as IcsEvent;
 
-    const result = splitSeries(events, master, next, new Date(Date.UTC(2026, 2, 19, 10)));
+    const result = splitSeries(
+      events,
+      master,
+      next,
+      new Date(Date.UTC(2026, 2, 19, 10)),
+      new Date(Date.UTC(2026, 2, 19, 9)),
+    );
 
     expect(result.master.exceptionDates?.map((d) => d.local?.date)).toEqual([
       new Date(Date.UTC(2026, 3, 2, 10)),
@@ -552,10 +582,60 @@ describe("splitSeries, series in UTC", () => {
     const day = (d: number) => ({ type: "DATE" as const, date: new Date(Date.UTC(2026, 11, d)) });
     const next = { ...master, uid: "new", start: day(17), end: day(18) } as IcsEvent;
 
-    const result = splitSeries(events, master, next, new Date(Date.UTC(2026, 11, 17)));
+    const result = splitSeries(events, master, next, day(17).date, day(17).date);
 
     expect(result.master.exceptionDates?.map((d) => d.date)).toEqual([
       new Date(Date.UTC(2026, 11, 31)),
+    ]);
+  });
+
+  it.each([
+    // 01:30 occurs twice in New York on 2026-11-01.
+    ["America/New_York", "2026-11-01T01:30:00Z", "2026-11-01T05:30:00Z"],
+    ["America/New_York", "2026-11-01T01:30:00Z", "2026-11-01T06:30:00Z"],
+    // 02:30 occurs twice in Paris on 2026-10-25.
+    ["Europe/Paris", "2026-10-25T02:30:00Z", "2026-10-25T00:30:00Z"],
+    ["Europe/Paris", "2026-10-25T02:30:00Z", "2026-10-25T01:30:00Z"],
+  ])("splits a UTC series in the repeated hour in %s (%s, %s)", (timezone, wallTime, instant) => {
+    const day = 24 * 60 * 60 * 1000;
+    const cutoff = new Date(wallTime);
+    const first = new Date(instant);
+    const utc = (weeks: number) => ({
+      type: "DATE-TIME" as const,
+      date: new Date(first.getTime() + weeks * 7 * day),
+    });
+    const at = (date: Date) => ({
+      type: "DATE-TIME" as const,
+      date,
+      local: { date, timezone, tzoffset: "+0000" },
+    });
+    const base = source().find((e) => !e.recurrenceId)!;
+    const master = {
+      ...base,
+      start: utc(-1),
+      end: utc(-1),
+      exceptionDates: [utc(1)],
+    } as IcsEvent;
+    const answer = {
+      ...master,
+      recurrenceRule: undefined,
+      exceptionDates: undefined,
+      recurrenceId: { value: utc(0) },
+      start: utc(0),
+      end: utc(0),
+      attendees: base.attendees!.map((a) =>
+        a.email === "guest@x.test" ? { ...a, partstat: "DECLINED" } : a,
+      ),
+    } as IcsEvent;
+    const next = { ...master, uid: "new", start: at(cutoff), end: at(cutoff) } as IcsEvent;
+
+    const result = splitSeries([master, answer], master, next, cutoff, first);
+
+    expect(result.overrides).toHaveLength(1);
+    expect(result.overrides[0].recurrenceId!.value.local?.date).toEqual(cutoff);
+    expect(partstatOf(result.overrides[0], "guest@x.test")).toBe("DECLINED");
+    expect(result.master.exceptionDates?.map((d) => d.local?.date)).toEqual([
+      new Date(cutoff.getTime() + 7 * day),
     ]);
   });
 });

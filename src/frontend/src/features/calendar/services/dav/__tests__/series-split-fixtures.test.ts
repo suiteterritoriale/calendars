@@ -17,7 +17,7 @@ import path from "node:path";
 import { convertIcsCalendar, type IcsDateObject, type IcsEvent } from "ts-ics";
 import { CalDavService } from "../CalDavService";
 import { splitSeries, type SplitSeries } from "../helpers/series";
-import { fromWallClock } from "../helpers/timezone";
+import { fromWallClock } from "./from-wall-clock";
 import { SPLIT_CASES, type SplitCase } from "./series-split-cases";
 
 const FIXTURES = path.resolve(process.cwd(), "../backend/core/tests/fixtures/series_split");
@@ -84,7 +84,9 @@ const splitBody = (c: SplitCase): Promise<string> => {
     start: formDate(c.start, c.timezone),
     end: formDate(c.end, c.timezone),
   } as IcsEvent;
-  return createBody(splitSeries(events, master, next, wallOf(c.cutoff)));
+  const cutoff = wallOf(c.cutoff);
+  const instant = c.timezone ? fromWallClock(cutoff, c.timezone) : cutoff;
+  return createBody(splitSeries(events, master, next, cutoff, instant));
 };
 
 const guestAnswer = (event: IcsEvent) =>
