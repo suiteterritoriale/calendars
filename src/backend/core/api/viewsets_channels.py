@@ -36,8 +36,15 @@ class ChannelViewSet(viewsets.GenericViewSet):
     serializer_class = serializers.ChannelSerializer
 
     def get_queryset(self):
-        return models.Channel.objects.filter(user=self.request.user).select_related(
-            "organization", "user"
+        """Get the channels the user owns.
+
+        On a global channel, the user is only the audit creator: managing it
+        here would let them act as any user.
+        """
+        return (
+            models.Channel.objects.filter(user=self.request.user)
+            .exclude(scope_level=ChannelScopeLevel.GLOBAL)
+            .select_related("organization", "user")
         )
 
     def list(self, request):

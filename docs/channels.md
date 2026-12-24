@@ -178,7 +178,7 @@ at runtime by SabreDAV, not checked at channel creation time.
 1. **Creation**: via the `/api/v1.0/channels/` endpoint (user/calendar
    scope) or Django admin / management command (global scope). The token
    is returned exactly once on creation. Global channels cannot be
-   created via the API.
+   created or managed via the API, even by their audit user.
 
 2. **Token rotation**: `POST /api/v1.0/channels/{id}/regenerate-token/`
    rotates the token. The old token is immediately invalidated.

@@ -186,6 +186,28 @@ class TestChannelAPI:
         assert data["scope_level"] == "user"
         assert data["user"] == str(user.pk)
 
+    def test_global_channel_hidden_from_audit_user(self, authenticated_client):
+        """The audit user of a global channel cannot manage it."""
+        client, user = authenticated_client
+        channel = models.Channel.objects.create(
+            name="global",
+            user=user,
+            scope_level="global",
+            settings={"scopes": ["calendars:read"]},
+            encrypted_settings={"token": "secret"},
+        )
+        url = f"{CHANNELS_URL}{channel.pk}/"
+
+        assert client.get(CHANNELS_URL).json() == []
+        response = client.patch(url, {"scopes": ["calendars:write"]}, format="json")
+        assert response.status_code == 404
+        assert client.post(f"{url}regenerate-token/").status_code == 404
+        assert client.delete(url).status_code == 404
+
+        channel.refresh_from_db()
+        assert channel.scopes == ["calendars:read"]
+        assert channel.encrypted_settings["token"] == "secret"
+
     def test_create_channel_with_scopes(self, authenticated_client):
         client, _user = authenticated_client
         response = client.post(

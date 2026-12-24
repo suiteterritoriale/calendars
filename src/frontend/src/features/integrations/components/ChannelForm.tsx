@@ -12,7 +12,6 @@ type ChannelFormProps = {
   name: string;
   onNameChange: (name: string) => void;
   scopes: ChannelScopeValue[];
-  offeredScopes: readonly ChannelScopeValue[];
   onScopesChange: (scopes: ChannelScopeValue[]) => void;
   /** Show the active toggle. Omit on create. */
   isActive?: boolean;
@@ -29,7 +28,6 @@ export const ChannelForm = ({
   name,
   onNameChange,
   scopes,
-  offeredScopes,
   onScopesChange,
   isActive,
   onIsActiveChange,
@@ -58,14 +56,7 @@ export const ChannelForm = ({
           disabled={disabled}
         />
       )}
-      {showScopes && (
-        <ScopeEditor
-          scopes={scopes}
-          offeredScopes={offeredScopes}
-          onChange={onScopesChange}
-          disabled={disabled}
-        />
-      )}
+      {showScopes && <ScopeEditor scopes={scopes} onChange={onScopesChange} disabled={disabled} />}
       {onRegenerate && (
         <div className="channel-edit-modal__regenerate">
           <div>

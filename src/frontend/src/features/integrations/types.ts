@@ -7,6 +7,10 @@ export const CHANNEL_SCOPES = [
 
 export type ChannelScopeValue = (typeof CHANNEL_SCOPES)[number];
 
+// The backend allows calendars:write only on global channels, which users
+// cannot manage. The scopes a user can pick leave it out.
+export const USER_CHANNEL_SCOPES = CHANNEL_SCOPES.filter((scope) => scope !== "calendars:write");
+
 // Backend-enforced enum values. Keep these in sync with:
 // - src/backend/core/api/serializers.py (ChannelCreateSerializer.type choices)
 // - src/backend/core/enums.py (ChannelScopeLevel)
@@ -37,17 +41,6 @@ export type ChannelWithToken = Channel & {
   token: string;
   password: string;
 };
-
-/**
- * Give the scopes a user can pick for a channel, or for a new channel when
- * there is none. The backend allows calendars:write only on global channels,
- * which users cannot create. A channel that is global, or that already has
- * that scope from an older version, keeps the option so it can be removed.
- */
-export const getOfferedScopes = (channel?: Channel): readonly ChannelScopeValue[] =>
-  channel?.scope_level === "global" || channel?.scopes.includes("calendars:write")
-    ? CHANNEL_SCOPES
-    : CHANNEL_SCOPES.filter((scope) => scope !== "calendars:write");
 
 export type ChannelCreateRequest = {
   name: string;
