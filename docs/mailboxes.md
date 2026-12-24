@@ -28,6 +28,11 @@ ensures that sharing works even if the target user hasn't opened the app
 yet. Mailbox principals are never auto-created — they are provisioned
 exclusively via `POST /internal-api/calendars/`.
 
+The path of a user principal is always in lowercase. The login stores
+the email in lowercase, and `findByUri` creates the principal in
+lowercase. A share to `Alice@company.com` thus reaches the principal
+that `alice@company.com` logs in with.
+
 **Calendars** are never auto-created. The user must go through
 `POST /api/v1.0/setup/` to create their first calendar. The frontend
 shows the setup modal when the user owns no calendar.
