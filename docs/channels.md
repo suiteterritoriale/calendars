@@ -180,8 +180,11 @@ at runtime by SabreDAV, not checked at channel creation time.
    is returned exactly once on creation. Global channels cannot be
    created or managed via the API, even by their audit user.
 
-2. **Token rotation**: `POST /api/v1.0/channels/{id}/regenerate-token/`
-   rotates the token. The old token is immediately invalidated.
+2. **Token rotation**: owners of user and calendar channels can rotate
+   tokens via `POST /api/v1.0/channels/{id}/regenerate-token/`. For global
+   channels, use Django admin. Both single and bulk rotation in Django
+   admin require the `core.change_channel` permission. Rotation immediately
+   invalidates the old token.
 
 3. **Deactivation**: set `is_active=False` to disable without deleting.
 
