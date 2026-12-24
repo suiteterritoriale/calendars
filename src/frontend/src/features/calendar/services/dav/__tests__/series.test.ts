@@ -591,12 +591,12 @@ describe("splitSeries, series in UTC", () => {
 
   it.each([
     // 01:30 occurs twice in New York on 2026-11-01.
-    ["America/New_York", "2026-11-01T01:30:00Z", "2026-11-01T05:30:00Z"],
-    ["America/New_York", "2026-11-01T01:30:00Z", "2026-11-01T06:30:00Z"],
+    ["America/New_York", "2026-11-01T01:30:00Z", "-0400", "2026-11-01T05:30:00Z"],
+    ["America/New_York", "2026-11-01T01:30:00Z", "-0500", "2026-11-01T06:30:00Z"],
     // 02:30 occurs twice in Paris on 2026-10-25.
-    ["Europe/Paris", "2026-10-25T02:30:00Z", "2026-10-25T00:30:00Z"],
-    ["Europe/Paris", "2026-10-25T02:30:00Z", "2026-10-25T01:30:00Z"],
-  ])("splits a UTC series in the repeated hour in %s (%s, %s)", (timezone, wallTime, instant) => {
+    ["Europe/Paris", "2026-10-25T02:30:00Z", "+0200", "2026-10-25T00:30:00Z"],
+    ["Europe/Paris", "2026-10-25T02:30:00Z", "+0100", "2026-10-25T01:30:00Z"],
+  ])("stays in UTC in the repeated hour in %s (%s %s)", (timezone, wallTime, tzoffset, instant) => {
     const day = 24 * 60 * 60 * 1000;
     const cutoff = new Date(wallTime);
     const first = new Date(instant);
@@ -604,11 +604,11 @@ describe("splitSeries, series in UTC", () => {
       type: "DATE-TIME" as const,
       date: new Date(first.getTime() + weeks * 7 * day),
     });
-    const at = (date: Date) => ({
+    const edit = {
       type: "DATE-TIME" as const,
-      date,
-      local: { date, timezone, tzoffset: "+0000" },
-    });
+      date: cutoff,
+      local: { date: cutoff, timezone, tzoffset },
+    };
     const base = source().find((e) => !e.recurrenceId)!;
     const master = {
       ...base,
@@ -627,15 +627,14 @@ describe("splitSeries, series in UTC", () => {
         a.email === "guest@x.test" ? { ...a, partstat: "DECLINED" } : a,
       ),
     } as IcsEvent;
-    const next = { ...master, uid: "new", start: at(cutoff), end: at(cutoff) } as IcsEvent;
+    const next = { ...master, uid: "new", start: edit, end: edit } as IcsEvent;
 
     const result = splitSeries([master, answer], master, next, cutoff, first);
 
+    expect(result.master.start).toEqual(utc(0));
+    expect(result.master.exceptionDates?.map((d) => d.date)).toEqual([utc(1).date]);
     expect(result.overrides).toHaveLength(1);
-    expect(result.overrides[0].recurrenceId!.value.local?.date).toEqual(cutoff);
+    expect(result.overrides[0].recurrenceId!.value.date).toEqual(first);
     expect(partstatOf(result.overrides[0], "guest@x.test")).toBe("DECLINED");
-    expect(result.master.exceptionDates?.map((d) => d.local?.date)).toEqual([
-      new Date(cutoff.getTime() + 7 * day),
-    ]);
   });
 });

@@ -16,7 +16,8 @@ import {
   savedHidesAttendees,
   withHiddenAttendees,
 } from "../../../services/dav/helpers/ics";
-import { RSVP_BLOCKER_MESSAGE_KEYS, toOccurrenceInstant } from "../utils/rsvp";
+import { toOccurrenceInstant } from "../../../services/dav/helpers/timezone";
+import { RSVP_BLOCKER_MESSAGE_KEYS } from "../utils/rsvp";
 import { getDavErrorMessageKey } from "../utils/errors";
 
 import type {
@@ -418,14 +419,14 @@ export const useSchedulerHandlers = ({
           throw new Error("Source event not found");
         }
 
-        // Use the ORIGINAL occurrence date for the UNTIL boundary
+        // Use the ORIGINAL occurrence for the UNTIL boundary
         const { date: occurrenceDate, instant } = getOccurrence();
 
         // Truncate the original series: sets UNTIL, removes overrides and
         // EXDATEs >= cutoff in one atomic PUT (prevents orphan overrides).
         const truncateResult = await caldavService.truncateRecurringSeries(
           modalState.eventUrl,
-          occurrenceDate,
+          instant,
           event.uid,
           fetchResult.data.etag,
         );
@@ -680,14 +681,17 @@ export const useSchedulerHandlers = ({
             fetchResult.success && fetchResult.data ? (fetchResult.data.data.events ?? []) : [];
           const sourceEvent = sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
 
-          // If deleting from first occurrence, delete entire series
-          // Use local.date (fake UTC) to match occurrenceDate format (also fake UTC)
-          const sourceStartDate = sourceEvent?.start.local?.date ?? sourceEvent?.start.date;
-          if (
-            sourceEvent &&
-            sourceStartDate &&
-            occurrenceDate.getTime() <= sourceStartDate.getTime()
-          ) {
+          const instant = toOccurrenceInstant(event.recurrenceId?.value ?? event.start);
+
+          // If deleting from first occurrence, delete entire series.
+          // Compare wall-clock times (fake UTC), or instants for a UTC series.
+          const sourceStart = sourceEvent?.start;
+          const isFirst =
+            !!sourceStart &&
+            (sourceStart.local
+              ? occurrenceDate.getTime() <= sourceStart.local.date.getTime()
+              : instant.getTime() <= sourceStart.date.getTime());
+          if (isFirst) {
             const deleteResult = await withEtagRetry(
               caldavService,
               modalState.eventUrl,
@@ -705,7 +709,7 @@ export const useSchedulerHandlers = ({
               (etag) =>
                 caldavService.truncateRecurringSeries(
                   modalState.eventUrl!,
-                  occurrenceDate,
+                  instant,
                   event.uid,
                   etag,
                 ),
@@ -941,7 +945,7 @@ export const useSchedulerHandlers = ({
           // EXDATEs >= cutoff in one atomic PUT (prevents orphan overrides).
           const truncateResult = await caldavService.truncateRecurringSeries(
             eventUrl,
-            occurrence.date,
+            occurrence.instant,
             extProps.uid,
             fetchResult.data.etag,
           );

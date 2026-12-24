@@ -8,6 +8,7 @@ import {
 } from "../utils/dateFormatters";
 
 import type {
+  IcsDateObject,
   IcsEvent,
   IcsAttendee,
   IcsAlarm,
@@ -19,10 +20,23 @@ import type {
 } from "ts-ics";
 import type { EventCalendarAdapter } from "../../../services/dav/EventCalendarAdapter";
 import { hidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
+import { toOccurrenceInstant, toWallClock } from "../../../services/dav/helpers/timezone";
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
 import type { AttachmentMeta, EventFormSectionId } from "../types";
 
 const BROWSER_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/**
+ * Tell if the UTC offset of `original` is correct for a wall-clock time in
+ * the browser timezone. The form shows no offset, so in the hour that
+ * occurs twice at the end of daylight saving time, the offset of the
+ * original event tells which of the two instants to keep.
+ */
+const hasValidOffset = (original: IcsDateObject | null | undefined, wall: Date): boolean => {
+  if (original?.local?.timezone !== BROWSER_TIMEZONE) return false;
+  const instant = toOccurrenceInstant({ ...original, date: wall });
+  return toWallClock(instant, BROWSER_TIMEZONE).getTime() === wall.getTime();
+};
 
 interface UseEventFormParams {
   event: Partial<IcsEvent> | null;
@@ -381,7 +395,9 @@ export const useEventForm = ({
           local: {
             date: fakeUtcStart,
             timezone: BROWSER_TIMEZONE,
-            tzoffset: adapter.getTimezoneOffset(startDate, BROWSER_TIMEZONE),
+            tzoffset: hasValidOffset(event?.start, fakeUtcStart)
+              ? event!.start!.local!.tzoffset
+              : adapter.getTimezoneOffset(startDate, BROWSER_TIMEZONE),
           },
         },
         end: {
@@ -390,7 +406,9 @@ export const useEventForm = ({
           local: {
             date: fakeUtcEnd,
             timezone: BROWSER_TIMEZONE,
-            tzoffset: adapter.getTimezoneOffset(endDate, BROWSER_TIMEZONE),
+            tzoffset: hasValidOffset(event?.end, fakeUtcEnd)
+              ? event!.end!.local!.tzoffset
+              : adapter.getTimezoneOffset(endDate, BROWSER_TIMEZONE),
           },
         },
         organizer,

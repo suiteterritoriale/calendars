@@ -6,7 +6,7 @@ import {
   type IcsRecurrenceRule,
 } from "ts-ics";
 
-import { toWallClock } from "./timezone";
+import { isRepeatedTime, toOccurrenceInstant, toWallClock } from "./timezone";
 
 const emailsOf = (attendees: IcsAttendee[] | undefined): Set<string> =>
   new Set(attendees?.map((a) => a.email.toLowerCase()));
@@ -103,7 +103,7 @@ export interface SplitSeries {
  * Give the wall-clock time of a date in the timezone ("fake UTC"). A
  * date, or no timezone, keeps the value.
  */
-const wallClock = (value: IcsDateObject, timezone: string | undefined): Date => {
+export const wallClock = (value: IcsDateObject, timezone: string | undefined): Date => {
   if (!timezone || value.type === "DATE") return value.date;
   if (value.local?.timezone === timezone) return value.local.date;
   return toWallClock(value.date, timezone);
@@ -173,6 +173,19 @@ const atWallClock = (master: IcsEvent, wall: Date): IcsDateObject => ({
   local: master.start.local && { ...master.start.local, date: wall },
 });
 
+/** Give an event with its start and end in UTC. */
+const inUtc = (event: IcsEvent): IcsEvent => {
+  const toUtc = (value: IcsDateObject): IcsDateObject => ({
+    type: value.type,
+    date: toOccurrenceInstant(value),
+  });
+  return {
+    ...event,
+    start: toUtc(event.start),
+    ...(event.end && { end: toUtc(event.end) }),
+  } as IcsEvent;
+};
+
 /**
  * Build the new series of a "this and future" edit.
  *
@@ -180,8 +193,11 @@ const atWallClock = (master: IcsEvent, wall: Date): IcsDateObject => ({
  * new series. `cutoff` is the original time of the edited occurrence, as
  * wall-clock time in the timezone of `oldMaster`, or of the edit when
  * `oldMaster` has no timezone. `cutoffInstant` is the same time as a real
- * instant. The wall-clock time alone is ambiguous in the hour that occurs
- * twice when daylight saving time ends.
+ * instant.
+ *
+ * The new series has the timezone of the edit. But a UTC series stays in
+ * UTC when the edit starts or ends in the hour that occurs twice at the
+ * end of daylight saving time. A TZID date would lose the instant.
  *
  * The attendees keep the PARTSTAT of the old master, not the answer for
  * one date. The overrides and EXDATEs after the cutoff move to the new
@@ -205,6 +221,11 @@ export const splitSeries = (
   // UTC, as the instant of the cutoff.
   const zone = oldMaster.start.local?.timezone;
   const allDay = oldMaster.start.type === "DATE";
+  const inRepeatedHour =
+    isRepeatedTime(newMaster.start) || (!!newMaster.end && isRepeatedTime(newMaster.end));
+  if (!zone && !allDay && inRepeatedHour) {
+    return splitSeries(source, oldMaster, inUtc(newMaster), cutoffInstant, cutoffInstant);
+  }
   const cutoffInZone = zone || allDay ? cutoff : cutoffInstant;
   const newStart = newMaster.start.local?.date ?? newMaster.start.date;
   const fromCutoff = (value: IcsDateObject): number =>
