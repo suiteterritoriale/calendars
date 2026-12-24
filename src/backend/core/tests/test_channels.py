@@ -601,6 +601,8 @@ class TestCalDAVProxyChannelAuth:  # pylint: disable=too-many-public-methods
                 HTTP_DEPTH="1",
             )
         assert response.status_code == 207
+        channel.refresh_from_db()
+        assert channel.last_used_at is not None
 
     @patch("core.api.viewsets_caldav.CalDAVHTTPClient")
     def test_read_scope_cannot_put(self, _mock_http_cls):
@@ -955,10 +957,45 @@ class TestCalDAVProxyChannelAuth:  # pylint: disable=too-many-public-methods
         )
 
         assert response.status_code == 403
-        assert response.content.decode() == (
-            "Unknown user" if scope_level == "global" else "Channel user is inactive"
-        )
+        assert response.content == b"Unknown user"
         mock_http_cls.assert_not_called()
+        channel.refresh_from_db()
+        assert channel.last_used_at is None
+
+    @pytest.mark.parametrize(
+        ("other_email", "other_is_active"),
+        [
+            ("shared@example.com", False),
+            ("shared@example.com", True),
+            ("Shared@Example.com", True),
+        ],
+    )
+    @patch("core.api.viewsets_caldav.CalDAVHTTPClient")
+    def test_global_channel_ambiguous_email_rejected(
+        self, mock_http_cls, other_email: str, other_is_active: bool
+    ) -> None:
+        """A global channel cannot act for an email that several users share."""
+        email = "shared@example.com"
+        factories.UserFactory(email=email)
+        factories.UserFactory(email=other_email, is_active=other_is_active)
+        channel = factories.ChannelFactory(
+            scope_level="global",
+            user=None,
+            settings={"scopes": ["calendars:read"]},
+        )
+        token = channel.encrypted_settings["token"]
+
+        response = APIClient().generic(
+            "PROPFIND",
+            f"/caldav/calendars/users/{email}/",
+            HTTP_AUTHORIZATION=_basic_auth(email, channel.pk, token),
+        )
+
+        assert response.status_code == 403
+        assert response.content == b"Unknown user"
+        mock_http_cls.assert_not_called()
+        channel.refresh_from_db()
+        assert channel.last_used_at is None
 
     @patch("core.api.viewsets_caldav.CalDAVHTTPClient")
     def test_caldav_path_scoped_channel(self, mock_http_cls):
@@ -1108,6 +1145,8 @@ class TestCalDAVProxyChannelAuth:  # pylint: disable=too-many-public-methods
         forwarded_user = call_args.args[0]
         assert forwarded_user.email == auth_user.email
         assert forwarded_user.email != path_user.email
+        channel.refresh_from_db()
+        assert channel.last_used_at is not None
 
     def test_global_channel_unknown_user_rejected(self):
         """Global channel with unknown user email returns 403."""

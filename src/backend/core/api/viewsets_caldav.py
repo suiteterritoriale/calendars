@@ -120,7 +120,6 @@ class CalDAVProxyView(View):
         if not channel.verify_token(token):
             return None, None
 
-        Channel.objects.filter(pk=channel.pk).update(last_used_at=timezone.now())
         return channel, email
 
     @staticmethod
@@ -129,28 +128,31 @@ class CalDAVProxyView(View):
 
         For global channels, the email from Basic Auth determines the
         acting user. For user/calendar channels, the email must match
-        the channel's bound user. An inactive user is refused.
+        the channel's bound user. An inactive user, or an email that
+        several users share on a global channel, is refused.
 
         Returns (user, error_response) — exactly one is None.
         """
         if channel.scope_level == ChannelScopeLevel.GLOBAL:
+            # User.email is not unique, and SabreDAV identifies users by email.
             try:
                 user = User.objects.select_related("organization").get(
-                    email__iexact=email, is_active=True
+                    email__iexact=email
                 )
-            except User.DoesNotExist:
+            except (User.DoesNotExist, User.MultipleObjectsReturned):
                 return None, HttpResponse(status=403, content="Unknown user")
-            return user, None
+        else:
+            user = channel.user
+            if not user:
+                return None, HttpResponse(status=500, content="Channel has no user")
+            if user.email.lower() != email.lower():
+                return None, HttpResponse(
+                    status=403, content="Email does not match channel user"
+                )
 
-        if not channel.user:
-            return None, HttpResponse(status=500, content="Channel has no user")
-        if channel.user.email.lower() != email.lower():
-            return None, HttpResponse(
-                status=403, content="Email does not match channel user"
-            )
-        if not channel.user.is_active:
-            return None, HttpResponse(status=403, content="Channel user is inactive")
-        return channel.user, None
+        if not user.is_active:
+            return None, HttpResponse(status=403, content="Unknown user")
+        return user, None
 
     @staticmethod
     def _check_channel_path_access(channel, path):
@@ -272,6 +274,7 @@ class CalDAVProxyView(View):
             effective_user, err = self._resolve_channel_user(channel, email)
             if err:
                 return err
+            Channel.objects.filter(pk=channel.pk).update(last_used_at=timezone.now())
         else:
             effective_user = request.user
 

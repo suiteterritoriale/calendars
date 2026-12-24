@@ -37,6 +37,10 @@ The user must be active. If the user is inactive, the proxy returns 403
 and the iCal feed returns 404. The channel does not change, so it works
 again when the user is active again.
 
+If more than one user has the email, a `global` channel cannot identify
+the user, and the proxy returns 403. The comparison ignores case and
+includes inactive users.
+
 The Django CalDAV proxy (`CalDAVProxyView`) parses the Basic Auth header,
 verifies the token, and translates to internal `X-LS-*` headers before
 forwarding to SabreDAV. The `X-LS-*` namespace is strictly internal
