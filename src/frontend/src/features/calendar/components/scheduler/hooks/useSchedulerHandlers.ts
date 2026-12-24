@@ -17,7 +17,7 @@ import {
   withHiddenAttendees,
 } from "../../../services/dav/helpers/ics";
 import { RSVP_BLOCKER_MESSAGE_KEYS, toOccurrenceInstant } from "../utils/rsvp";
-import { writeErrorKey } from "../utils/writeError";
+import { getDavErrorMessageKey } from "../utils/davError";
 
 import type {
   EventCalendarEvent,
@@ -168,7 +168,7 @@ export const useSchedulerHandlers = ({
 
         if (!result.success) {
           console.error("Failed to update event:", result.error);
-          addErrorToast(t(writeErrorKey(result, "calendar.error.updateEvent")));
+          addErrorToast(t(getDavErrorMessageKey(result, "calendar.error.updateEvent")));
           info.revert();
           return;
         }
@@ -221,7 +221,7 @@ export const useSchedulerHandlers = ({
 
         if (!result.success) {
           console.error("Failed to resize event:", result.error);
-          addErrorToast(t(writeErrorKey(result, "calendar.error.updateEvent")));
+          addErrorToast(t(getDavErrorMessageKey(result, "calendar.error.updateEvent")));
           info.revert();
           return;
         }
@@ -778,7 +778,7 @@ export const useSchedulerHandlers = ({
         occurrence,
       });
       if (!result.success) {
-        addErrorToast(t(writeErrorKey(result, "rsvp.failed")));
+        addErrorToast(t(getDavErrorMessageKey(result, "rsvp.failed")));
         console.error("Error responding to invitation:", result.error);
         return false;
       }
@@ -898,7 +898,7 @@ export const useSchedulerHandlers = ({
           );
 
           if (!result.success) {
-            addErrorToast(t(writeErrorKey(result, "calendar.error.updateEvent")));
+            addErrorToast(t(getDavErrorMessageKey(result, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -913,7 +913,7 @@ export const useSchedulerHandlers = ({
           // Fetch source event from server
           const fetchResult = await caldavService.fetchEvent(eventUrl);
           if (!fetchResult.success || !fetchResult.data) {
-            addErrorToast(t(writeErrorKey(fetchResult, "calendar.error.updateEvent")));
+            addErrorToast(t(getDavErrorMessageKey(fetchResult, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -939,7 +939,7 @@ export const useSchedulerHandlers = ({
           );
 
           if (!truncateResult.success) {
-            addErrorToast(t(writeErrorKey(truncateResult, "calendar.error.updateEvent")));
+            addErrorToast(t(getDavErrorMessageKey(truncateResult, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -975,7 +975,7 @@ export const useSchedulerHandlers = ({
           });
 
           if (!createResult.success) {
-            addErrorToast(t(writeErrorKey(createResult, "calendar.error.updateEvent")));
+            addErrorToast(t(getDavErrorMessageKey(createResult, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -984,7 +984,7 @@ export const useSchedulerHandlers = ({
           // This preserves RRULE, EXDATE, and all other ICS properties.
           const fetchResult = await caldavService.fetchEvent(eventUrl);
           if (!fetchResult.success || !fetchResult.data) {
-            addErrorToast(t(writeErrorKey(fetchResult, "calendar.error.updateEvent")));
+            addErrorToast(t(getDavErrorMessageKey(fetchResult, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -1075,7 +1075,7 @@ export const useSchedulerHandlers = ({
           });
 
           if (!result.success) {
-            addErrorToast(t(writeErrorKey(result, "calendar.error.updateEvent")));
+            addErrorToast(t(getDavErrorMessageKey(result, "calendar.error.updateEvent")));
             info.revert();
             return;
           }

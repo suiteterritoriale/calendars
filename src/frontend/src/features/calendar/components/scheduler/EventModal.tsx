@@ -53,7 +53,7 @@ import {
   userAddresses,
 } from "./utils/organizer";
 import { isReadOnlyEvent } from "./utils/readOnly";
-import { writeErrorKey } from "./utils/writeError";
+import { getDavErrorMessageKey } from "./utils/davError";
 
 export const EventModal = ({
   isOpen,
@@ -271,7 +271,7 @@ export const EventModal = ({
       onClose();
     } catch (error) {
       console.error("Failed to save event:", error);
-      showError(t(writeErrorKey(error, "api.error.unexpected")));
+      showError(t(getDavErrorMessageKey(error, "api.error.unexpected")));
     } finally {
       setIsLoading(false);
     }
@@ -299,7 +299,7 @@ export const EventModal = ({
       onClose();
     } catch (error) {
       console.error("Failed to delete event:", error);
-      showError(t(writeErrorKey(error, "api.error.unexpected")));
+      showError(t(getDavErrorMessageKey(error, "api.error.unexpected")));
     } finally {
       setIsLoading(false);
     }
