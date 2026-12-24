@@ -14,7 +14,7 @@ import type {
   EventCalendarEventDropInfo,
 } from "../../../../services/dav/types/event-calendar";
 import { renderHook } from "../../../calendar-list/hooks/__tests__/render-hook";
-import { thrownWriteErrorKey } from "../../utils/writeError";
+import { writeErrorKey } from "../../utils/writeError";
 import { useSchedulerHandlers } from "../useSchedulerHandlers";
 
 vi.mock("@/features/auth/Auth", () => ({
@@ -80,7 +80,7 @@ describe("useSchedulerHandlers and a refused write", () => {
 
     const error = await hook.current.handleModalSave(event, CAL, "all").catch((e: unknown) => e);
 
-    expect(thrownWriteErrorKey(error)).toBe("api.error.forbidden");
+    expect(writeErrorKey(error, "api.error.unexpected")).toBe("api.error.forbidden");
   });
 
   it("keeps the unexpected message for another failure", async () => {
@@ -89,7 +89,7 @@ describe("useSchedulerHandlers and a refused write", () => {
     const error = await hook.current.handleModalSave(event, CAL, "all").catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(DavCallError);
-    expect(thrownWriteErrorKey(error)).toBe("api.error.unexpected");
+    expect(writeErrorKey(error, "api.error.unexpected")).toBe("api.error.unexpected");
   });
 
   it("shows the forbidden message and moves the event back for a refused drag", async () => {

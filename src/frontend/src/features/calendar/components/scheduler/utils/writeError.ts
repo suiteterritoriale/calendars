@@ -1,9 +1,8 @@
-import { DavCallError } from "../../../services/dav/caldav-helpers";
-
-/** Give the translation key of the message for a write that fails with this HTTP status. */
-export const writeErrorKey = (status: number | undefined, fallback: string): string =>
-  status === 403 ? "api.error.forbidden" : fallback;
-
-/** Give the translation key of the message for a write that throws. */
-export const thrownWriteErrorKey = (error: unknown): string =>
-  writeErrorKey(error instanceof DavCallError ? error.status : undefined, "api.error.unexpected");
+/**
+ * Give the translation key of the message for a failed write. The failure
+ * is a CalDAV response or a thrown error, with or without an HTTP status.
+ */
+export const writeErrorKey = (failure: unknown, fallback: string): string =>
+  (failure as { status?: number } | null | undefined)?.status === 403
+    ? "api.error.forbidden"
+    : fallback;

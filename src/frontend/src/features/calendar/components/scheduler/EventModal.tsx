@@ -53,7 +53,7 @@ import {
   userAddresses,
 } from "./utils/organizer";
 import { isReadOnlyEvent } from "./utils/readOnly";
-import { thrownWriteErrorKey } from "./utils/writeError";
+import { writeErrorKey } from "./utils/writeError";
 
 export const EventModal = ({
   isOpen,
@@ -268,7 +268,7 @@ export const EventModal = ({
       onClose();
     } catch (error) {
       console.error("Failed to save event:", error);
-      showError(t(thrownWriteErrorKey(error)));
+      showError(t(writeErrorKey(error, "api.error.unexpected")));
     } finally {
       setIsLoading(false);
     }
@@ -296,7 +296,7 @@ export const EventModal = ({
       onClose();
     } catch (error) {
       console.error("Failed to delete event:", error);
-      showError(t(thrownWriteErrorKey(error)));
+      showError(t(writeErrorKey(error, "api.error.unexpected")));
     } finally {
       setIsLoading(false);
     }
