@@ -586,6 +586,69 @@ class TestReplyEmail:
         assert f"color:{color}" in html
         assert f"images/{icon}.png" in html
 
+    @staticmethod
+    def _reply_with_two_occurrences(first, second):
+        """Build a REPLY with one VEVENT for each answer."""
+        start = ICS_REPLY.index("BEGIN:VEVENT")
+        end = ICS_REPLY.index("END:VCALENDAR")
+        vevents = [
+            ICS_REPLY[start:end]
+            .replace("PARTSTAT=ACCEPTED", f"PARTSTAT={partstat}")
+            .replace("SEQUENCE:0", f"RECURRENCE-ID:202602{day}T140000Z\nSEQUENCE:0")
+            for day, partstat in ((10, first), (17, second))
+        ]
+        return ICS_REPLY[:start] + "".join(vevents) + ICS_REPLY[end:]
+
+    @pytest.mark.parametrize(
+        ("first", "second", "subject"),
+        [
+            ("ACCEPTED", "DECLINED", "Reply: Simple meeting"),
+            ("DECLINED", "ACCEPTED", "Reply: Simple meeting"),
+            ("DECLINED", "DECLINED", "Declined: Simple meeting"),
+        ],
+    )
+    def test_reply_email_for_two_occurrences(self, first, second, subject):
+        """Different answers give the neutral email, in any order."""
+        with patch(
+            "core.services.translation_service.TranslationService.resolve_language",
+            return_value="en",
+        ):
+            kwargs = self._send_reply(self._reply_with_two_occurrences(first, second))
+
+        assert kwargs["subject"] == subject
+        neutral = "Bob (bob@example.com) has replied to your event"
+        for body in (kwargs["text_body"], kwargs["html_body"]):
+            assert (neutral in body) == (first != second)
+
+    def test_reply_text_body_has_no_html_entities(self):
+        """The French text body keeps its apostrophes."""
+        ics = ICS_REPLY.replace("PARTSTAT=ACCEPTED", "PARTSTAT=TENTATIVE").replace(
+            "Simple meeting", "Réunion d'équipe <R&D>"
+        )
+        with patch(
+            "core.services.translation_service.TranslationService.resolve_language",
+            return_value="fr",
+        ):
+            kwargs = self._send_reply(ics)
+
+        text = kwargs["text_body"]
+        assert "La présence n'est pas confirmée." in text
+        assert "Réunion d'équipe <R&D>" in text
+        assert "<R&D>" not in kwargs["html_body"]
+
+    @pytest.mark.parametrize("method", ["REQUEST", "CANCEL", "REPLY"])
+    def test_attendee_name_is_looked_up_one_time(
+        self, method, django_assert_num_queries
+    ):
+        """An attendee with no CN and no user needs one query."""
+        ics = ICS_REPLY.replace("ATTENDEE;CN=Bob", "ATTENDEE")
+        event = ICalendarParser.parse(ics, "bob@example.com")
+
+        with django_assert_num_queries(1):
+            context = CalendarInvitationService()._build_template_context(event, method)
+
+        assert context["attendee_display"] == "bob@example.com"
+
 
 @pytest.mark.django_db
 class TestNewAttendeeOnUpdatedEvent:

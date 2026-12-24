@@ -8,6 +8,8 @@ The service is called by the CalDAVSchedulingCallbackView when the CalDAV
 server (sabre/dav) needs to send invitations to external attendees.
 """
 
+# pylint: disable=too-many-lines
+
 import logging
 import re
 import smtplib
@@ -91,8 +93,9 @@ class EventDetails:  # pylint: disable=too-many-instance-attributes
     organizer_name: Optional[str]
     attendee_email: str
     attendee_name: Optional[str]
-    # PARTSTAT of the attendee in upper case, for example ACCEPTED.
-    attendee_partstat: str
+    # PARTSTAT of the attendee in upper case, for example ACCEPTED. None when
+    # the occurrences have different values.
+    attendee_partstat: Optional[str]
     sequence: int
     is_all_day: bool
     raw_icalendar: str
@@ -232,9 +235,7 @@ class ICalendarParser:
         organizer_email, organizer_name = (
             cls._address(organizer) if organizer is not None else ("", None)
         )
-        attendee, attendee_name, attendee_partstat = cls._find_attendee(
-            vevent, attendee_email
-        )
+        attendee, attendee_name, _ = cls._find_attendee(vevent, attendee_email)
 
         return EventDetails(
             uid=str(uid),
@@ -248,7 +249,7 @@ class ICalendarParser:
             organizer_name=organizer_name,
             attendee_email=attendee,
             attendee_name=attendee_name,
-            attendee_partstat=attendee_partstat,
+            attendee_partstat=cls._common_partstat(cal, attendee_email),
             sequence=cls._sequence(vevent),
             is_all_day=cls._is_all_day(dtstart_prop.dt),
             raw_icalendar=icalendar_data,
@@ -290,6 +291,20 @@ class ICalendarParser:
                 partstat = attendee.params.get("PARTSTAT", "NEEDS-ACTION")
                 return address, name, str(partstat).upper()
         return address, None, "NEEDS-ACTION"
+
+    @classmethod
+    def _common_partstat(
+        cls, cal: icalendar.Calendar, attendee_email: str
+    ) -> Optional[str]:
+        """Return the PARTSTAT of the attendee, or None when the VEVENTs differ.
+
+        One REPLY can contain the answers for more than one occurrence.
+        """
+        partstats = {
+            cls._find_attendee(vevent, attendee_email)[2]
+            for vevent in cal.walk("VEVENT")
+        }
+        return partstats.pop() if len(partstats) == 1 else None
 
     @staticmethod
     def _sequence(vevent) -> int:
@@ -639,10 +654,9 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
         except User.DoesNotExist:
             return None
 
-    @classmethod
-    def _resolve_display_name(cls, name: Optional[str], email: Optional[str]) -> str:
-        """Resolve a display string like 'Name (email)' from name/email."""
-        name = cls._resolve_name(name, email)
+    @staticmethod
+    def _format_display_name(name: Optional[str], email: Optional[str]) -> str:
+        """Return a display string like 'Name (email)'."""
         if name and email:
             return f"{name} ({email})"
         return email or name or ""
@@ -689,11 +703,12 @@ class CalendarInvitationService:  # pylint: disable=too-many-instance-attributes
         app_name = settings.APP_NAME or t("app_title", lang)
         summary = event.summary or t("email.noTitle", lang)
         start_str, end_str, time_str = self._format_event_dates(event, lang)
-        organizer_display = self._resolve_display_name(
-            event.organizer_name, event.organizer_email
+        organizer_display = self._format_display_name(
+            self._resolve_name(event.organizer_name, event.organizer_email),
+            event.organizer_email,
         )
         attendee_name = self._resolve_name(event.attendee_name, event.attendee_email)
-        attendee_display = self._resolve_display_name(
+        attendee_display = self._format_display_name(
             attendee_name, event.attendee_email
         )
 
