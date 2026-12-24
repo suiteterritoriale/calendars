@@ -6,10 +6,13 @@ from unittest import mock
 
 from django.core.handlers.wsgi import WSGIHandler
 from django.test import RequestFactory
+from django.urls import reverse
 
 import pytest
 import sentry_sdk
 from sentry_sdk.transport import Transport
+
+from core import factories
 
 from calendars.logs import mask_sentry_event
 from calendars.settings import Base
@@ -130,13 +133,31 @@ def test_sentry_event_has_no_link_token(transport, route):
         assert event["request"]["data"] == {"token": "***", "lang": "fr"}
 
 
-def test_sentry_log_event_has_no_link_token(transport):
-    """An error log keeps its template, and the token is not in its parameters."""
-    logging.getLogger("core").error("Failure for %s", REFERER)
+@pytest.mark.parametrize(
+    ("message", "param"),
+    [
+        ("Failure for %s", REFERER),
+        ("Failure for /rsvp/?t=%s", TOKEN),
+        ("Failure for /ical/Ab_1-x/%s/team.ics", TOKEN),
+    ],
+)
+def test_sentry_log_event_has_no_link_token(transport, message, param):
+    """An error log with a token does not keep its parameters."""
+    logging.getLogger("core").error(message, param)
 
     assert TOKEN not in transport.content()
     logentry = transport.payloads("event")[0]["logentry"]
-    assert logentry["message"] == "Failure for %s"
+    assert "***" in logentry["formatted"]
+    assert "params" not in logentry
+
+
+def test_sentry_log_event_keeps_other_parameters(transport):
+    """An error log without a token keeps its parameters."""
+    logging.getLogger("core").error("Failure for %s", "work")
+
+    logentry = transport.payloads("event")[0]["logentry"]
+    assert logentry["formatted"] == "Failure for work"
+    assert logentry["params"] == ["work"]
 
 
 @pytest.mark.parametrize(
@@ -165,19 +186,28 @@ def test_sentry_event_masks_keys():
     }
 
 
-def test_sentry_event_keeps_frame_variables_of_other_routes():
-    """Only the events of the link routes lose their frame variables."""
-    frame = {"function": "get", "vars": {"token": TOKEN, "limit": "10"}}
-    event = {
-        "transaction": "/api/v1.0/calendars/",
-        "request": {"url": "http://testserver/api/v1.0/calendars/"},
-        "exception": {"values": [{"stacktrace": {"frames": [frame]}}]},
-    }
+@pytest.mark.django_db
+def test_sentry_event_has_no_rotated_token(transport, client):
+    """A failure after a token rotation does not send the new credentials."""
+    client.force_login(factories.UserFactory(is_staff=True, is_superuser=True))
+    channel = factories.ChannelFactory()
+    with (
+        mock.patch("core.admin.secrets.token_urlsafe", return_value=TOKEN),
+        mock.patch("core.admin.TemplateResponse", side_effect=RuntimeError("Failure")),
+        pytest.raises(RuntimeError),
+    ):
+        client.post(
+            reverse("admin:core_channel_changelist"),
+            {"action": "regenerate_tokens", "_selected_action": str(channel.pk)},
+        )
 
-    result = mask_sentry_event(event, {})
-
-    masked = result["exception"]["values"][0]["stacktrace"]["frames"][0]
-    assert masked == {"function": "get", "vars": {"token": "***", "limit": "10"}}
+    channel.refresh_from_db()
+    assert channel.verify_token(TOKEN)
+    assert TOKEN not in transport.content()
+    exception = transport.payloads("event")[0]["exception"]["values"][-1]
+    functions = [frame["function"] for frame in exception["stacktrace"]["frames"]]
+    assert "regenerate_tokens" in functions
+    assert all("vars" not in frame for frame in exception["stacktrace"]["frames"])
 
 
 def test_sentry_does_not_send_an_event_that_it_cannot_mask(transport):

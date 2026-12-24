@@ -998,6 +998,8 @@ class Base(Configuration):
                 environment=cls.__name__.lower(),
                 release=get_release(),
                 integrations=[DjangoIntegration()],
+                # Local variables can contain credentials.
+                include_local_variables=False,
                 before_send=mask_sentry_event,
                 before_send_transaction=mask_sentry_event,
             )

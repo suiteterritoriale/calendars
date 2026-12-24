@@ -4,7 +4,6 @@ import logging
 import re
 from datetime import timedelta
 from typing import Any
-from urllib.parse import unquote
 
 from gunicorn.glogging import Logger
 
@@ -30,7 +29,6 @@ _IGNORED_IN_URL = str.maketrans("", "", "\t\r")
 
 # Sentry can store the route parameters and the form fields without their URL.
 _TOKEN_KEYS = {"t", "token"}
-_LINK_ROUTES = ("/ical/", "/rsvp/")
 
 
 def mask_link_tokens(text: str) -> str:
@@ -84,27 +82,24 @@ class GunicornLogger(Logger):
         }
 
 
-def _mask_event_value(value: Any, keep_frame_vars: bool) -> Any:
+def _mask_event_value(value: Any) -> Any:
     """Mask tokens in the keys and values of a Sentry event, at each level."""
     if isinstance(value, str):
         return mask_link_tokens(value)
 
     if isinstance(value, list):
-        return [_mask_event_value(item, keep_frame_vars) for item in value]
+        return [_mask_event_value(item) for item in value]
 
     if not isinstance(value, dict):
         return value
 
     result = {}
     for key, item in value.items():
-        if key == "vars" and not keep_frame_vars:
-            continue
-
         masked_key = mask_link_tokens(key)
         if key.lower() in _TOKEN_KEYS:
             result[masked_key] = MASK
         else:
-            result[masked_key] = _mask_event_value(item, keep_frame_vars)
+            result[masked_key] = _mask_event_value(item)
 
     return result
 
@@ -112,10 +107,11 @@ def _mask_event_value(value: Any, keep_frame_vars: bool) -> Any:
 def mask_sentry_event(event: dict[str, Any], _hint: dict[str, Any]) -> dict[str, Any]:
     """Mask link tokens in a Sentry event or transaction.
 
-    Remove the frame variables of iCal and RSVP requests, because they can
-    contain tokens with other names.
+    Remove the parameters of a log message that contains a token, because a
+    parameter can be a token without its URL.
     """
-    url = unquote(event.get("request", {}).get("url", ""))
-    transaction = event.get("transaction") or ""
-    is_link = any(route in transaction or route in url for route in _LINK_ROUTES)
-    return _mask_event_value(event, keep_frame_vars=not is_link)
+    masked = _mask_event_value(event)
+    formatted = (event.get("logentry") or {}).get("formatted") or ""
+    if mask_link_tokens(formatted) != formatted:
+        masked["logentry"].pop("params", None)
+    return masked
