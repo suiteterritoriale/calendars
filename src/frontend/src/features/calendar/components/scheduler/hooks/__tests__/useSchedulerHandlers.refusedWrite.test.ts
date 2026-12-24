@@ -6,6 +6,7 @@ import { act } from "react";
 import type { IcsEvent } from "ts-ics";
 
 import { addErrorToast } from "@/features/ui/components/toaster/Toaster";
+import { DavCallError } from "../../../../services/dav/caldav-helpers";
 import { EventCalendarAdapter } from "../../../../services/dav/EventCalendarAdapter";
 import type { CalDavService } from "../../../../services/dav/CalDavService";
 import type {
@@ -87,6 +88,7 @@ describe("useSchedulerHandlers and a refused write", () => {
 
     const error = await hook.current.handleModalSave(event, CAL, "all").catch((e: unknown) => e);
 
+    expect(error).toBeInstanceOf(DavCallError);
     expect(thrownWriteErrorKey(error)).toBe("api.error.unexpected");
   });
 
