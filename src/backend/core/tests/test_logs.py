@@ -1,6 +1,7 @@
 """Tests for the masking of link tokens in the logs."""
 
 import io
+import json
 import logging
 import logging.handlers
 import runpy
@@ -10,16 +11,22 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from django.conf import settings
+from django.core.signing import TimestampSigner
 from django.urls import resolve
 
 import pytest
 from gunicorn.config import Config
 from gunicorn.util import split_request_uri, unquote_to_wsgi_str
 
-from calendars.logs import GunicornLogger, mask_link_tokens
+from calendars.logs import (
+    GunicornLogger,
+    MaskingFormatter,
+    MaskingWrapper,
+    mask_link_tokens,
+)
 
 TOKEN = "S3cret-Token_abc"
 ENCODED_TOKEN = "S3cret%2DToken%5Fabc"
@@ -177,6 +184,14 @@ def test_logs_mask_keeps_other_urls(text):
     assert mask_link_tokens(text) == text
 
 
+def test_logs_mask_signed_token():
+    """The mask replaces all of a signed RSVP token."""
+    token = TimestampSigner(salt="rsvp").sign_object({"email": "a@example.com"})
+
+    assert mask_link_tokens(f"/rsvp/?t={token}") == "/rsvp/?t=***"
+    assert mask_link_tokens(f"/rsvp/?t={quote(token)}") == "/rsvp/?t=***"
+
+
 def test_logs_mask_keeps_other_parameters():
     """The mask replaces only the value of the token parameter."""
     text = f"/rsvp/?lang=fr&t={TOKEN}&x=1"
@@ -237,6 +252,60 @@ def test_logs_gunicorn_custom_log_configuration(gunicorn_cfg, handlers, expected
     _remove_handlers(logger)
 
     assert lines == expected
+
+
+class JsonFormatter(logging.Formatter):
+    """Formatter that writes a record as JSON."""
+
+    def format(self, record):
+        """Return the message, its arguments and the level."""
+        return json.dumps(
+            {
+                "message": record.getMessage(),
+                "args": record.args,
+                "level": record.levelname,
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (f"/rsvp/?t={TOKEN}", "/rsvp/?t=***"),
+        (f"t={TOKEN}", "t=***"),
+        (f"/ical/Ab_1-x/{TOKEN}", "/ical/Ab_1-x/***"),
+        (f"/ic\tal/Ab_1-x/{TOKEN}/team.ics", "/ical/Ab_1-x/***/team.ics"),
+    ],
+)
+def test_logs_mask_keeps_json_valid(message, expected):
+    """A JSON log stays valid and keeps all its fields."""
+    record = logging.makeLogRecord(
+        {"msg": "%s", "args": (message,), "levelname": "ERROR"}
+    )
+
+    line = MaskingWrapper(JsonFormatter()).format(record)
+
+    assert json.loads(line) == {"message": expected, "args": None, "level": "ERROR"}
+    assert record.args == (message,)
+
+
+def test_logs_mask_stops_at_json_delimiters():
+    """The mask of serialized text does not remove the JSON delimiters."""
+    text = json.dumps({"url": f"/rsvp/?t={TOKEN}", "feed": f"/ical/a/{TOKEN}"})
+    assert json.loads(mask_link_tokens(text)) == {
+        "url": "/rsvp/?t=***",
+        "feed": "/ical/a/***",
+    }
+
+
+def test_logs_mask_standalone_query_string():
+    """The mask applies to a query string that comes after a log prefix."""
+    formatter = MaskingFormatter("{name} {levelname} {message}", style="{")
+    record = logging.makeLogRecord(
+        {"name": "core", "levelname": "INFO", "msg": f"t={TOKEN}&lang=fr"}
+    )
+
+    assert formatter.format(record) == "core INFO t=***&lang=fr"
 
 
 DJANGO_LOG_SCRIPT = """

@@ -1,5 +1,6 @@
 """Mask iCal and RSVP tokens in logs and Sentry events."""
 
+import copy
 import logging
 import re
 from datetime import timedelta
@@ -11,16 +12,17 @@ MASK = "***"
 
 # A URL can hold these characters as they are or percent-encoded.
 _SLASH = r"(?:/|%2f)"
-_SEGMENT = r"(?:(?!%2f)[^/?#&\s])+"
+_SEGMENT = r"(?:(?!%2f)[\w%-])+"
 _ICAL = "".join(f"(?:{char}|%{ord(char):x})" for char in "ical")
 
 # /ical/<short_id>/<token>/<name>.ics
 _ICAL_TOKEN = re.compile(
     rf"({_SLASH}{_ICAL}{_SLASH}+{_SEGMENT}{_SLASH}+){_SEGMENT}", re.IGNORECASE
 )
-# Match the t parameter in URLs and standalone query strings.
+# Match the t parameter in URLs and standalone query strings. The match stops at
+# quotes and braces, so that a JSON log stays valid.
 _RSVP_TOKEN = re.compile(
-    r"((?:^|[?&]|%3f|%26)(?:t|%74)(?:=|%3d))[^&\s]+", re.IGNORECASE
+    r"((?:^|[?&]|%3f|%26)(?:t|%74)(?:=|%3d))[\w%:=.~+-]+", re.IGNORECASE
 )
 
 # urlsplit() removes these characters and line feeds. Keep the line feeds,
@@ -37,12 +39,20 @@ def mask_link_tokens(text: str) -> str:
     return _RSVP_TOKEN.sub(rf"\g<1>{MASK}", text)
 
 
+def _mask_message(record: logging.LogRecord) -> logging.LogRecord:
+    """Return a copy of the record with a masked message and no arguments."""
+    masked = copy.copy(record)
+    masked.msg = mask_link_tokens(record.getMessage())
+    masked.args = None
+    return masked
+
+
 class MaskingFormatter(logging.Formatter):
     """Formatter that masks link tokens in the message and the traceback."""
 
     def format(self, record: logging.LogRecord) -> str:
-        """Format the record, then mask the link tokens."""
-        return mask_link_tokens(super().format(record))
+        """Mask the message, format the record, then mask the traceback."""
+        return mask_link_tokens(super().format(_mask_message(record)))
 
 
 class MaskingWrapper(logging.Formatter):
@@ -53,8 +63,8 @@ class MaskingWrapper(logging.Formatter):
         self.formatter = formatter
 
     def format(self, record: logging.LogRecord) -> str:
-        """Format the record, then mask the link tokens."""
-        return mask_link_tokens(self.formatter.format(record))
+        """Mask the message, format the record, then mask the traceback."""
+        return mask_link_tokens(self.formatter.format(_mask_message(record)))
 
 
 class GunicornLogger(Logger):
