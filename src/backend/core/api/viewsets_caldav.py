@@ -129,14 +129,14 @@ class CalDAVProxyView(View):
 
         For global channels, the email from Basic Auth determines the
         acting user. For user/calendar channels, the email must match
-        the channel's bound user.
+        the channel's bound user. An inactive user is refused.
 
         Returns (user, error_response) — exactly one is None.
         """
         if channel.scope_level == ChannelScopeLevel.GLOBAL:
             try:
                 user = User.objects.select_related("organization").get(
-                    email__iexact=email
+                    email__iexact=email, is_active=True
                 )
             except User.DoesNotExist:
                 return None, HttpResponse(status=403, content="Unknown user")
@@ -148,6 +148,8 @@ class CalDAVProxyView(View):
             return None, HttpResponse(
                 status=403, content="Email does not match channel user"
             )
+        if not channel.user.is_active:
+            return None, HttpResponse(status=403, content="Channel user is inactive")
         return channel.user, None
 
     @staticmethod

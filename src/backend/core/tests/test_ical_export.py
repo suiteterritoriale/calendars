@@ -81,6 +81,17 @@ END:VCALENDAR"""
         response = client.get(self._ical_url(channel))
         assert response.status_code == HTTP_404_NOT_FOUND
 
+    def test_export_with_inactive_user_returns_404(self):
+        """The feed of an inactive user returns 404 and is not marked as used."""
+        channel = factories.ICalFeedChannelFactory(user__is_active=False)
+        client = APIClient()
+
+        response = client.get(self._ical_url(channel))
+
+        assert response.status_code == HTTP_404_NOT_FOUND
+        channel.refresh_from_db()
+        assert channel.last_used_at is None
+
     def test_export_updates_last_used_at(self):
         """Test that accessing the export updates last_used_at."""
         channel = factories.ICalFeedChannelFactory()

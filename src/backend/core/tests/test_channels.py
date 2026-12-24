@@ -934,6 +934,32 @@ class TestCalDAVProxyChannelAuth:  # pylint: disable=too-many-public-methods
         )
         assert response.status_code == 401
 
+    @pytest.mark.parametrize("scope_level", ["user", "calendar", "global"])
+    @patch("core.api.viewsets_caldav.CalDAVHTTPClient")
+    def test_inactive_user_rejected(self, mock_http_cls, scope_level: str) -> None:
+        """A channel cannot act as an inactive user."""
+        user = factories.UserFactory(is_active=False)
+        path = f"/calendars/users/{user.email}/cal/"
+        channel = factories.ChannelFactory(
+            user=None if scope_level == "global" else user,
+            scope_level=scope_level,
+            caldav_path=path if scope_level == "calendar" else "",
+            settings={"scopes": ["calendars:read"]},
+        )
+        token = channel.encrypted_settings["token"]
+
+        response = APIClient().generic(
+            "PROPFIND",
+            f"/caldav{path}",
+            HTTP_AUTHORIZATION=_basic_auth(user.email, channel.pk, token),
+        )
+
+        assert response.status_code == 403
+        assert response.content.decode() == (
+            "Unknown user" if scope_level == "global" else "Channel user is inactive"
+        )
+        mock_http_cls.assert_not_called()
+
     @patch("core.api.viewsets_caldav.CalDAVHTTPClient")
     def test_caldav_path_scoped_channel(self, mock_http_cls):
         """Channel with scope_level=calendar restricts to that path."""
