@@ -1,4 +1,4 @@
-{{ content.body }}
+{% autoescape off %}{{ content.body }}
 
 {{ summary }}
 =============================
@@ -11,4 +11,4 @@
 {{ instructions }}
 
 ---
-{{ footer }}
+{{ footer }}{% endautoescape %}

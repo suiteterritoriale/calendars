@@ -371,6 +371,28 @@ class TestEmailTemplateLayout:
         service = CalendarInvitationService()
         return service._build_template_context(event, method, lang=lang)
 
+    @pytest.mark.parametrize(
+        ("template", "method"),
+        [
+            ("calendar_invitation", "REQUEST"),
+            ("calendar_invitation_update", "REQUEST"),
+            ("calendar_invitation_cancel", "CANCEL"),
+        ],
+    )
+    def test_text_body_has_no_html_entities(self, template, method):
+        """The text body keeps the special characters. The HTML body escapes them."""
+        ics = ICS_WITH_URL.replace("Salle 301", "Salle <R&D>")
+        event = ICalendarParser.parse(ics, "bob@example.com")
+        context = CalendarInvitationService()._build_template_context(event, method)
+
+        text = render_to_string(f"emails/{template}.txt", context)
+        assert "Réunion d'équipe" in text
+        assert "Salle <R&D>" in text
+        assert "&#x27;" not in text
+
+        html = render_to_string(f"emails/{template}.html", context)
+        assert "Salle &lt;R&amp;D&gt;" in html
+
     @override_settings(APP_URL="https://calendars.example")
     def test_html_images_are_served_from_app_url(self):
         html = render_to_string(
