@@ -672,6 +672,7 @@
         "empty": "No integrations have been created yet.",
         "scopes": {
           "calendars_read": "Read calendars",
+          "calendars_write": "Write calendars",
           "events_read": "Read events",
           "events_write": "Write events",
           "edit": "Edit scopes",
@@ -1731,6 +1732,7 @@
         "empty": "Aucune intégration n'a encore été créée.",
         "scopes": {
           "calendars_read": "Lire les agendas",
+          "calendars_write": "Modifier les agendas",
           "events_read": "Lire les événements",
           "events_write": "Modifier les événements",
           "edit": "Modifier les droits",
@@ -2537,6 +2539,7 @@
         "empty": "Er zijn nog geen integraties aangemaakt.",
         "scopes": {
           "calendars_read": "Agenda's lezen",
+          "calendars_write": "Agenda's bewerken",
           "events_read": "Evenementen lezen",
           "events_write": "Evenementen bewerken",
           "edit": "Rechten bewerken",

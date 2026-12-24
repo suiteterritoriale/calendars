@@ -13,7 +13,7 @@ import {
 } from "./ChannelTypePicker";
 import { TokenRevealModal } from "./TokenRevealModal";
 
-import type { Channel, ChannelScopeValue, ChannelType } from "../types";
+import { getOfferedScopes, type Channel, type ChannelScopeValue, type ChannelType } from "../types";
 
 type ChannelModalProps = {
   isOpen: boolean;
@@ -221,6 +221,7 @@ export const ChannelModal = ({ isOpen, channel, onClose }: ChannelModalProps) =>
         name={name}
         onNameChange={setName}
         scopes={scopes}
+        offeredScopes={getOfferedScopes(channel)}
         onScopesChange={setScopes}
         isActive={isEdit ? isActive : undefined}
         onIsActiveChange={isEdit ? setIsActive : undefined}
