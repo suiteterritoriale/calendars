@@ -21,6 +21,8 @@ from configurations import Configuration, values
 from lasuite.configuration.values import SecretFileValue
 from sentry_sdk.integrations.django import DjangoIntegration
 
+from calendars.logs import mask_sentry_event
+
 # pylint: disable=too-many-lines
 
 logger = logging.getLogger(__name__)
@@ -999,6 +1001,8 @@ class Base(Configuration):
                 environment=cls.__name__.lower(),
                 release=get_release(),
                 integrations=[DjangoIntegration()],
+                before_send=mask_sentry_event,
+                before_send_transaction=mask_sentry_event,
             )
             sentry_sdk.set_tag("application", "backend")
 

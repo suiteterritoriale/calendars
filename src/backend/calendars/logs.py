@@ -1,9 +1,10 @@
-"""Logging helpers that mask the secret tokens of public links."""
+"""Helpers that mask the secret tokens of public links in logs and Sentry events."""
 
 import logging
 import re
 from datetime import timedelta
 from typing import Any
+from urllib.parse import unquote
 
 from gunicorn.glogging import Logger
 
@@ -27,6 +28,10 @@ _RSVP_TOKEN = re.compile(
 _IGNORED_IN_URL = str.maketrans("", "", "\t\r\n")
 # A traceback needs its line breaks.
 _IGNORED_IN_LOG = str.maketrans("", "", "\t\r")
+
+# Sentry can store the route parameters and the form fields without their URL.
+_TOKEN_KEYS = {"t", "token"}
+_LINK_ROUTES = ("/ical/", "/rsvp/")
 
 
 def mask_link_tokens(text: str) -> str:
@@ -64,3 +69,33 @@ class GunicornLogger(Logger):
             else value
             for key, value in atoms.items()
         }
+
+
+def _mask_event_value(value: Any, keep_frame_vars: bool) -> Any:
+    """Mask the link tokens in a value and in all the values that it contains."""
+    if isinstance(value, str):
+        return mask_link_tokens(value)
+    if isinstance(value, dict):
+        return {
+            key: MASK
+            if key.lower() in _TOKEN_KEYS
+            else _mask_event_value(item, keep_frame_vars)
+            for key, item in value.items()
+            if keep_frame_vars or key != "vars"
+        }
+    if isinstance(value, list):
+        return [_mask_event_value(item, keep_frame_vars) for item in value]
+    return value
+
+
+def mask_sentry_event(event: dict[str, Any], _hint: dict[str, Any]) -> dict[str, Any]:
+    """Mask the link tokens in a serialized Sentry event or transaction.
+
+    The frame variables of a link route can hold the token in any form, thus
+    the event of such a route does not keep them. The SDK drops the event if
+    this function raises an exception.
+    """
+    url = event.get("request", {}).get("url", "")
+    route = f"{event.get('transaction')} {unquote(url)}"
+    keep_frame_vars = not any(prefix in route for prefix in _LINK_ROUTES)
+    return _mask_event_value(event, keep_frame_vars)
