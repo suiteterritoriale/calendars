@@ -9,14 +9,21 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
-import { splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
+import {
+  cutoffOf,
+  splitSeries,
+  wallClock,
+  withPartstatsFrom,
+  zoneOf,
+} from "../../../services/dav/helpers/series";
 import {
   hidesAttendees,
   meetingHidesAttendees,
   savedHidesAttendees,
   withHiddenAttendees,
 } from "../../../services/dav/helpers/ics";
-import { RSVP_BLOCKER_MESSAGE_KEYS, toOccurrenceInstant } from "../utils/rsvp";
+import { toOccurrenceInstant } from "../../../services/dav/helpers/timezone";
+import { RSVP_BLOCKER_MESSAGE_KEYS } from "../utils/rsvp";
 import { getDavErrorMessageKey } from "../utils/errors";
 
 import type {
@@ -105,6 +112,19 @@ interface CalendarApi {
   refetchEvents: () => void;
 }
 
+/** Give the real start and end of a timed event, for its next change on the grid. */
+const instantsOfEvent = ({ start, end }: IcsEvent): CalDavExtendedProps["instants"] =>
+  start.type === "DATE" || !end
+    ? undefined
+    : { start: toOccurrenceInstant(start), end: toOccurrenceInstant(end) };
+
+/** The original time of an occurrence. */
+interface Occurrence {
+  /** The wall-clock time, in UTC fields ("fake UTC"). */
+  date: Date;
+  instant: Date;
+}
+
 interface UseSchedulerHandlersProps {
   adapter: EventCalendarAdapter;
   caldavService: CalDavService;
@@ -177,7 +197,11 @@ export const useSchedulerHandlers = ({
         if (result.data?.etag && calendarRef.current) {
           const updatedEvent = {
             ...info.event,
-            extendedProps: { ...extProps, etag: result.data.etag },
+            extendedProps: {
+              ...extProps,
+              etag: result.data.etag,
+              instants: instantsOfEvent(icsEvent),
+            },
           };
           calendarRef.current.updateEvent(updatedEvent as ECEvent);
         }
@@ -233,6 +257,7 @@ export const useSchedulerHandlers = ({
             extendedProps: {
               ...extProps,
               etag: result.data.etag,
+              instants: instantsOfEvent(icsEvent),
             },
           };
           calendarRef.current.updateEvent(updatedEvent as ECEvent);
@@ -373,25 +398,19 @@ export const useSchedulerHandlers = ({
       const originalEvent = modalState.event;
 
       /**
-       * Get occurrence date from the original modal event (fake UTC).
+       * Get the occurrence from the original modal event: its date (fake
+       * UTC) and its real instant.
        */
-      const getOccurrenceDate = (): Date => {
-        if (originalEvent?.recurrenceId?.value?.date) {
-          return originalEvent.recurrenceId.value.date;
-        }
-        if (originalEvent?.start?.date instanceof Date) {
-          return originalEvent.start.date;
-        }
-        if (originalEvent?.start?.date) {
-          return new Date(originalEvent.start.date);
-        }
+      const getOccurrence = (): Occurrence => {
+        const original = [originalEvent?.recurrenceId?.value, originalEvent?.start];
         // Fallback to form event start
-        return event.start.date instanceof Date ? event.start.date : new Date(event.start.date);
+        const value = original.find((v) => v?.date) ?? event.start;
+        return { date: new Date(value.date), instant: toOccurrenceInstant(value) };
       };
 
       if (option === "this") {
         // Create an override instance for this occurrence only
-        const occurrenceDate = getOccurrenceDate();
+        const { date: occurrenceDate } = getOccurrence();
 
         const result = await caldavService.createOverrideInstance(
           modalState.eventUrl,
@@ -417,14 +436,14 @@ export const useSchedulerHandlers = ({
           throw new Error("Source event not found");
         }
 
-        // Use the ORIGINAL occurrence date for the UNTIL boundary
-        const occurrenceDate = getOccurrenceDate();
+        // Use the ORIGINAL occurrence for the UNTIL boundary
+        const { date: occurrenceDate, instant } = getOccurrence();
 
         // Truncate the original series: sets UNTIL, removes overrides and
         // EXDATEs >= cutoff in one atomic PUT (prevents orphan overrides).
         const truncateResult = await caldavService.truncateRecurringSeries(
           modalState.eventUrl,
-          occurrenceDate,
+          instant,
           event.uid,
           fetchResult.data.etag,
         );
@@ -445,7 +464,13 @@ export const useSchedulerHandlers = ({
           savedHidesAttendees(event, originalEvent, sourceIcsEvents),
         );
 
-        const newSeries = splitSeries(sourceIcsEvents, sourceEvent, newSeriesEvent, occurrenceDate);
+        const newSeries = splitSeries(
+          sourceIcsEvents,
+          sourceEvent,
+          newSeriesEvent,
+          occurrenceDate,
+          instant,
+        );
         const createResult = await caldavService.createEvent({
           calendarUrl: targetCalendarUrl,
           event: newSeries.master,
@@ -673,14 +698,13 @@ export const useSchedulerHandlers = ({
             fetchResult.success && fetchResult.data ? (fetchResult.data.data.events ?? []) : [];
           const sourceEvent = sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
 
+          const instant = toOccurrenceInstant(event.recurrenceId?.value ?? event.start);
+
           // If deleting from first occurrence, delete entire series
-          // Use local.date (fake UTC) to match occurrenceDate format (also fake UTC)
-          const sourceStartDate = sourceEvent?.start.local?.date ?? sourceEvent?.start.date;
-          if (
+          const isFirst =
             sourceEvent &&
-            sourceStartDate &&
-            occurrenceDate.getTime() <= sourceStartDate.getTime()
-          ) {
+            cutoffOf(sourceEvent, instant) <= wallClock(sourceEvent.start, zoneOf(sourceEvent));
+          if (isFirst) {
             const deleteResult = await withEtagRetry(
               caldavService,
               modalState.eventUrl,
@@ -698,7 +722,7 @@ export const useSchedulerHandlers = ({
               (etag) =>
                 caldavService.truncateRecurringSeries(
                   modalState.eventUrl!,
-                  occurrenceDate,
+                  instant,
                   event.uid,
                   etag,
                 ),
@@ -798,15 +822,16 @@ export const useSchedulerHandlers = ({
   );
 
   /**
-   * Get the occurrence date (in fake UTC) from a drag/resize info.
+   * Get the occurrence from a drag/resize info: its date (in fake UTC)
+   * and its real instant.
    * Uses the OLD event (before drag/resize) converted through the adapter
    * so the date matches the DTSTART format used in the ICS.
    */
-  const getOccurrenceDateFromInfo = useCallback(
+  const getOccurrenceFromInfo = useCallback(
     (
       info: EventCalendarEventDropInfo | EventCalendarEventResizeInfo,
       extProps: CalDavExtendedProps,
-    ): Date | null => {
+    ): Occurrence | null => {
       const tz = extProps.timezone || BROWSER_TIMEZONE;
 
       // If already an override instance, use its recurrenceId.
@@ -816,17 +841,18 @@ export const useSchedulerHandlers = ({
         // For all-day events, recurrenceId from SabreDAV is already midnight UTC
         // representing a pure date. No timezone conversion needed (would corrupt it).
         if (info.event.allDay) {
-          return new Date(
+          const date = new Date(
             Date.UTC(
               extProps.recurrenceId.getUTCFullYear(),
               extProps.recurrenceId.getUTCMonth(),
               extProps.recurrenceId.getUTCDate(),
             ),
           );
+          return { date, instant: date };
         }
         // For timed events, convert real UTC → fake UTC
         const components = adapter.getDateComponentsInTimezone(extProps.recurrenceId, tz);
-        return new Date(
+        const date = new Date(
           Date.UTC(
             components.year,
             components.month - 1,
@@ -836,6 +862,7 @@ export const useSchedulerHandlers = ({
             components.seconds,
           ),
         );
+        return { date, instant: extProps.recurrenceId };
       }
 
       // Convert the old event through the adapter to get fake UTC date
@@ -846,11 +873,8 @@ export const useSchedulerHandlers = ({
         const oldIcsEvent = adapter.toIcsEvent(oldEvent, {
           defaultTimezone: tz,
         });
-        const result =
-          oldIcsEvent.start.date instanceof Date
-            ? oldIcsEvent.start.date
-            : new Date(oldIcsEvent.start.date);
-        return result;
+        const { start } = oldIcsEvent;
+        return { date: new Date(start.date), instant: toOccurrenceInstant(start) };
       }
 
       return null;
@@ -880,8 +904,8 @@ export const useSchedulerHandlers = ({
       try {
         if (option === "this") {
           // Get occurrence date from BEFORE the drag/resize (in fake UTC)
-          const occurrenceDate = getOccurrenceDateFromInfo(info, extProps);
-          if (!occurrenceDate) {
+          const occurrence = getOccurrenceFromInfo(info, extProps);
+          if (!occurrence) {
             info.revert();
             return;
           }
@@ -894,7 +918,7 @@ export const useSchedulerHandlers = ({
           const result = await caldavService.createOverrideInstance(
             eventUrl,
             newIcsEvent,
-            occurrenceDate,
+            occurrence.date,
             extProps.etag,
           );
 
@@ -905,8 +929,8 @@ export const useSchedulerHandlers = ({
           }
         } else if (option === "future") {
           // Get occurrence date from BEFORE the drag/resize
-          const occurrenceDate = getOccurrenceDateFromInfo(info, extProps);
-          if (!occurrenceDate) {
+          const occurrence = getOccurrenceFromInfo(info, extProps);
+          if (!occurrence) {
             info.revert();
             return;
           }
@@ -934,7 +958,7 @@ export const useSchedulerHandlers = ({
           // EXDATEs >= cutoff in one atomic PUT (prevents orphan overrides).
           const truncateResult = await caldavService.truncateRecurringSeries(
             eventUrl,
-            occurrenceDate,
+            occurrence.instant,
             extProps.uid,
             fetchResult.data.etag,
           );
@@ -967,7 +991,8 @@ export const useSchedulerHandlers = ({
             sourceIcsEvents,
             sourceEvent,
             newSeriesEvent,
-            occurrenceDate,
+            occurrence.date,
+            occurrence.instant,
           );
           const createResult = await caldavService.createEvent({
             calendarUrl: calUrl,
@@ -1097,7 +1122,7 @@ export const useSchedulerHandlers = ({
       caldavService,
       calendarRef,
       calendarUrl,
-      getOccurrenceDateFromInfo,
+      getOccurrenceFromInfo,
       t,
     ],
   );

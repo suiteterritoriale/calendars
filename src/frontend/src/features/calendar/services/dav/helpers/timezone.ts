@@ -1,3 +1,7 @@
+import type { IcsDateObject } from "ts-ics";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /** The date and time of an instant in an IANA timezone. */
 export type DateComponents = {
   year: number;
@@ -143,4 +147,44 @@ export const fromWallClock = (wall: Date, timezone: string): Date => {
   // In a DST gap, no instant has this wall-clock time. The two guesses
   // fall on each side of the gap.
   return new Date(Math.max(first, second) + ms);
+};
+
+/** Give the milliseconds of a UTC offset such as "+0200". */
+const offsetMs = (tzoffset: string): number => {
+  const m = /^([+-])(\d{2})(\d{2})$/.exec(tzoffset);
+  if (!m) return 0;
+  const ms = (Number(m[2]) * 60 + Number(m[3])) * 60_000;
+  return m[1] === "-" ? -ms : ms;
+};
+
+/**
+ * Give the instant of an occurrence date from the grid.
+ *
+ * The grid gives the wall-clock time and the UTC offset of the
+ * occurrence. The offset tells apart the two times of the hour that
+ * repeats when daylight saving time ends. An all-day date stays at
+ * midnight UTC, as in the server expansion.
+ */
+export const toOccurrenceInstant = (value: IcsDateObject): Date => {
+  const date = new Date(value.date);
+  if (value.type === "DATE" || !value.local) return date;
+  return new Date(date.getTime() - offsetMs(value.local.tzoffset));
+};
+
+/**
+ * Tell if the wall-clock time of `value` occurs twice in its timezone, as
+ * in the hour that repeats when daylight saving time ends. A TZID date
+ * cannot tell which of the two instants it is.
+ */
+export const isRepeatedTime = (value: IcsDateObject): boolean => {
+  if (value.type === "DATE" || !value.local) return false;
+  const { timezone } = value.local;
+  const wall = new Date(value.date).getTime();
+  const instant = toOccurrenceInstant(value).getTime();
+  // The offsets before and after a DST change give the two instants.
+  return [-DAY_MS, DAY_MS].some((delta) => {
+    const near = instant + delta;
+    const other = wall - (toWallClock(new Date(near), timezone).getTime() - near);
+    return other !== instant && toWallClock(new Date(other), timezone).getTime() === wall;
+  });
 };

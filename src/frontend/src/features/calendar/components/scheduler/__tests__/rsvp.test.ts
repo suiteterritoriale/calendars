@@ -1,4 +1,4 @@
-import { toOccurrenceInstant } from "../utils/rsvp";
+import { toOccurrenceInstant } from "../../../services/dav/helpers/timezone";
 
 const SECOND = new Date("2026-11-03T09:00:00Z");
 

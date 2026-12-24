@@ -84,7 +84,9 @@ const splitBody = (c: SplitCase): Promise<string> => {
     start: formDate(c.start, c.timezone),
     end: formDate(c.end, c.timezone),
   } as IcsEvent;
-  return createBody(splitSeries(events, master, next, wallOf(c.cutoff)));
+  const cutoff = wallOf(c.cutoff);
+  const instant = c.timezone ? fromWallClock(cutoff, c.timezone) : cutoff;
+  return createBody(splitSeries(events, master, next, cutoff, instant));
 };
 
 const guestAnswer = (event: IcsEvent) =>

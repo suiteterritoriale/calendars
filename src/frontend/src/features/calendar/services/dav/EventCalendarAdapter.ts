@@ -30,6 +30,7 @@ import type {
 } from "ts-ics";
 import { DEFAULT_EVENT_COLOR } from "@/features/calendar/constants";
 import type { CalDavCalendar, CalDavEvent } from "./types/caldav-service";
+import { instantsFromGrid, type EventInstants } from "./helpers/grid-dates";
 import { TimezoneConverter, type DateComponents } from "./helpers/timezone";
 import { hidesAttendees, meetingHidesAttendees, withHiddenAttendees } from "./helpers/ics";
 import type {
@@ -122,6 +123,8 @@ export type CalDavExtendedProps = {
   recurrenceId?: Date;
   /** Is this a recurring event instance */
   isRecurringInstance?: boolean;
+  /** The real start and end of a timed event. The grid keeps local times. */
+  instants?: EventInstants;
   /** Original timezone */
   timezone?: string;
   /** Event sequence number */
@@ -300,6 +303,7 @@ export class EventCalendarAdapter {
       recurrenceRule: icsEvent.recurrenceRule,
       recurrenceId: icsEvent.recurrenceId?.value.date,
       isRecurringInstance: !!icsEvent.recurrenceId,
+      instants: allDay ? undefined : { start, end },
       timezone: icsEvent.start.local?.timezone,
       sequence: icsEvent.sequence,
       status: icsEvent.status,
@@ -458,8 +462,13 @@ export class EventCalendarAdapter {
 
     const isAllDay = ecEvent.allDay ?? false;
 
-    const startDate = parseDate(ecEvent.start, isAllDay);
-    const endDate = ecEvent.end ? parseDate(ecEvent.end, isAllDay) : startDate;
+    const gridStart = parseDate(ecEvent.start, isAllDay);
+    const grid = {
+      start: gridStart,
+      end: ecEvent.end ? parseDate(ecEvent.end, isAllDay) : gridStart,
+    };
+    const { start: startDate, end: endDate } =
+      extProps.instants && !isAllDay ? instantsFromGrid(grid, extProps.instants) : grid;
 
     // Determine timezone
     const timezone = extProps.timezone ?? opts.defaultTimezone;
@@ -1030,18 +1039,17 @@ export class EventCalendarAdapter {
   }
 
   /**
-   * Add ICS duration object to a date
+   * Add ICS duration object to a date. Weeks and days keep the local time.
+   * Hours, minutes and seconds are elapsed time.
    */
   private addIcsDurationToDate(date: Date, duration: IcsDuration): Date {
     const result = new Date(date);
 
     if (duration.weeks) result.setDate(result.getDate() + duration.weeks * 7);
     if (duration.days) result.setDate(result.getDate() + duration.days);
-    if (duration.hours) result.setHours(result.getHours() + duration.hours);
-    if (duration.minutes) result.setMinutes(result.getMinutes() + duration.minutes);
-    if (duration.seconds) result.setSeconds(result.getSeconds() + duration.seconds);
 
-    return result;
+    const { hours = 0, minutes = 0, seconds = 0 } = duration;
+    return new Date(result.getTime() + ((hours * 60 + minutes) * 60 + seconds) * 1000);
   }
 }
 

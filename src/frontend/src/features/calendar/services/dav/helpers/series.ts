@@ -6,7 +6,7 @@ import {
   type IcsRecurrenceRule,
 } from "ts-ics";
 
-import { fromWallClock, toWallClock } from "./timezone";
+import { isKnownTimezone, isRepeatedTime, toOccurrenceInstant, toWallClock } from "./timezone";
 
 const emailsOf = (attendees: IcsAttendee[] | undefined): Set<string> =>
   new Set(attendees?.map((a) => a.email.toLowerCase()));
@@ -103,10 +103,26 @@ export interface SplitSeries {
  * Give the wall-clock time of a date in the timezone ("fake UTC"). A
  * date, or no timezone, keeps the value.
  */
-const wallClock = (value: IcsDateObject, timezone: string | undefined): Date => {
+export const wallClock = (value: IcsDateObject, timezone: string | undefined): Date => {
   if (!timezone || value.type === "DATE") return value.date;
   if (value.local?.timezone === timezone) return value.local.date;
   return toWallClock(value.date, timezone);
+};
+
+/**
+ * Give the timezone to compare the dates of a series in. It is undefined
+ * for a UTC or all-day series, and for a timezone that Intl does not know.
+ * Then the dates compare as instants.
+ */
+export const zoneOf = (master: IcsEvent): string | undefined => {
+  const timezone = master.start.local?.timezone;
+  return timezone && isKnownTimezone(timezone) ? timezone : undefined;
+};
+
+/** Give the instant of an occurrence as `wallClock` gives the dates of its series. */
+export const cutoffOf = (master: IcsEvent, instant: Date): Date => {
+  const zone = zoneOf(master);
+  return zone ? toWallClock(instant, zone) : instant;
 };
 
 /**
@@ -173,13 +189,31 @@ const atWallClock = (master: IcsEvent, wall: Date): IcsDateObject => ({
   local: master.start.local && { ...master.start.local, date: wall },
 });
 
+/** Give an event with its start and end in UTC. */
+const inUtc = (event: IcsEvent): IcsEvent => {
+  const toUtc = (value: IcsDateObject): IcsDateObject => ({
+    type: value.type,
+    date: toOccurrenceInstant(value),
+  });
+  return {
+    ...event,
+    start: toUtc(event.start),
+    ...(event.end && { end: toUtc(event.end) }),
+  } as IcsEvent;
+};
+
 /**
  * Build the new series of a "this and future" edit.
  *
  * `newMaster` is the edited occurrence, with the UID and the RRULE of the
  * new series. `cutoff` is the original time of the edited occurrence, as
- * wall-clock time in the timezone of `oldMaster`, or of the edit when
- * `oldMaster` has no timezone.
+ * wall-clock time in the timezone of the edit. `cutoffInstant` is the same
+ * time as a real instant.
+ *
+ * The new series has the timezone of the edit. But a UTC series stays in
+ * UTC when the edit starts or ends in the hour that occurs twice at the
+ * end of daylight saving time. A TZID date would lose the instant. This
+ * applies only when the exceptions keep their positions in UTC.
  *
  * The attendees keep the PARTSTAT of the old master, not the answer for
  * one date. The overrides and EXDATEs after the cutoff move to the new
@@ -197,14 +231,22 @@ export const splitSeries = (
   oldMaster: IcsEvent,
   newMaster: IcsEvent,
   cutoff: Date,
+  cutoffInstant: Date,
 ): SplitSeries => {
-  // `zone` is the timezone of the old dates. With no TZID, they are in
-  // UTC, and the cutoff (in the timezone of the edit) moves to UTC too.
-  const zone = oldMaster.start.local?.timezone;
-  const editZone =
-    newMaster.start.local?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = zoneOf(oldMaster);
   const allDay = oldMaster.start.type === "DATE";
-  const cutoffInZone = zone || allDay ? cutoff : fromWallClock(cutoff, editZone);
+  const inRepeatedHour =
+    isRepeatedTime(newMaster.start) || (!!newMaster.end && isRepeatedTime(newMaster.end));
+  if (!zone && !allDay && inRepeatedHour) {
+    const utcMaster = inUtc(newMaster);
+    // The edit can move the UTC day but not the local day. Then the rule
+    // does not match in UTC.
+    const { recurrenceRule: rule } = oldMaster;
+    if (offsetKeepsPositions(rule, utcMaster.recurrenceRule, cutoffInstant, utcMaster.start.date)) {
+      return splitSeries(source, oldMaster, utcMaster, cutoffInstant, cutoffInstant);
+    }
+  }
+  const cutoffInZone = allDay ? cutoff : cutoffOf(oldMaster, cutoffInstant);
   const newStart = newMaster.start.local?.date ?? newMaster.start.date;
   const fromCutoff = (value: IcsDateObject): number =>
     wallClock(value, zone).getTime() - cutoffInZone.getTime();

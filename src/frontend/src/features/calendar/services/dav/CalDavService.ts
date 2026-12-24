@@ -68,8 +68,8 @@ import {
   toSeriesWallClock,
   withPartstat,
 } from "./helpers/rsvp";
-import { withSeriesChange } from "./helpers/series";
-import { isKnownTimezone, toWallClock } from "./helpers/timezone";
+import { cutoffOf, wallClock, withSeriesChange, zoneOf } from "./helpers/series";
+import { fromWallClock, isKnownTimezone, toWallClock } from "./helpers/timezone";
 import { buildFreeBusyRequestIcs } from "./helpers/freebusy-builder";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -717,15 +717,17 @@ export class CalDavService {
   }
 
   /**
-   * Truncate a recurring series at a given cutoff date.
+   * Truncate a recurring series at a given cutoff.
    *
-   * Sets RRULE UNTIL to the day before cutoffDate, removes override VEVENTs
-   * with recurrenceId >= cutoffDate, and removes EXDATE entries >= cutoffDate.
+   * `cutoff` is the instant of an occurrence, or midnight UTC for an all-day
+   * series. Sets RRULE UNTIL to the end of the day before it, in the
+   * timezone of the series (UTC with no TZID). Removes the override VEVENTs
+   * and the EXDATE entries from the cutoff.
    * Increments the SEQUENCE of the master: the guests get an update.
    */
   async truncateRecurringSeries(
     eventUrl: string,
-    cutoffDate: Date,
+    cutoff: Date,
     uid: string,
     etag?: string,
   ): Promise<CalDavResponse<{ etag?: string }>> {
@@ -755,10 +757,17 @@ export class CalDavService {
         throw new Error("Source event has no recurrence rule");
       }
 
-      // Set RRULE UNTIL to day before cutoff
-      const untilDate = new Date(cutoffDate);
-      untilDate.setDate(untilDate.getDate() - 1);
-      untilDate.setHours(23, 59, 59, 999);
+      const zone = zoneOf(sourceEvent);
+      const cutoffWall = cutoffOf(sourceEvent, cutoff);
+      const isFromCutoff = (value: IcsDateObject): boolean =>
+        wallClock(value, zone).getTime() >= cutoffWall.getTime();
+
+      // 23:59:59 can be missing on a day with a DST change. Thus, start from
+      // midnight of the cutoff day.
+      const midnight = new Date(cutoffWall);
+      midnight.setUTCHours(0, 0, 0, 0);
+      const dayStart = zone ? fromWallClock(midnight, zone) : midnight;
+      const untilDate = new Date(Math.min(dayStart.getTime(), cutoff.getTime()) - 1000);
 
       sourceEvent.recurrenceRule = {
         ...sourceEvent.recurrenceRule,
@@ -767,21 +776,11 @@ export class CalDavService {
       };
       sourceEvent.sequence = (sourceEvent.sequence ?? 0) + 1;
 
-      // Remove override VEVENTs with recurrenceId >= cutoffDate
-      const cutoffMs = cutoffDate.getTime();
-      calendar.events = calendar.events?.filter((e) => {
-        if (e.uid !== uid || !e.recurrenceId) return true;
-        return !(
-          e.recurrenceId.value.date.getTime() >= cutoffMs ||
-          (e.recurrenceId.value.local?.date.getTime() ?? -1) >= cutoffMs
-        );
-      });
-
-      // Remove EXDATE entries >= cutoffDate from source event
+      calendar.events = calendar.events?.filter(
+        (e) => e.uid !== uid || !e.recurrenceId || !isFromCutoff(e.recurrenceId.value),
+      );
       if (sourceEvent.exceptionDates?.length) {
-        sourceEvent.exceptionDates = sourceEvent.exceptionDates.filter((exd) => {
-          return !(exd.date.getTime() >= cutoffMs || (exd.local?.date.getTime() ?? -1) >= cutoffMs);
-        });
+        sourceEvent.exceptionDates = sourceEvent.exceptionDates.filter((exd) => !isFromCutoff(exd));
       }
       calendar.events = withMeetingHiddenAttendees(calendar.events ?? [], uid, hidden);
 
