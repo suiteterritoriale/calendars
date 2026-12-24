@@ -1,0 +1,98 @@
+/**
+ * Grid dates in the hour that occurs twice at the end of daylight saving
+ * time. In New York, 01:00 to 02:00 occurs twice on 2026-11-01.
+ */
+import { instantsFromGrid } from "../helpers/grid-dates";
+
+const originalTimezone = process.env.TZ;
+
+beforeAll(() => {
+  process.env.TZ = "America/New_York";
+});
+
+afterAll(() => {
+  if (originalTimezone === undefined) delete process.env.TZ;
+  else process.env.TZ = originalTimezone;
+});
+
+const MINUTE = 60_000;
+const utc = (time: string) => new Date(`2026-11-01T${time}:00Z`);
+
+/** Give a date as the grid does: move the local time, with no UTC offset. */
+const onGrid = (date: Date, minutes = 0) =>
+  new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    date.getHours(),
+    date.getMinutes() + minutes,
+  );
+
+describe("instantsFromGrid", () => {
+  it.each([
+    ["05:30", "05:45"],
+    ["06:30", "06:45"],
+    ["05:30", "06:30"],
+    ["04:30", "06:15"],
+    ["06:30", "07:30"],
+  ])("keeps an unchanged event (%s to %s)", (start, end) => {
+    const original = { start: utc(start), end: utc(end) };
+
+    const grid = { start: onGrid(original.start), end: onGrid(original.end) };
+
+    expect(instantsFromGrid(grid, original)).toEqual(original);
+  });
+
+  it("keeps the duration of a drag that moves only its end into the hour", () => {
+    // 01:30 to 02:00 EST, dragged back by 15 minutes.
+    const original = { start: utc("06:30"), end: utc("07:00") };
+
+    const grid = { start: onGrid(original.start, -15), end: onGrid(original.end, -15) };
+
+    expect(instantsFromGrid(grid, original)).toEqual({ start: utc("06:15"), end: utc("06:45") });
+  });
+
+  it("uses the second instant when the event ends after the hour", () => {
+    // 01:30 to 01:45 EDT, dragged by 15 minutes. 01:45 to 02:00 is 15
+    // minutes long in EST only.
+    const original = { start: utc("05:30"), end: utc("05:45") };
+
+    const grid = { start: onGrid(original.start, 15), end: onGrid(original.end, 15) };
+
+    expect(instantsFromGrid(grid, original)).toEqual({ start: utc("06:45"), end: utc("07:00") });
+  });
+
+  it("follows a resize in the second hour", () => {
+    const original = { start: utc("06:30"), end: utc("06:45") };
+
+    const grid = { start: onGrid(original.start), end: onGrid(original.end, 10) };
+
+    expect(instantsFromGrid(grid, original)).toEqual({ start: utc("06:30"), end: utc("06:55") });
+  });
+
+  it("keeps the duration of each short event after each short drag", () => {
+    const failures: string[] = [];
+    for (let from = 0; from < 300; from += 15) {
+      for (const length of [15, 30, 45]) {
+        for (let move = -180; move <= 180; move += 15) {
+          const start = new Date(utc("04:00").getTime() + from * MINUTE);
+          const original = { start, end: new Date(start.getTime() + length * MINUTE) };
+          const grid = { start: onGrid(start, move), end: onGrid(original.end, move) };
+          const local = grid.end.getTime() - grid.start.getTime();
+          const result = instantsFromGrid(grid, original);
+          const elapsed = (result.end.getTime() - result.start.getTime()) / MINUTE;
+          const sameWall =
+            onGrid(result.start).getTime() === grid.start.getTime() &&
+            onGrid(result.end).getTime() === grid.end.getTime();
+          // An event over the clock change has another local duration.
+          const crosses = onGrid(original.end).getTime() - onGrid(start).getTime() < 0;
+          if (!sameWall || (!crosses && elapsed !== length && local === length * MINUTE)) {
+            failures.push(`${start.toISOString()} +${length} moved ${move}: ${elapsed}`);
+          }
+          if (!crosses && elapsed <= 0) failures.push(`${start.toISOString()} reversed`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+});

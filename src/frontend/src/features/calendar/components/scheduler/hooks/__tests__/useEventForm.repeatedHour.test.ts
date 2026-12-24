@@ -60,6 +60,23 @@ describe("useEventForm in the repeated hour", () => {
     expect(toOccurrenceInstant(saved.end!)).toEqual(new Date(end));
   });
 
+  it.each([
+    ["-0400", "2026-11-01T05:00:00Z", "2026-11-01T05:15:00Z"],
+    ["-0500", "2026-11-01T06:00:00Z", "2026-11-01T06:15:00Z"],
+  ])("keeps the duration after a move in the hour (%s)", (tzoffset, start, end) => {
+    const hook = render(tzoffset);
+
+    act(() =>
+      hook.current.handleStartDateChange({
+        target: { value: "2026-11-01T01:00" },
+      } as ChangeEvent<HTMLInputElement>),
+    );
+    const saved = hook.current.toIcsEvent();
+
+    expect(toOccurrenceInstant(saved.start)).toEqual(new Date(start));
+    expect(toOccurrenceInstant(saved.end!)).toEqual(new Date(end));
+  });
+
   it("takes the offset of the new date after a move out of the hour", () => {
     const hook = render("-0400");
 

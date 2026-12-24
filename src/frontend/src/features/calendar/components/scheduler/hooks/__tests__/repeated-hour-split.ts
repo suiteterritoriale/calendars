@@ -83,7 +83,11 @@ export const describeRepeatedHourSplit = (
     const input = adapter.icsEventToEventCalendarEvent(expanded, CAL, EVENT_URL);
     // The grid reads the local time and gives it back as a Date.
     const inGrid = (minutes = 0) => {
-      const move = (value: Date | string) => new Date(new Date(value).getTime() + minutes * 60_000);
+      const move = (value: Date | string) => {
+        const date = new Date(value);
+        date.setMinutes(date.getMinutes() + minutes);
+        return date;
+      };
       return {
         ...input,
         start: move(input.start),
@@ -157,6 +161,8 @@ export const describeRepeatedHourSplit = (
       const [oldSeries, newSeries] = putBodies();
       expectOldSeriesEnds(oldSeries);
       expect(values(newSeries, "DTSTART")).toEqual([at(0), at(0)]);
+      const end = icsUtc(new Date(instant.getTime() + 15 * 60_000));
+      expect(values(newSeries, "DTEND")).toEqual([end, end]);
       expect(values(newSeries, "RECURRENCE-ID")).toEqual([at(0)]);
       expect(values(newSeries, "EXDATE")).toEqual([at(2)]);
       expect(newSeries).toContain("PARTSTAT=DECLINED");
@@ -164,21 +170,24 @@ export const describeRepeatedHourSplit = (
 
     it("moves the series by 15 minutes in the hour", async () => {
       const { hook, putBodies } = render();
-      const start = new Date(instant.getTime() + 15 * 60_000);
+      const start = new Date(instant.getTime() - 15 * 60_000);
 
-      await drag(hook, 15);
+      await drag(hook, -15);
 
       const [oldSeries, newSeries] = putBodies();
       expectOldSeriesEnds(oldSeries);
       expect(values(newSeries, "DTSTART")).toEqual([icsUtc(start), icsUtc(start)]);
+      const end = icsUtc(new Date(start.getTime() + 15 * 60_000));
+      expect(values(newSeries, "DTEND")).toEqual([end, end]);
       expect(values(newSeries, "EXDATE")).toEqual([icsUtc(new Date(start.getTime() + 2 * DAY_MS))]);
     });
 
     it("uses the timezone after a move out of the hour", async () => {
       const { hook, putBodies } = render();
       const wall = `${afterHour.slice(0, 10).replaceAll("-", "")}T${afterHour.slice(11).replaceAll(":", "")}`;
-      const minutes =
-        (new Date(afterHour).getTime() - new Date(occurrence.start).getTime()) / 60_000;
+      const minuteOfDay = (value: Date | string) =>
+        new Date(value).getHours() * 60 + new Date(value).getMinutes();
+      const minutes = minuteOfDay(afterHour) - minuteOfDay(occurrence.start);
 
       await drag(hook, minutes);
 

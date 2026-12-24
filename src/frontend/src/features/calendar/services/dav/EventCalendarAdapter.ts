@@ -30,6 +30,7 @@ import type {
 } from "ts-ics";
 import { DEFAULT_EVENT_COLOR } from "@/features/calendar/constants";
 import type { CalDavCalendar, CalDavEvent } from "./types/caldav-service";
+import { instantsFromGrid, type EventInstants } from "./helpers/grid-dates";
 import { TimezoneConverter, type DateComponents } from "./helpers/timezone";
 import { hidesAttendees, meetingHidesAttendees, withHiddenAttendees } from "./helpers/ics";
 import type {
@@ -123,7 +124,7 @@ export type CalDavExtendedProps = {
   /** Is this a recurring event instance */
   isRecurringInstance?: boolean;
   /** The real start and end of a timed event. The grid keeps local times. */
-  instants?: { start: Date; end: Date };
+  instants?: EventInstants;
   /** Original timezone */
   timezone?: string;
   /** Event sequence number */
@@ -461,11 +462,13 @@ export class EventCalendarAdapter {
 
     const isAllDay = ecEvent.allDay ?? false;
 
-    const { instants } = extProps;
-    const startDate = this.withRepeatedHour(parseDate(ecEvent.start, isAllDay), instants?.start);
-    const endDate = ecEvent.end
-      ? this.withRepeatedHour(parseDate(ecEvent.end, isAllDay), instants?.end)
-      : startDate;
+    const gridStart = parseDate(ecEvent.start, isAllDay);
+    const grid = {
+      start: gridStart,
+      end: ecEvent.end ? parseDate(ecEvent.end, isAllDay) : gridStart,
+    };
+    const { start: startDate, end: endDate } =
+      extProps.instants && !isAllDay ? instantsFromGrid(grid, extProps.instants) : grid;
 
     // Determine timezone
     const timezone = extProps.timezone ?? opts.defaultTimezone;
@@ -894,23 +897,6 @@ export class EventCalendarAdapter {
   }
 
   /**
-   * Give the instant of a date from the grid.
-   *
-   * The grid keeps the local time without its UTC offset. In the hour that
-   * occurs twice at the end of daylight saving time, its date is always
-   * the first of the two instants. If `original`, the instant before the
-   * grid, is the second one, the result is the second one too.
-   */
-  private withRepeatedHour(gridDate: Date, original?: Date): Date {
-    if (!original) return gridDate;
-    const inGrid = new Date(this.dateToLocalISOString(original));
-    const candidate = new Date(gridDate.getTime() + original.getTime() - inGrid.getTime());
-    return this.dateToLocalISOString(candidate) === this.dateToLocalISOString(gridDate)
-      ? candidate
-      : gridDate;
-  }
-
-  /**
    * Convert JavaScript Date to IcsDateObject.
    *
    * For a timed event, the result is a "fake UTC" date: its UTC
@@ -1053,18 +1039,17 @@ export class EventCalendarAdapter {
   }
 
   /**
-   * Add ICS duration object to a date
+   * Add ICS duration object to a date. Weeks and days keep the local time.
+   * Hours, minutes and seconds are elapsed time.
    */
   private addIcsDurationToDate(date: Date, duration: IcsDuration): Date {
     const result = new Date(date);
 
     if (duration.weeks) result.setDate(result.getDate() + duration.weeks * 7);
     if (duration.days) result.setDate(result.getDate() + duration.days);
-    if (duration.hours) result.setHours(result.getHours() + duration.hours);
-    if (duration.minutes) result.setMinutes(result.getMinutes() + duration.minutes);
-    if (duration.seconds) result.setSeconds(result.getSeconds() + duration.seconds);
 
-    return result;
+    const { hours = 0, minutes = 0, seconds = 0 } = duration;
+    return new Date(result.getTime() + ((hours * 60 + minutes) * 60 + seconds) * 1000);
   }
 }
 
