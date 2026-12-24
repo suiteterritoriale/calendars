@@ -122,6 +122,8 @@ export type CalDavExtendedProps = {
   recurrenceId?: Date;
   /** Is this a recurring event instance */
   isRecurringInstance?: boolean;
+  /** The real start and end of a timed event. The grid keeps local times. */
+  instants?: { start: Date; end: Date };
   /** Original timezone */
   timezone?: string;
   /** Event sequence number */
@@ -300,6 +302,7 @@ export class EventCalendarAdapter {
       recurrenceRule: icsEvent.recurrenceRule,
       recurrenceId: icsEvent.recurrenceId?.value.date,
       isRecurringInstance: !!icsEvent.recurrenceId,
+      instants: allDay ? undefined : { start, end },
       timezone: icsEvent.start.local?.timezone,
       sequence: icsEvent.sequence,
       status: icsEvent.status,
@@ -458,8 +461,11 @@ export class EventCalendarAdapter {
 
     const isAllDay = ecEvent.allDay ?? false;
 
-    const startDate = parseDate(ecEvent.start, isAllDay);
-    const endDate = ecEvent.end ? parseDate(ecEvent.end, isAllDay) : startDate;
+    const { instants } = extProps;
+    const startDate = this.withRepeatedHour(parseDate(ecEvent.start, isAllDay), instants?.start);
+    const endDate = ecEvent.end
+      ? this.withRepeatedHour(parseDate(ecEvent.end, isAllDay), instants?.end)
+      : startDate;
 
     // Determine timezone
     const timezone = extProps.timezone ?? opts.defaultTimezone;
@@ -885,6 +891,23 @@ export class EventCalendarAdapter {
    */
   private icsDateToJsDate(icsDate: IcsDateObject): Date {
     return icsDate.date;
+  }
+
+  /**
+   * Give the instant of a date from the grid.
+   *
+   * The grid keeps the local time without its UTC offset. In the hour that
+   * occurs twice at the end of daylight saving time, its date is always
+   * the first of the two instants. If `original`, the instant before the
+   * grid, is the second one, the result is the second one too.
+   */
+  private withRepeatedHour(gridDate: Date, original?: Date): Date {
+    if (!original) return gridDate;
+    const inGrid = new Date(this.dateToLocalISOString(original));
+    const candidate = new Date(gridDate.getTime() + original.getTime() - inGrid.getTime());
+    return this.dateToLocalISOString(candidate) === this.dateToLocalISOString(gridDate)
+      ? candidate
+      : gridDate;
   }
 
   /**

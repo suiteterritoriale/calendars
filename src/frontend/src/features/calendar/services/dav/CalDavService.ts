@@ -68,7 +68,7 @@ import {
   toSeriesWallClock,
   withPartstat,
 } from "./helpers/rsvp";
-import { wallClock, withSeriesChange } from "./helpers/series";
+import { cutoffOf, wallClock, withSeriesChange, zoneOf } from "./helpers/series";
 import { fromWallClock, isKnownTimezone, toWallClock } from "./helpers/timezone";
 import { buildFreeBusyRequestIcs } from "./helpers/freebusy-builder";
 
@@ -757,8 +757,8 @@ export class CalDavService {
         throw new Error("Source event has no recurrence rule");
       }
 
-      const zone = sourceEvent.start.local?.timezone;
-      const cutoffWall = zone ? toWallClock(cutoff, zone) : cutoff;
+      const zone = zoneOf(sourceEvent);
+      const cutoffWall = cutoffOf(sourceEvent, cutoff);
       const isFromCutoff = (value: IcsDateObject): boolean =>
         wallClock(value, zone).getTime() >= cutoffWall.getTime();
 

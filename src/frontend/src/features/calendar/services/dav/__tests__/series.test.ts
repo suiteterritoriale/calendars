@@ -638,3 +638,24 @@ describe("splitSeries, series in UTC", () => {
     expect(partstatOf(result.overrides[0], "guest@x.test")).toBe("DECLINED");
   });
 });
+
+describe("splitSeries, edit in another timezone", () => {
+  it("compares the dates in the timezone of the series", () => {
+    // Weekly at 09:00 in Paris. The browser is in New York (03:00).
+    const events = source();
+    const master = events.find((e) => !e.recurrenceId)!;
+    const date = wall(17, 3);
+    const start = {
+      type: "DATE-TIME" as const,
+      date,
+      local: { date, timezone: "America/New_York", tzoffset: "-0500" },
+    };
+    const next = { ...edited(events), start } as IcsEvent;
+
+    const result = splitSeries(events, master, next, date, wall(17, 8));
+
+    expect(result.master.exceptionDates?.map((d) => d.local?.date)).toEqual([wall(31, 3)]);
+    const first = result.overrides.find((e) => partstatOf(e, "guest@x.test") === "DECLINED");
+    expect(first?.recurrenceId?.value.local?.date).toEqual(date);
+  });
+});

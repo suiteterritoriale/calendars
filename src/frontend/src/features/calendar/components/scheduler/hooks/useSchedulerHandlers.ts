@@ -9,7 +9,13 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
-import { splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
+import {
+  cutoffOf,
+  splitSeries,
+  wallClock,
+  withPartstatsFrom,
+  zoneOf,
+} from "../../../services/dav/helpers/series";
 import {
   hidesAttendees,
   meetingHidesAttendees,
@@ -683,14 +689,10 @@ export const useSchedulerHandlers = ({
 
           const instant = toOccurrenceInstant(event.recurrenceId?.value ?? event.start);
 
-          // If deleting from first occurrence, delete entire series.
-          // Compare wall-clock times (fake UTC), or instants for a UTC series.
-          const sourceStart = sourceEvent?.start;
+          // If deleting from first occurrence, delete entire series
           const isFirst =
-            !!sourceStart &&
-            (sourceStart.local
-              ? occurrenceDate.getTime() <= sourceStart.local.date.getTime()
-              : instant.getTime() <= sourceStart.date.getTime());
+            sourceEvent &&
+            cutoffOf(sourceEvent, instant) <= wallClock(sourceEvent.start, zoneOf(sourceEvent));
           if (isFirst) {
             const deleteResult = await withEtagRetry(
               caldavService,
