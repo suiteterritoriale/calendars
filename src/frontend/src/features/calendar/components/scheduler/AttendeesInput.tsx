@@ -31,6 +31,8 @@ interface AttendeesInputProps {
   onPendingInvalidChange?: (invalid: boolean) => void;
   /** The groups that the user picks, with their pending requests. */
   groups: GroupAttendees;
+  /** Show the attendees only: no invite field and no remove button. */
+  readOnly?: boolean;
 }
 
 // A shorter query that finds nothing does not show the "no results" row.
@@ -44,6 +46,7 @@ export function AttendeesInput({
   lockedEmail,
   onPendingInvalidChange,
   groups,
+  readOnly = false,
 }: AttendeesInputProps) {
   const { t } = useTranslation();
   const [inputValue, setInputValue] = useState("");
@@ -219,50 +222,52 @@ export function AttendeesInput({
 
   return (
     <div className="attendees-input" ref={containerRef}>
-      <div className="attendees-input__field">
-        <Input
-          label={t("calendar.attendees.label")}
-          hideLabel
-          placeholder={t("calendar.attendees.placeholder")}
-          variant="classic"
-          fullWidth
-          value={inputValue}
-          onChange={(e) => {
-            setInputValue(e.target.value);
-            setShowSuggestions(true);
-            setHighlightedKey(null);
-            if (error) setError(null);
-          }}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          onFocus={() => setShowSuggestions(true)}
-          state={shownError ? "error" : "default"}
-          text={shownError || undefined}
-          rightIcon={
-            pendingCount > 0 ? (
-              <button
-                type="button"
-                className="attendees-input__enter"
-                onClick={() => addAttendees(inputValue)}
-                aria-label={t("calendar.attendees.pressEnter", { count: pendingCount })}
-                title={t("calendar.attendees.pressEnter", { count: pendingCount })}
-              >
-                <Enter />
-              </button>
-            ) : undefined
-          }
-        />
-
-        {(shouldShowDropdown && suggestions.length > 0) || hasNoResults ? (
-          <AttendeeSuggestions
-            suggestions={suggestions}
-            highlightedIndex={highlightedIndex}
-            showEmpty={hasNoResults}
-            onSelect={selectSuggestion}
-            onHighlight={(index) => setHighlightedKey(suggestionKey(suggestions[index]))}
+      {!readOnly && (
+        <div className="attendees-input__field">
+          <Input
+            label={t("calendar.attendees.label")}
+            hideLabel
+            placeholder={t("calendar.attendees.placeholder")}
+            variant="classic"
+            fullWidth
+            value={inputValue}
+            onChange={(e) => {
+              setInputValue(e.target.value);
+              setShowSuggestions(true);
+              setHighlightedKey(null);
+              if (error) setError(null);
+            }}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+            onFocus={() => setShowSuggestions(true)}
+            state={shownError ? "error" : "default"}
+            text={shownError || undefined}
+            rightIcon={
+              pendingCount > 0 ? (
+                <button
+                  type="button"
+                  className="attendees-input__enter"
+                  onClick={() => addAttendees(inputValue)}
+                  aria-label={t("calendar.attendees.pressEnter", { count: pendingCount })}
+                  title={t("calendar.attendees.pressEnter", { count: pendingCount })}
+                >
+                  <Enter />
+                </button>
+              ) : undefined
+            }
           />
-        ) : null}
-      </div>
+
+          {(shouldShowDropdown && suggestions.length > 0) || hasNoResults ? (
+            <AttendeeSuggestions
+              suggestions={suggestions}
+              highlightedIndex={highlightedIndex}
+              showEmpty={hasNoResults}
+              onSelect={selectSuggestion}
+              onHighlight={(index) => setHighlightedKey(suggestionKey(suggestions[index]))}
+            />
+          ) : null}
+        </div>
+      )}
 
       <div className="attendees-input__pills">
         {organizer && attendees.length > 0 && (
@@ -278,14 +283,16 @@ export function AttendeesInput({
           <Badge key={group.id} type="neutral" className="attendees-input__pill">
             <Spinner size="sm" />
             {group.name}
-            <button
-              type="button"
-              className="attendees-input__pill-remove"
-              onClick={() => groups.cancel(group.id)}
-              aria-label={t("calendar.attendees.cancelGroup", { name: group.name })}
-            >
-              <XMark />
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className="attendees-input__pill-remove"
+                onClick={() => groups.cancel(group.id)}
+                aria-label={t("calendar.attendees.cancelGroup", { name: group.name })}
+              >
+                <XMark />
+              </button>
+            )}
           </Badge>
         ))}
         {groups.failed.map(({ group, error: key }) => (
@@ -297,7 +304,7 @@ export function AttendeesInput({
           >
             <Warning />
             {group.name}
-            {key === "calendar.attendees.groupUnavailable" && (
+            {!readOnly && key === "calendar.attendees.groupUnavailable" && (
               <button
                 type="button"
                 className="attendees-input__pill-remove"
@@ -308,15 +315,17 @@ export function AttendeesInput({
                 <Retry />
               </button>
             )}
-            <button
-              type="button"
-              className="attendees-input__pill-remove"
-              onClick={() => groups.dismiss(group.id)}
-              aria-label={t("calendar.attendees.dismissGroup", { name: group.name })}
-              title={t("calendar.attendees.dismissGroup", { name: group.name })}
-            >
-              <XMark />
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className="attendees-input__pill-remove"
+                onClick={() => groups.dismiss(group.id)}
+                aria-label={t("calendar.attendees.dismissGroup", { name: group.name })}
+                title={t("calendar.attendees.dismissGroup", { name: group.name })}
+              >
+                <XMark />
+              </button>
+            )}
           </Badge>
         ))}
         {attendees.map((attendee) => (
@@ -327,7 +336,7 @@ export function AttendeesInput({
           >
             {getPartstatIcon(attendee.partstat)}
             {attendee.email}
-            {attendee.email.toLowerCase() !== lockedEmail?.toLowerCase() && (
+            {!readOnly && attendee.email.toLowerCase() !== lockedEmail?.toLowerCase() && (
               <button
                 type="button"
                 className="attendees-input__pill-remove"

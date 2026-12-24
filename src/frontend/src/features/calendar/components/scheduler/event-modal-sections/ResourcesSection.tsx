@@ -14,6 +14,8 @@ interface ResourcesSectionProps {
   alwaysOpen?: boolean;
   isExpanded?: boolean;
   onToggle?: () => void;
+  /** Show the resources only: no add field and no remove button. */
+  readOnly?: boolean;
 }
 
 type BadgeType = "accent" | "neutral" | "danger" | "success" | "warning" | "info";
@@ -47,6 +49,7 @@ export const ResourcesSection = ({
   alwaysOpen,
   isExpanded,
   onToggle,
+  readOnly = false,
 }: ResourcesSectionProps) => {
   const { t } = useTranslation();
 
@@ -83,7 +86,7 @@ export const ResourcesSection = ({
       iconAlign="flex-start"
     >
       <div className="attendees-input">
-        {unselectedResources.length > 0 && (
+        {!readOnly && unselectedResources.length > 0 && (
           <div className="attendees-input__field">
             <Select
               label={t("calendar.resources.placeholder")}
@@ -112,14 +115,16 @@ export const ResourcesSection = ({
               >
                 {getResourceIcon(resource.resourceType)}
                 {resource.name}
-                <button
-                  type="button"
-                  className="attendees-input__pill-remove"
-                  onClick={() => handleRemove(resource.id)}
-                  aria-label={t("calendar.resources.remove")}
-                >
-                  <XMark />
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    className="attendees-input__pill-remove"
+                    onClick={() => handleRemove(resource.id)}
+                    aria-label={t("calendar.resources.remove")}
+                  >
+                    <XMark />
+                  </button>
+                )}
               </Badge>
             ))}
           </div>

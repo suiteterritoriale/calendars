@@ -13,6 +13,8 @@ interface InvitationResponseSectionProps {
   currentStatus: Partstat | (string & {});
   isLoading: boolean;
   eventStatus?: string;
+  /** Hides the answer buttons. The status and the cancelled notice stay. */
+  readOnly?: boolean;
   onRespond: (status: "ACCEPTED" | "TENTATIVE" | "DECLINED") => void;
 }
 
@@ -34,6 +36,7 @@ export const InvitationResponseSection = ({
   currentStatus,
   isLoading,
   eventStatus,
+  readOnly = false,
   onRespond,
 }: InvitationResponseSectionProps) => {
   const { t } = useTranslation();
@@ -63,35 +66,37 @@ export const InvitationResponseSection = ({
           </div>
         ) : (
           <>
-            <div className="invitation-response__actions">
-              <Button
-                size="small"
-                color={currentStatus === "ACCEPTED" ? "success" : "neutral"}
-                onClick={() => onRespond("ACCEPTED")}
-                disabled={isLoading || currentStatus === "ACCEPTED"}
-                icon={<Checkmark />}
-              >
-                {t("calendar.event.accept")}
-              </Button>
-              <Button
-                size="small"
-                color={currentStatus === "TENTATIVE" ? "warning" : "neutral"}
-                onClick={() => onRespond("TENTATIVE")}
-                disabled={isLoading || currentStatus === "TENTATIVE"}
-                icon={<QuestionMark />}
-              >
-                {t("calendar.event.maybe")}
-              </Button>
-              <Button
-                size="small"
-                color={currentStatus === "DECLINED" ? "error" : "neutral"}
-                onClick={() => onRespond("DECLINED")}
-                disabled={isLoading || currentStatus === "DECLINED"}
-                icon={<XMark />}
-              >
-                {t("calendar.event.decline")}
-              </Button>
-            </div>
+            {!readOnly && (
+              <div className="invitation-response__actions">
+                <Button
+                  size="small"
+                  color={currentStatus === "ACCEPTED" ? "success" : "neutral"}
+                  onClick={() => onRespond("ACCEPTED")}
+                  disabled={isLoading || currentStatus === "ACCEPTED"}
+                  icon={<Checkmark />}
+                >
+                  {t("calendar.event.accept")}
+                </Button>
+                <Button
+                  size="small"
+                  color={currentStatus === "TENTATIVE" ? "warning" : "neutral"}
+                  onClick={() => onRespond("TENTATIVE")}
+                  disabled={isLoading || currentStatus === "TENTATIVE"}
+                  icon={<QuestionMark />}
+                >
+                  {t("calendar.event.maybe")}
+                </Button>
+                <Button
+                  size="small"
+                  color={currentStatus === "DECLINED" ? "error" : "neutral"}
+                  onClick={() => onRespond("DECLINED")}
+                  disabled={isLoading || currentStatus === "DECLINED"}
+                  icon={<XMark />}
+                >
+                  {t("calendar.event.decline")}
+                </Button>
+              </div>
+            )}
 
             <div
               className={`invitation-response__status invitation-response__status--${badgeType}`}

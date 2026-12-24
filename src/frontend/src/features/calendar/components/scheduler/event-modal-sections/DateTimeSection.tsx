@@ -10,6 +10,8 @@ interface DateTimeSectionProps {
   onStartChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onEndChange: (value: string) => void;
   onAllDayChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  /** Shows the dates without letting the user change them. */
+  readOnly?: boolean;
 }
 
 export const DateTimeSection = ({
@@ -19,6 +21,7 @@ export const DateTimeSection = ({
   onStartChange,
   onEndChange,
   onAllDayChange,
+  readOnly = false,
 }: DateTimeSectionProps) => {
   const { t } = useTranslation();
 
@@ -37,6 +40,7 @@ export const DateTimeSection = ({
               type={isAllDay ? "date" : "datetime-local"}
               label={t("calendar.event.start")}
               value={startDateTime}
+              readOnly={readOnly}
               onChange={onStartChange}
               fullWidth
               hideLabel
@@ -47,6 +51,7 @@ export const DateTimeSection = ({
               type={isAllDay ? "date" : "datetime-local"}
               label={t("calendar.event.end")}
               value={endDateTime}
+              readOnly={readOnly}
               onChange={(e) => onEndChange(e.target.value)}
               fullWidth
               hideLabel
@@ -54,7 +59,12 @@ export const DateTimeSection = ({
             />
           </div>
           <label className="datetime-section__allday">
-            <input type="checkbox" checked={isAllDay} onChange={onAllDayChange} />
+            <input
+              type="checkbox"
+              checked={isAllDay}
+              onChange={onAllDayChange}
+              disabled={readOnly}
+            />
             <span>{t("calendar.event.allDay")}</span>
           </label>
         </div>

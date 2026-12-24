@@ -8,6 +8,8 @@ interface DescriptionSectionProps {
   alwaysOpen?: boolean;
   isExpanded?: boolean;
   onToggle?: () => void;
+  /** Shows the text without letting the user change it. */
+  readOnly?: boolean;
 }
 
 export const DescriptionSection = ({
@@ -16,6 +18,7 @@ export const DescriptionSection = ({
   alwaysOpen,
   isExpanded,
   onToggle,
+  readOnly = false,
 }: DescriptionSectionProps) => {
   const { t } = useTranslation();
 
@@ -33,6 +36,7 @@ export const DescriptionSection = ({
         label={t("calendar.event.description")}
         placeholder={t("calendar.event.descriptionPlaceholder")}
         value={description}
+        readOnly={readOnly}
         onChange={(e) => onChange(e.target.value)}
         rows={5}
         fullWidth

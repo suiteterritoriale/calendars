@@ -431,6 +431,11 @@ export type CalDavToEventCalendarOptions = {
    * are the expanded occurrences of a time range.
    */
   storedEvents?: Map<string, IcsEvent[]>;
+  /**
+   * The events come from a read-only calendar: the grid must not let the
+   * user drag or resize them, because the server refuses the write.
+   */
+  readOnly?: boolean;
 };
 
 export type EventCalendarToCalDavOptions = {

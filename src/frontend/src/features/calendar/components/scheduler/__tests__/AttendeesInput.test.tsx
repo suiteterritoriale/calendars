@@ -111,4 +111,38 @@ describe("AttendeesInput", () => {
     expect(groups.add).not.toHaveBeenCalled();
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it("shows the groups of a read-only event without their buttons", () => {
+    const pendingGroup = { ...allStaff, id: "pending", name: "Pending" };
+    const failedGroup = { ...allStaff, id: "failed", name: "Failed" };
+    const withGroups: GroupAttendees = {
+      ...groups,
+      pending: [pendingGroup],
+      failed: [{ group: failedGroup, error: "calendar.attendees.groupUnavailable" }],
+    };
+    const renderGroups = (readOnly: boolean) =>
+      act(() =>
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <CunninghamProvider>
+              <AttendeesInput
+                attendees={[]}
+                onChange={vi.fn()}
+                groups={withGroups}
+                readOnly={readOnly}
+              />
+            </CunninghamProvider>
+          </I18nextProvider>,
+        ),
+      );
+    const pillButtons = () => container.querySelectorAll(".attendees-input__pill button").length;
+
+    renderGroups(false);
+    expect(pillButtons()).toBe(3);
+
+    renderGroups(true);
+    expect(container.textContent).toContain("Pending");
+    expect(container.textContent).toContain("Failed");
+    expect(pillButtons()).toBe(0);
+  });
 });

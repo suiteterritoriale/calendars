@@ -52,6 +52,7 @@ import {
   organizeNewSeries,
   userAddresses,
 } from "./utils/organizer";
+import { isReadOnlyEvent } from "./utils/readOnly";
 
 export const EventModal = ({
   isOpen,
@@ -122,9 +123,14 @@ export const EventModal = ({
     mode !== "edit" ||
     !event?.attendees?.length ||
     isOrganizerCopy(event, sourceIdentity, ownAddresses);
-  const selectableCalendars = isOrganizer
-    ? calendars
-    : calendars.filter((c) => identityOf(c.url)?.toLowerCase() === sourceIdentity?.toLowerCase());
+  // An event of a read-only calendar opens as a view: the server refuses
+  // each write to this calendar, so the modal offers none.
+  const isReadOnly = isReadOnlyEvent(mode, calendarUrl, [...calendars, ...hiddenCalendars]);
+  const selectableCalendars = isReadOnly
+    ? [...calendars, ...hiddenCalendars].filter((c) => c.url === calendarUrl)
+    : isOrganizer
+      ? calendars
+      : calendars.filter((c) => identityOf(c.url)?.toLowerCase() === sourceIdentity?.toLowerCase());
 
   // An event can be in a calendar with another identity than its
   // organizer. A move to the calendar of this organizer changes nothing.
@@ -394,6 +400,7 @@ export const EventModal = ({
 
   // The Save button and Enter in the title share this guard.
   const canSave =
+    !isReadOnly &&
     !isLoading &&
     !!form.title.trim() &&
     !!form.selectedCalendarUrl &&
@@ -410,19 +417,27 @@ export const EventModal = ({
         preventClose={isLoading}
         size={isMobile ? ModalSize.FULL : ModalSize.MEDIUM}
         stickyFooter
-        title={mode === "create" ? t("calendar.event.createTitle") : t("calendar.event.editTitle")}
+        title={
+          mode === "create"
+            ? t("calendar.event.createTitle")
+            : isReadOnly
+              ? t("calendar.event.viewTitle")
+              : t("calendar.event.editTitle")
+        }
         actions={
           // Single footer slot so the section pills and the action buttons
           // share one sticky footer: pills on top, buttons below. Only the
           // fields in the scroller above overflow.
           <div className="event-modal__footer" inert={isLoading}>
-            <SectionPills
-              pills={pills}
-              isSectionExpanded={form.isSectionExpanded}
-              onToggle={form.toggleSection}
-            />
+            {!isReadOnly && (
+              <SectionPills
+                pills={pills}
+                isSectionExpanded={form.isSectionExpanded}
+                onToggle={form.toggleSection}
+              />
+            )}
             <div className="event-modal__footer-actions">
-              {mode === "edit" && onDelete ? (
+              {mode === "edit" && onDelete && !isReadOnly ? (
                 <Button color="error" onClick={() => setShowDeleteModal(true)} disabled={isLoading}>
                   {t("calendar.event.delete")}
                 </Button>
@@ -431,27 +446,32 @@ export const EventModal = ({
               )}
               <div className="event-modal__footer-actions__right">
                 <Button color="neutral" onClick={onClose} disabled={isLoading}>
-                  {t("calendar.event.cancel")}
+                  {isReadOnly ? t("calendar.event.close") : t("calendar.event.cancel")}
                 </Button>
-                <Button
-                  color="brand"
-                  icon={isLoading ? <Spinner size="sm" /> : undefined}
-                  onClick={handleSave}
-                  disabled={!canSave}
-                >
-                  {t("calendar.event.save")}
-                </Button>
+                {!isReadOnly && (
+                  <Button
+                    color="brand"
+                    icon={isLoading ? <Spinner size="sm" /> : undefined}
+                    onClick={handleSave}
+                    disabled={!canSave}
+                  >
+                    {t("calendar.event.save")}
+                  </Button>
+                )}
               </div>
             </div>
           </div>
         }
       >
-        <div className="event-modal__content" inert={isLoading}>
+        {/* In a read-only calendar, the text fields are read-only, so that
+            their text stays selectable, and the other controls are disabled. */}
+        <fieldset className="event-modal__content" inert={isLoading}>
           <SectionRow icon={<Edit />} label={t("calendar.event.calendar")} alwaysOpen={true}>
             <Input
               label={t("calendar.event.title")}
               hideLabel
               autoFocus={mode === "create"}
+              readOnly={isReadOnly}
               value={form.title}
               onChange={(e) => form.setTitle(e.target.value)}
               onKeyDown={(e) => {
@@ -470,6 +490,7 @@ export const EventModal = ({
               calendars={selectableCalendars}
               value={form.selectedCalendarUrl}
               onChange={form.setSelectedCalendarUrl}
+              disabled={isReadOnly}
             />
           </SectionRow>
           {previousOrganizer && organizer && (
@@ -487,6 +508,7 @@ export const EventModal = ({
             onStartChange={form.handleStartDateChange}
             onEndChange={form.setEndDateTime}
             onAllDayChange={form.handleAllDayChange}
+            readOnly={isReadOnly}
           />
           {hasInvalidDateRange && (
             <p role="alert" className="event-modal__error">
@@ -499,6 +521,7 @@ export const EventModal = ({
               currentStatus={currentParticipationStatus}
               isLoading={isLoading}
               eventStatus={event?.status}
+              readOnly={isReadOnly}
               onRespond={handleRespondToInvitation}
             />
           )}
@@ -507,6 +530,7 @@ export const EventModal = ({
               recurrence={form.recurrence}
               onChange={form.setRecurrence}
               alwaysOpen
+              disabled={isReadOnly}
             />
           )}
           {form.isSectionExpanded("videoConference") && (
@@ -515,10 +539,16 @@ export const EventModal = ({
               onChange={form.setVideoConferenceUrl}
               baseUrl={meetBaseUrl || ""}
               alwaysOpen
+              readOnly={isReadOnly}
             />
           )}
           {form.isSectionExpanded("location") && (
-            <LocationSection location={form.location} onChange={form.setLocation} alwaysOpen />
+            <LocationSection
+              location={form.location}
+              onChange={form.setLocation}
+              alwaysOpen
+              readOnly={isReadOnly}
+            />
           )}
 
           {form.isSectionExpanded("attendees") && (
@@ -532,8 +562,9 @@ export const EventModal = ({
                 onPendingInvalidChange={setAttendeesPendingInvalid}
                 groups={groups}
                 alwaysOpen
+                readOnly={isReadOnly}
               />
-              {form.attendees.length > 0 && (
+              {!isReadOnly && form.attendees.length > 0 && (
                 <p
                   style={{
                     fontSize: "0.75rem",
@@ -550,7 +581,7 @@ export const EventModal = ({
                   })}
                 </p>
               )}
-              {isOrganizer && form.attendees.length > 0 && (
+              {!isReadOnly && isOrganizer && form.attendees.length > 0 && (
                 <GuestListSetting
                   hidden={form.hideAttendees}
                   onChange={form.setHideAttendees}
@@ -569,7 +600,7 @@ export const EventModal = ({
               )}
             </>
           )}
-          {isSchedulingEnabled && form.isSectionExpanded("scheduling") && (
+          {!isReadOnly && isSchedulingEnabled && form.isSectionExpanded("scheduling") && (
             <FreeBusySection
               attendees={form.attendees}
               resourceEmails={form.resources.map((r) => r.email).filter((e): e is string => !!e)}
@@ -591,6 +622,7 @@ export const EventModal = ({
               availableResources={availableResources}
               eventAttendees={form.attendees}
               alwaysOpen
+              readOnly={isReadOnly}
             />
           )}
           {form.isSectionExpanded("description") && (
@@ -598,6 +630,7 @@ export const EventModal = ({
               description={form.description}
               onChange={form.setDescription}
               alwaysOpen
+              readOnly={isReadOnly}
             />
           )}
           {form.isSectionExpanded("visibility") && (
@@ -605,9 +638,10 @@ export const EventModal = ({
               visibility={form.visibility}
               onChange={form.setVisibility}
               alwaysOpen
+              disabled={isReadOnly}
             />
           )}
-        </div>
+        </fieldset>
       </Modal>
 
       <DeleteEventModal

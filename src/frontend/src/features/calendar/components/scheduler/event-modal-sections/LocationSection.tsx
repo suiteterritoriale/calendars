@@ -11,6 +11,8 @@ interface LocationSectionProps {
   alwaysOpen?: boolean;
   isExpanded?: boolean;
   onToggle?: () => void;
+  /** Shows the text without letting the user change it. */
+  readOnly?: boolean;
 }
 
 export const LocationSection = ({
@@ -19,6 +21,7 @@ export const LocationSection = ({
   alwaysOpen,
   isExpanded,
   onToggle,
+  readOnly = false,
 }: LocationSectionProps) => {
   const { t } = useTranslation();
   const detectedUrl = useMemo(() => extractUrl(location), [location]);
@@ -37,6 +40,7 @@ export const LocationSection = ({
           label={t("calendar.event.location")}
           hideLabel
           value={location}
+          readOnly={readOnly}
           placeholder={t("calendar.event.locationPlaceholder")}
           onChange={(e) => onChange(e.target.value)}
           variant="classic"
