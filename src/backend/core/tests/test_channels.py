@@ -127,6 +127,22 @@ class TestChannelModel:
         assert "PUT" in allowed
         assert "MKCALENDAR" not in allowed
 
+    def test_allowed_methods_calendars_write_global_only(self):
+        """calendars:write grants nothing outside a global channel."""
+        scopes = {"scopes": ["calendars:read", "calendars:write"]}
+        user_channel = models.Channel(
+            name="test",
+            user=factories.UserFactory(),
+            scope_level="user",
+            settings=scopes,
+        )
+        global_channel = models.Channel(
+            name="test", scope_level="global", settings=scopes
+        )
+        assert "MKCALENDAR" not in user_channel.allowed_methods(collection=True)
+        assert "DELETE" not in user_channel.allowed_methods(collection=True)
+        assert "MKCALENDAR" in global_channel.allowed_methods(collection=True)
+
     def test_invalid_scope_rejected(self):
         user = factories.UserFactory()
         with pytest.raises(ValidationError):

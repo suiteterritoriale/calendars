@@ -138,6 +138,9 @@ Some scopes are restricted to `scope_level=global` channels. Currently:
 - `calendars:write` — creating or deleting calendars is an admin-level
   operation that should only be available to trusted service integrations.
 
+The API refuses these scopes on other channels, and the CalDAV proxy
+ignores them there, for example on a channel that got one from older data.
+
 This mirrors Messages' `CHANNEL_API_KEY_SCOPES_GLOBAL_ONLY` pattern.
 
 ## Immutability
