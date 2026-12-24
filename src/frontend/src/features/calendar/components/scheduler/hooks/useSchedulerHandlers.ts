@@ -55,7 +55,8 @@ async function withEtagRetry<T>(
   const first = await attempt(initialEtag);
   if (first.success || first.status !== 412) return first;
   const refresh = await caldavService.fetchEvent(eventUrl);
-  if (!refresh.success || !refresh.data?.etag) return first;
+  if (!refresh.success) return { success: false, error: refresh.error, status: refresh.status };
+  if (!refresh.data?.etag) return first;
   return attempt(refresh.data.etag);
 }
 

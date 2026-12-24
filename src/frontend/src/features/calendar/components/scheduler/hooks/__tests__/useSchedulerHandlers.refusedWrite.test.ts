@@ -46,6 +46,7 @@ const stored = (events: IcsEvent[]) => ({
 const service = (result: object, fetched: object = stored([event])) => ({
   fetchEvent: vi.fn(async () => fetched),
   updateEvent: vi.fn(async () => result),
+  deleteEvent: vi.fn(async () => result),
   respondToInvitation: vi.fn(async () => result),
 });
 
@@ -84,6 +85,15 @@ describe("useSchedulerHandlers and a refused write", () => {
 
     expect(error).toBeInstanceOf(DavCallError);
     expect(error).toMatchObject({ status });
+  });
+
+  it("keeps the status of a refused read after a 412", async () => {
+    const hook = render(service({ success: false, error: "Stale", status: 412 }, refused));
+
+    const error = await hook.current.handleModalDelete(event, CAL).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(DavCallError);
+    expect(error).toMatchObject({ status: 403 });
   });
 
   it("keeps the status of a refused read before a split", async () => {

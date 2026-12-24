@@ -1352,6 +1352,7 @@ export class CalDavService {
           this._events.delete(eventUrl);
           return undefined;
         }
+        if (!fresh.success) throw davFailure(fresh, "Failed to fetch event");
         const freshEtag = fresh.responseHeaders?.get("etag");
         if (fresh.success && freshEtag) {
           response = await tryDelete(freshEtag);

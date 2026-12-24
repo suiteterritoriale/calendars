@@ -153,4 +153,14 @@ describe("CalDavService.deleteEvent", () => {
     expect(result.status).toBe(500);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps the status of a refused read after a 412", async () => {
+    fetchMock
+      .mockResolvedValueOnce(mockResponse({ status: 412 }))
+      .mockResolvedValueOnce(mockResponse({ status: 403 }));
+
+    const result = await new CalDavService().deleteEvent(EVENT_URL, '"stale"');
+
+    expect(result).toMatchObject({ success: false, status: 403 });
+  });
 });
