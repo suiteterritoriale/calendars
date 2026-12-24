@@ -53,6 +53,7 @@ import {
   userAddresses,
 } from "./utils/organizer";
 import { isReadOnlyEvent } from "./utils/readOnly";
+import { getDavErrorMessageKey } from "./utils/errors";
 
 export const EventModal = ({
   isOpen,
@@ -126,11 +127,14 @@ export const EventModal = ({
   // An event of a read-only calendar opens as a view: the server refuses
   // each write to this calendar, so the modal offers none.
   const isReadOnly = isReadOnlyEvent(mode, calendarUrl, [...calendars, ...hiddenCalendars]);
+  const writableCalendars = calendars.filter((c) => !c.readOnly);
   const selectableCalendars = isReadOnly
     ? [...calendars, ...hiddenCalendars].filter((c) => c.url === calendarUrl)
     : isOrganizer
-      ? calendars
-      : calendars.filter((c) => identityOf(c.url)?.toLowerCase() === sourceIdentity?.toLowerCase());
+      ? writableCalendars
+      : writableCalendars.filter(
+          (c) => identityOf(c.url)?.toLowerCase() === sourceIdentity?.toLowerCase(),
+        );
 
   // An event can be in a calendar with another identity than its
   // organizer. A move to the calendar of this organizer changes nothing.
@@ -261,13 +265,15 @@ export const EventModal = ({
   };
 
   const doSave = async (option?: RecurringEditOption) => {
+    // The calendars can change while the recurring prompt is open.
+    if (!canSave) return;
     setIsLoading(true);
     try {
       await onSave(toSavedEvent(option), form.selectedCalendarUrl, option);
       onClose();
     } catch (error) {
       console.error("Failed to save event:", error);
-      showError(t("api.error.unexpected"));
+      showError(t(getDavErrorMessageKey(error, "api.error.unexpected")));
     } finally {
       setIsLoading(false);
     }
@@ -295,7 +301,7 @@ export const EventModal = ({
       onClose();
     } catch (error) {
       console.error("Failed to delete event:", error);
-      showError(t("api.error.unexpected"));
+      showError(t(getDavErrorMessageKey(error, "api.error.unexpected")));
     } finally {
       setIsLoading(false);
     }
@@ -403,7 +409,7 @@ export const EventModal = ({
     !isReadOnly &&
     !isLoading &&
     !!form.title.trim() &&
-    !!form.selectedCalendarUrl &&
+    selectableCalendars.some((c) => c.url === form.selectedCalendarUrl) &&
     !hasInvalidDateRange &&
     !attendeesPendingInvalid &&
     groups.pending.length === 0 &&

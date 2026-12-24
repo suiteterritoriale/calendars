@@ -548,7 +548,7 @@ export class CalDavService {
       });
 
       if (!fetchResult.success || fetchResult.body === undefined) {
-        throw new Error(fetchResult.error ?? `Failed to fetch event: ${fetchResult.status}`);
+        throw davFailure(fetchResult, "Failed to fetch event");
       }
 
       const icsText = fetchResult.body;
@@ -639,7 +639,7 @@ export class CalDavService {
       });
 
       if (!fetchResult.success || fetchResult.body === undefined) {
-        throw new Error(fetchResult.error ?? `Failed to fetch event: ${fetchResult.status}`);
+        throw davFailure(fetchResult, "Failed to fetch event");
       }
 
       const icsText = fetchResult.body;
@@ -738,7 +738,7 @@ export class CalDavService {
       });
 
       if (!fetchResult.success || fetchResult.body === undefined) {
-        throw new Error(fetchResult.error ?? `Failed to fetch event: ${fetchResult.status}`);
+        throw davFailure(fetchResult, "Failed to fetch event");
       }
 
       const icsText = fetchResult.body;
@@ -837,7 +837,7 @@ export class CalDavService {
       });
 
       if (!fetchResult.success || fetchResult.body === undefined) {
-        throw new Error(fetchResult.error ?? `Failed to fetch event: ${fetchResult.status}`);
+        throw davFailure(fetchResult, "Failed to fetch event");
       }
 
       const icsText = fetchResult.body;
@@ -1352,6 +1352,7 @@ export class CalDavService {
           this._events.delete(eventUrl);
           return undefined;
         }
+        if (!fresh.success) throw davFailure(fresh, "Failed to fetch event");
         const freshEtag = fresh.responseHeaders?.get("etag");
         if (fresh.success && freshEtag) {
           response = await tryDelete(freshEtag);

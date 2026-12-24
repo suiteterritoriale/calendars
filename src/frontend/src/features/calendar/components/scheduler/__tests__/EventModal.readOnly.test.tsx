@@ -7,6 +7,8 @@ import { I18nextProvider } from "react-i18next";
 import type { IcsEvent } from "ts-ics";
 import type { CalDavCalendar } from "@/features/calendar/services/dav/types/caldav-service";
 import type { EventCalendarAdapter } from "@/features/calendar/services/dav/EventCalendarAdapter";
+import { addToast } from "@/features/ui/components/toaster/Toaster";
+import { DavCallError } from "@/features/calendar/services/dav/caldav-helpers";
 import { EventModal } from "../EventModal";
 
 const shared = {
@@ -38,6 +40,10 @@ vi.mock("@/features/contacts/hooks/useContactSearch", () => ({
   useContactSearch: () => stable.search,
 }));
 vi.mock("@/features/config/ConfigProvider", () => ({ useConfig: () => stable.config }));
+vi.mock("@/features/ui/components/toaster/Toaster", () => ({
+  addToast: vi.fn(),
+  ToasterItem: ({ children }: { children: React.ReactNode }) => children,
+}));
 vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => false }));
 vi.mock("@/hooks/useFeatureFlag", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useFeatureFlag")>()),
@@ -73,10 +79,13 @@ const organized: Partial<IcsEvent> = {
 
 const adapter = { getTimezoneOffset: () => "+0000" } as unknown as EventCalendarAdapter;
 
+const onSave = vi.fn();
+
 let root: Root;
 let container: HTMLElement;
 
 beforeEach(() => {
+  onSave.mockReset();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -87,7 +96,12 @@ afterEach(() => {
   container.remove();
 });
 
-const renderModal = async (calendarUrl: string, event = meeting, calendars = [own, shared]) => {
+const renderModal = async (
+  calendarUrl: string,
+  event = meeting,
+  calendars = [own, shared],
+  mode: "create" | "edit" = "edit",
+) => {
   const i18n = createInstance();
   await i18n.init({ lng: "en", resources: {} });
   await act(async () =>
@@ -96,12 +110,12 @@ const renderModal = async (calendarUrl: string, event = meeting, calendars = [ow
         <CunninghamProvider>
           <EventModal
             isOpen
-            mode="edit"
+            mode={mode}
             event={event}
             calendarUrl={calendarUrl}
             calendars={calendars}
             adapter={adapter}
-            onSave={vi.fn()}
+            onSave={onSave}
             onDelete={vi.fn()}
             onRespondToInvitation={vi.fn()}
             onClose={vi.fn()}
@@ -235,6 +249,55 @@ describe("EventModal of a read-only calendar", () => {
 });
 
 describe("EventModal of a writable calendar", () => {
+  it("shows the forbidden message when the server refuses the save", async () => {
+    onSave.mockRejectedValueOnce(new DavCallError("Forbidden", 403));
+    await renderModal(own.url, organized);
+
+    const save = Array.from(document.body.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "calendar.event.save",
+    );
+    await act(async () => save?.click());
+
+    const toast = vi.mocked(addToast).mock.calls.at(-1)?.[0] as { props: { children: string } };
+    expect(toast.props.children).toBe("api.error.forbidden");
+  });
+
+  it("does not save to a calendar that the picker does not offer", async () => {
+    await renderModal(shared.url, meeting, [shared], "create");
+
+    const save = Array.from(document.body.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "calendar.event.save",
+    );
+    expect(save?.disabled).toBe(true);
+  });
+
+  it("does not save when the calendar becomes read-only during the recurring prompt", async () => {
+    const weekly = { ...organized, recurrenceRule: { frequency: "WEEKLY" as const } };
+    await renderModal(own.url, weekly);
+    const saveButtons = () =>
+      Array.from(document.body.querySelectorAll("button")).filter(
+        (b) => b.textContent?.trim() === "calendar.event.save",
+      );
+    await act(async () => saveButtons()[0]?.click());
+
+    await renderModal(own.url, weekly, [{ ...own, readOnly: true }, shared]);
+    await act(async () => saveButtons().at(-1)?.click());
+
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("does not offer a read-only calendar as the destination", async () => {
+    await renderModal(own.url);
+
+    const toggle = document.body.querySelector<HTMLElement>(".c__select__wrapper");
+    act(() => toggle?.click());
+    const options = Array.from(document.body.querySelectorAll(".c__select__menu__item")).map(
+      (o) => o.textContent,
+    );
+
+    expect(options).toEqual(["Own"]);
+  });
+
   it("keeps the edit form, the actions and the answer buttons", async () => {
     await renderModal(own.url);
 

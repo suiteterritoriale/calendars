@@ -8,7 +8,7 @@ import { IcsEvent, IcsDateObject } from "ts-ics";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
-import { getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
+import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
 import { splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
 import {
   hidesAttendees,
@@ -17,6 +17,7 @@ import {
   withHiddenAttendees,
 } from "../../../services/dav/helpers/ics";
 import { RSVP_BLOCKER_MESSAGE_KEYS, toOccurrenceInstant } from "../utils/rsvp";
+import { getDavErrorMessageKey } from "../utils/errors";
 
 import type {
   EventCalendarEvent,
@@ -54,7 +55,8 @@ async function withEtagRetry<T>(
   const first = await attempt(initialEtag);
   if (first.success || first.status !== 412) return first;
   const refresh = await caldavService.fetchEvent(eventUrl);
-  if (!refresh.success || !refresh.data?.etag) return first;
+  if (!refresh.success) return { success: false, error: refresh.error, status: refresh.status };
+  if (!refresh.data?.etag) return first;
   return attempt(refresh.data.etag);
 }
 
@@ -167,6 +169,7 @@ export const useSchedulerHandlers = ({
 
         if (!result.success) {
           console.error("Failed to update event:", result.error);
+          addErrorToast(t(getDavErrorMessageKey(result, "calendar.error.updateEvent")));
           info.revert();
           return;
         }
@@ -183,7 +186,7 @@ export const useSchedulerHandlers = ({
         info.revert();
       }
     },
-    [adapter, caldavService, calendarRef],
+    [adapter, caldavService, calendarRef, t],
   );
 
   /**
@@ -219,6 +222,7 @@ export const useSchedulerHandlers = ({
 
         if (!result.success) {
           console.error("Failed to resize event:", result.error);
+          addErrorToast(t(getDavErrorMessageKey(result, "calendar.error.updateEvent")));
           info.revert();
           return;
         }
@@ -238,7 +242,7 @@ export const useSchedulerHandlers = ({
         info.revert();
       }
     },
-    [adapter, caldavService, calendarRef],
+    [adapter, caldavService, calendarRef, t],
   );
 
   /**
@@ -350,7 +354,7 @@ export const useSchedulerHandlers = ({
         });
 
         if (!result.success) {
-          throw new Error(result.error || "Failed to create event");
+          throw davFailure(result, "Failed to create event");
         }
 
         if (calendarRef.current) {
@@ -397,13 +401,13 @@ export const useSchedulerHandlers = ({
         );
 
         if (!result.success) {
-          throw new Error(result.error || "Failed to create override instance");
+          throw davFailure(result, "Failed to create override instance");
         }
       } else if (option === "future") {
         // Truncate the original series and create a new recurring series
         const fetchResult = await caldavService.fetchEvent(modalState.eventUrl);
         if (!fetchResult.success || !fetchResult.data) {
-          throw new Error("Failed to fetch source event");
+          throw davFailure(fetchResult, "Failed to fetch source event");
         }
 
         const sourceIcsEvents = fetchResult.data.data.events ?? [];
@@ -426,7 +430,7 @@ export const useSchedulerHandlers = ({
         );
 
         if (!truncateResult.success) {
-          throw new Error(truncateResult.error || "Failed to truncate series");
+          throw davFailure(truncateResult, "Failed to truncate series");
         }
 
         // Create a new recurring event starting from the modified occurrence
@@ -449,7 +453,7 @@ export const useSchedulerHandlers = ({
         });
 
         if (!createResult.success) {
-          throw new Error(createResult.error || "Failed to create new series");
+          throw davFailure(createResult, "Failed to create new series");
         }
       } else {
         // 'all' or undefined: update the entire event/series.
@@ -517,7 +521,7 @@ export const useSchedulerHandlers = ({
               etag,
             );
             if (!hiding.success) {
-              throw new Error(hiding.error || "Failed to hide the guest list");
+              throw davFailure(hiding, "Failed to hide the guest list");
             }
             etag = hiding.data?.etag;
           }
@@ -529,7 +533,7 @@ export const useSchedulerHandlers = ({
           });
 
           if (!moveResult.success || !moveResult.data) {
-            throw new Error(moveResult.error || "Failed to move event");
+            throw davFailure(moveResult, "Failed to move event");
           }
 
           // The server can change the organizer of all the occurrences.
@@ -538,7 +542,7 @@ export const useSchedulerHandlers = ({
           const moved = await caldavService.fetchEvent(updateUrl);
           if (!moved.success || !moved.data) {
             calendarRef.current?.refetchEvents();
-            throw new Error(moved.error || "Failed to read the moved event");
+            throw davFailure(moved, "Failed to read the moved event");
           }
           // Another edit between the MOVE and the GET changes the ETag.
           // Then stop, so that the PUT does not overwrite it.
@@ -565,7 +569,7 @@ export const useSchedulerHandlers = ({
         });
 
         if (!result.success) {
-          throw new Error(result.error || "Failed to update event");
+          throw davFailure(result, "Failed to update event");
         }
       }
 
@@ -627,7 +631,7 @@ export const useSchedulerHandlers = ({
             );
 
             if (!deleteResult.success) {
-              throw new Error(deleteResult.error || "Failed to delete override instance");
+              throw davFailure(deleteResult, "Failed to delete override instance");
             }
             shouldDeleteEntireEvent = !!deleteResult.data?.shouldDeleteEntireEvent;
           } else {
@@ -640,7 +644,7 @@ export const useSchedulerHandlers = ({
             );
 
             if (!addExdateResult.success) {
-              throw new Error(addExdateResult.error || "Failed to add EXDATE");
+              throw davFailure(addExdateResult, "Failed to add EXDATE");
             }
             shouldDeleteEntireEvent = !!addExdateResult.data?.shouldDeleteEntireEvent;
           }
@@ -654,7 +658,7 @@ export const useSchedulerHandlers = ({
               (etag) => caldavService.deleteEvent(modalState.eventUrl!, etag),
             );
             if (!fullDeleteResult.success) {
-              throw new Error(fullDeleteResult.error || "Failed to delete event");
+              throw davFailure(fullDeleteResult, "Failed to delete event");
             }
           }
 
@@ -684,7 +688,7 @@ export const useSchedulerHandlers = ({
               (etag) => caldavService.deleteEvent(modalState.eventUrl!, etag),
             );
             if (!deleteResult.success) {
-              throw new Error(deleteResult.error || "Failed to delete event");
+              throw davFailure(deleteResult, "Failed to delete event");
             }
           } else {
             const truncateResult = await withEtagRetry(
@@ -700,7 +704,7 @@ export const useSchedulerHandlers = ({
                 ),
             );
             if (!truncateResult.success) {
-              throw new Error(truncateResult.error || "Failed to truncate series");
+              throw davFailure(truncateResult, "Failed to truncate series");
             }
           }
 
@@ -718,7 +722,7 @@ export const useSchedulerHandlers = ({
         );
 
         if (!result.success) {
-          throw new Error(result.error || "Failed to delete event");
+          throw davFailure(result, "Failed to delete event");
         }
 
         // Refetch events to update UI
@@ -775,7 +779,7 @@ export const useSchedulerHandlers = ({
         occurrence,
       });
       if (!result.success) {
-        addErrorToast(t("rsvp.failed"));
+        addErrorToast(t(getDavErrorMessageKey(result, "rsvp.failed")));
         console.error("Error responding to invitation:", result.error);
         return false;
       }
@@ -895,7 +899,7 @@ export const useSchedulerHandlers = ({
           );
 
           if (!result.success) {
-            addErrorToast(t("calendar.error.updateEvent"));
+            addErrorToast(t(getDavErrorMessageKey(result, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -910,7 +914,7 @@ export const useSchedulerHandlers = ({
           // Fetch source event from server
           const fetchResult = await caldavService.fetchEvent(eventUrl);
           if (!fetchResult.success || !fetchResult.data) {
-            addErrorToast(t("calendar.error.updateEvent"));
+            addErrorToast(t(getDavErrorMessageKey(fetchResult, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -936,7 +940,7 @@ export const useSchedulerHandlers = ({
           );
 
           if (!truncateResult.success) {
-            addErrorToast(t("calendar.error.updateEvent"));
+            addErrorToast(t(getDavErrorMessageKey(truncateResult, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -972,7 +976,7 @@ export const useSchedulerHandlers = ({
           });
 
           if (!createResult.success) {
-            addErrorToast(t("calendar.error.updateEvent"));
+            addErrorToast(t(getDavErrorMessageKey(createResult, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -981,7 +985,7 @@ export const useSchedulerHandlers = ({
           // This preserves RRULE, EXDATE, and all other ICS properties.
           const fetchResult = await caldavService.fetchEvent(eventUrl);
           if (!fetchResult.success || !fetchResult.data) {
-            addErrorToast(t("calendar.error.updateEvent"));
+            addErrorToast(t(getDavErrorMessageKey(fetchResult, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -1072,7 +1076,7 @@ export const useSchedulerHandlers = ({
           });
 
           if (!result.success) {
-            addErrorToast(t("calendar.error.updateEvent"));
+            addErrorToast(t(getDavErrorMessageKey(result, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
