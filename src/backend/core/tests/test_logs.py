@@ -1,12 +1,14 @@
 """Tests for the masking of link tokens in the logs."""
 
 import io
+import logging
 import runpy
 import subprocess
 import sys
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from urllib.parse import parse_qs
 
 from django.conf import settings
@@ -185,6 +187,19 @@ def test_logs_gunicorn_error_log(gunicorn_logger, route):
     assert "Error handling request /ical/Ab_1-x/***/team.ics" in stream.getvalue()
     assert "ValueError: /ical/Ab_1-x/***/team.ics" in stream.getvalue()
     assert TOKEN not in stream.getvalue()
+
+
+def test_logs_gunicorn_accepts_custom_log_configuration(gunicorn_cfg):
+    """The logger starts when a log configuration replaces its handlers."""
+    gunicorn_cfg.set("logconfig_dict", {"version": 1})
+    with mock.patch(
+        "gunicorn.glogging.dictConfig",
+        lambda config: logging.getLogger("gunicorn.error").handlers.clear(),
+    ):
+        logger = GunicornLogger(gunicorn_cfg)
+
+    assert logger.error_log.handlers == []
+    logger.access_log.handlers.clear()
 
 
 DJANGO_LOG_SCRIPT = """

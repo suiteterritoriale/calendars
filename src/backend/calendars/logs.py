@@ -53,9 +53,10 @@ class GunicornLogger(Logger):
     def setup(self, cfg: Any) -> None:
         """Use the masking formatter for the error log."""
         super().setup(cfg)
-        self._get_gunicorn_handler(self.error_log).setFormatter(
-            MaskingFormatter(self.error_fmt, self.datefmt)
-        )
+        handler = self._get_gunicorn_handler(self.error_log)
+        # A custom Gunicorn log configuration can replace this handler.
+        if handler:
+            handler.setFormatter(MaskingFormatter(self.error_fmt, self.datefmt))
 
     def atoms(
         self, resp: Any, req: Any, environ: dict[str, Any], request_time: timedelta
