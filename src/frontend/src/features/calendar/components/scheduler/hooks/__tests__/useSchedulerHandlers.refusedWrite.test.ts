@@ -14,7 +14,6 @@ import type {
   EventCalendarEventDropInfo,
 } from "../../../../services/dav/types/event-calendar";
 import { renderHook } from "../../../calendar-list/hooks/__tests__/render-hook";
-import { writeErrorKey } from "../../utils/writeError";
 import { useSchedulerHandlers } from "../useSchedulerHandlers";
 
 vi.mock("@/features/auth/Auth", () => ({
@@ -28,7 +27,6 @@ vi.mock("@/features/ui/components/toaster/Toaster", () => ({
 const CAL = "http://srv/cal/A/";
 const EVENT_URL = `${CAL}evt.ics`;
 const refused = { success: false, error: "Forbidden", status: 403 };
-const failed = { success: false, error: "Server error", status: 500 };
 
 const event: IcsEvent = {
   uid: "evt",
@@ -79,31 +77,24 @@ const dropInfo = (dropped = event) => {
 beforeEach(() => vi.mocked(addErrorToast).mockClear());
 
 describe("useSchedulerHandlers and a refused write", () => {
-  it("gives the modal the forbidden message for a refused save", async () => {
-    const hook = render(service(refused));
-
-    const error = await hook.current.handleModalSave(event, CAL, "all").catch((e: unknown) => e);
-
-    expect(writeErrorKey(error, "api.error.unexpected")).toBe("api.error.forbidden");
-  });
-
-  it("keeps the unexpected message for another failure", async () => {
-    const hook = render(service(failed));
+  it.each([403, 500])("keeps the status %i of a failed save", async (status) => {
+    const hook = render(service({ success: false, error: "Refused", status }));
 
     const error = await hook.current.handleModalSave(event, CAL, "all").catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(DavCallError);
-    expect(writeErrorKey(error, "api.error.unexpected")).toBe("api.error.unexpected");
+    expect(error).toMatchObject({ status });
   });
 
-  it("gives the modal the forbidden message when the read before a split is refused", async () => {
+  it("keeps the status of a refused read before a split", async () => {
     const hook = render(service(stored([weekly]), refused));
 
     const error = await hook.current
       .handleModalSave(weekly, CAL, "future")
       .catch((e: unknown) => e);
 
-    expect(writeErrorKey(error, "api.error.unexpected")).toBe("api.error.forbidden");
+    expect(error).toBeInstanceOf(DavCallError);
+    expect(error).toMatchObject({ status: 403 });
   });
 
   it("shows the forbidden message when the read before a series drag is refused", async () => {

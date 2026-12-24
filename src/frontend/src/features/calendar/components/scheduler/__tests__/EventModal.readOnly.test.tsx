@@ -7,6 +7,8 @@ import { I18nextProvider } from "react-i18next";
 import type { IcsEvent } from "ts-ics";
 import type { CalDavCalendar } from "@/features/calendar/services/dav/types/caldav-service";
 import type { EventCalendarAdapter } from "@/features/calendar/services/dav/EventCalendarAdapter";
+import { addToast } from "@/features/ui/components/toaster/Toaster";
+import { DavCallError } from "@/features/calendar/services/dav/caldav-helpers";
 import { EventModal } from "../EventModal";
 
 const shared = {
@@ -38,6 +40,10 @@ vi.mock("@/features/contacts/hooks/useContactSearch", () => ({
   useContactSearch: () => stable.search,
 }));
 vi.mock("@/features/config/ConfigProvider", () => ({ useConfig: () => stable.config }));
+vi.mock("@/features/ui/components/toaster/Toaster", () => ({
+  addToast: vi.fn(),
+  ToasterItem: ({ children }: { children: React.ReactNode }) => children,
+}));
 vi.mock("@/hooks/useIsMobile", () => ({ useIsMobile: () => false }));
 vi.mock("@/hooks/useFeatureFlag", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useFeatureFlag")>()),
@@ -73,6 +79,8 @@ const organized: Partial<IcsEvent> = {
 
 const adapter = { getTimezoneOffset: () => "+0000" } as unknown as EventCalendarAdapter;
 
+const onSave = vi.fn();
+
 let root: Root;
 let container: HTMLElement;
 
@@ -106,7 +114,7 @@ const renderModal = async (
             calendarUrl={calendarUrl}
             calendars={calendars}
             adapter={adapter}
-            onSave={vi.fn()}
+            onSave={onSave}
             onDelete={vi.fn()}
             onRespondToInvitation={vi.fn()}
             onClose={vi.fn()}
@@ -240,6 +248,19 @@ describe("EventModal of a read-only calendar", () => {
 });
 
 describe("EventModal of a writable calendar", () => {
+  it("shows the forbidden message when the server refuses the save", async () => {
+    onSave.mockRejectedValueOnce(new DavCallError("Forbidden", 403));
+    await renderModal(own.url, organized);
+
+    const save = Array.from(document.body.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "calendar.event.save",
+    );
+    await act(async () => save?.click());
+
+    const toast = vi.mocked(addToast).mock.calls.at(-1)?.[0] as { props: { children: string } };
+    expect(toast.props.children).toBe("api.error.forbidden");
+  });
+
   it("does not save to a calendar that the picker does not offer", async () => {
     await renderModal(shared.url, meeting, [shared], "create");
 

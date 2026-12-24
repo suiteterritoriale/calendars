@@ -6,7 +6,7 @@ import { I18nextProvider } from "react-i18next";
 
 import type { IcsEvent } from "ts-ics";
 import type { CalDavCalendar } from "@/features/calendar/services/dav/types/caldav-service";
-import { writeErrorKey } from "../../scheduler/utils/writeError";
+import { DavCallError } from "@/features/calendar/services/dav/caldav-helpers";
 import type { EventModalProps } from "../../scheduler/types";
 import { LeftPanel } from "../LeftPanel";
 
@@ -102,7 +102,7 @@ describe("LeftPanel", () => {
     expect(modalProps?.calendarUrl).toBe(contact.url);
   });
 
-  it("gives the modal the forbidden message for a refused creation", async () => {
+  it("keeps the status of a refused creation", async () => {
     caldavService.createEvent.mockResolvedValue({
       success: false,
       error: "Forbidden",
@@ -112,6 +112,7 @@ describe("LeftPanel", () => {
 
     const error = await modalProps!.onSave({} as IcsEvent, own.url).catch((e: unknown) => e);
 
-    expect(writeErrorKey(error, "api.error.unexpected")).toBe("api.error.forbidden");
+    expect(error).toBeInstanceOf(DavCallError);
+    expect(error).toMatchObject({ status: 403 });
   });
 });
