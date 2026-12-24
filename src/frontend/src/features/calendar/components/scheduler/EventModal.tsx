@@ -127,11 +127,14 @@ export const EventModal = ({
   // An event of a read-only calendar opens as a view: the server refuses
   // each write to this calendar, so the modal offers none.
   const isReadOnly = isReadOnlyEvent(mode, calendarUrl, [...calendars, ...hiddenCalendars]);
+  const writableCalendars = calendars.filter((c) => !c.readOnly);
   const selectableCalendars = isReadOnly
     ? [...calendars, ...hiddenCalendars].filter((c) => c.url === calendarUrl)
     : isOrganizer
-      ? calendars
-      : calendars.filter((c) => identityOf(c.url)?.toLowerCase() === sourceIdentity?.toLowerCase());
+      ? writableCalendars
+      : writableCalendars.filter(
+          (c) => identityOf(c.url)?.toLowerCase() === sourceIdentity?.toLowerCase(),
+        );
 
   // An event can be in a calendar with another identity than its
   // organizer. A move to the calendar of this organizer changes nothing.

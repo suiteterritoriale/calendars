@@ -235,6 +235,18 @@ describe("EventModal of a read-only calendar", () => {
 });
 
 describe("EventModal of a writable calendar", () => {
+  it("does not offer a read-only calendar as the destination", async () => {
+    await renderModal(own.url);
+
+    const toggle = document.body.querySelector<HTMLElement>(".c__select__wrapper");
+    act(() => toggle?.click());
+    const options = Array.from(document.body.querySelectorAll(".c__select__menu__item")).map(
+      (o) => o.textContent,
+    );
+
+    expect(options).toEqual(["Own"]);
+  });
+
   it("keeps the edit form, the actions and the answer buttons", async () => {
     await renderModal(own.url);
 
