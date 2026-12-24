@@ -17,7 +17,7 @@ import {
   withHiddenAttendees,
 } from "../../../services/dav/helpers/ics";
 import { RSVP_BLOCKER_MESSAGE_KEYS, toOccurrenceInstant } from "../utils/rsvp";
-import { getDavErrorMessageKey } from "../utils/davError";
+import { getDavErrorMessageKey } from "../utils/errors";
 
 import type {
   EventCalendarEvent,

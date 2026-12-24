@@ -53,7 +53,7 @@ import {
   userAddresses,
 } from "./utils/organizer";
 import { isReadOnlyEvent } from "./utils/readOnly";
-import { getDavErrorMessageKey } from "./utils/davError";
+import { getDavErrorMessageKey } from "./utils/errors";
 
 export const EventModal = ({
   isOpen,
