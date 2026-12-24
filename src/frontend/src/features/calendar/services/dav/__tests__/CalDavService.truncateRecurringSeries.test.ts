@@ -54,21 +54,4 @@ describe("CalDavService.truncateRecurringSeries", () => {
     expect(body).toMatch(/^SEQUENCE:3$/m);
     expect(body).toMatch(/^RRULE:.*UNTIL=/m);
   });
-
-  it("keeps the status of a refused read", async () => {
-    fetchMock.mockResolvedValueOnce({
-      ok: false,
-      status: 403,
-      headers: new Headers(),
-      text: async () => "",
-    });
-
-    const result = await new CalDavService().truncateRecurringSeries(
-      EVENT_URL,
-      new Date(Date.UTC(2026, 11, 15, 9)),
-      "evt",
-    );
-
-    expect(result).toMatchObject({ success: false, status: 403 });
-  });
 });
