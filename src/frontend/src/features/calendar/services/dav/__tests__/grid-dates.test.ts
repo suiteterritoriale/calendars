@@ -62,6 +62,19 @@ describe("instantsFromGrid", () => {
     expect(instantsFromGrid(grid, original)).toEqual({ start: utc("06:45"), end: utc("07:00") });
   });
 
+  it.each([
+    // 01:45 EDT to 01:15 EST, and 01:30 EDT to 01:30 EST.
+    ["05:45", "06:15", "08:45", "09:15"],
+    ["05:30", "06:30", "08:30", "09:30"],
+  ])("keeps the duration of a drag away from the clock change (%s to %s)", (...times) => {
+    const [from, to, start, end] = times.map(utc);
+    const original = { start: from, end: to };
+
+    const grid = { start: onGrid(original.start, 120), end: onGrid(original.end, 120) };
+
+    expect(instantsFromGrid(grid, original)).toEqual({ start, end });
+  });
+
   it("follows a resize in the second hour", () => {
     const original = { start: utc("06:30"), end: utc("06:45") };
 
@@ -81,15 +94,13 @@ describe("instantsFromGrid", () => {
           const local = grid.end.getTime() - grid.start.getTime();
           const result = instantsFromGrid(grid, original);
           const elapsed = (result.end.getTime() - result.start.getTime()) / MINUTE;
-          const sameWall =
-            onGrid(result.start).getTime() === grid.start.getTime() &&
-            onGrid(result.end).getTime() === grid.end.getTime();
+          const sameStart = onGrid(result.start).getTime() === grid.start.getTime();
           // An event over the clock change has another local duration.
           const crosses = onGrid(original.end).getTime() - onGrid(start).getTime() < 0;
-          if (!sameWall || (!crosses && elapsed !== length && local === length * MINUTE)) {
+          if (!sameStart || (!crosses && elapsed !== length && local === length * MINUTE)) {
             failures.push(`${start.toISOString()} +${length} moved ${move}: ${elapsed}`);
           }
-          if (!crosses && elapsed <= 0) failures.push(`${start.toISOString()} reversed`);
+          if (elapsed <= 0) failures.push(`${start.toISOString()} reversed`);
         }
       }
     }

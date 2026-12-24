@@ -42,6 +42,9 @@ const instantsOf = (gridDate: Date, original: Date): Date[] => {
  * hour that occurs twice at the end of daylight saving time has two
  * instants. The result is the pair with the duration nearest to the
  * original one, or to the duration on the grid after a resize.
+ *
+ * An event over the clock change can end at its local start time or before
+ * it. After a drag out of that hour, its end comes from the duration.
  */
 export const instantsFromGrid = (grid: EventInstants, original: EventInstants): EventInstants => {
   const gridDuration = localTime(grid.end) - localTime(grid.start);
@@ -50,7 +53,9 @@ export const instantsFromGrid = (grid: EventInstants, original: EventInstants): 
   const errorOf = ({ start, end }: EventInstants) =>
     Math.abs(end.getTime() - start.getTime() - duration);
 
-  return instantsOf(grid.start, original.start)
+  const nearest = instantsOf(grid.start, original.start)
     .flatMap((start) => instantsOf(grid.end, original.end).map((end) => ({ start, end })))
     .reduce((best, pair) => (errorOf(pair) < errorOf(best) ? pair : best));
+  if (resized || nearest.end > nearest.start) return nearest;
+  return { start: nearest.start, end: new Date(nearest.start.getTime() + duration) };
 };
