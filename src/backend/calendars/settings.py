@@ -21,6 +21,8 @@ from configurations import Configuration, values
 from lasuite.configuration.values import SecretFileValue
 from sentry_sdk.integrations.django import DjangoIntegration
 
+from calendars.logs import mask_sentry_event
+
 # pylint: disable=too-many-lines
 
 logger = logging.getLogger(__name__)
@@ -896,13 +898,12 @@ class Base(Configuration):
     )
 
     # Logging
-    # We want to make it easy to log to console but by default we log production
-    # to Sentry and don't want to log to console.
     LOGGING = {
         "version": 1,
         "disable_existing_loggers": False,
         "formatters": {
             "simple": {
+                "()": "calendars.logs.MaskingFormatter",
                 "format": "{asctime} {name} {levelname} {message}",
                 "style": "{",
             },
@@ -930,6 +931,9 @@ class Base(Configuration):
                 ),
                 "propagate": False,
             },
+            # Send Django logs to the root logger to mask link tokens.
+            "django": {"handlers": [], "level": "INFO"},
+            "django.server": {"handlers": [], "level": "INFO", "propagate": True},
         },
     }
 
@@ -994,6 +998,10 @@ class Base(Configuration):
                 environment=cls.__name__.lower(),
                 release=get_release(),
                 integrations=[DjangoIntegration()],
+                # Local variables can contain credentials.
+                include_local_variables=False,
+                before_send=mask_sentry_event,
+                before_send_transaction=mask_sentry_event,
             )
             sentry_sdk.set_tag("application", "backend")
 
