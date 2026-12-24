@@ -47,16 +47,30 @@ class MaskingFormatter(logging.Formatter):
         return mask_link_tokens(super().format(record))
 
 
+class MaskingWrapper(logging.Formatter):
+    """Formatter that masks link tokens in the output of another formatter."""
+
+    def __init__(self, formatter: logging.Formatter) -> None:
+        """Keep the formatter that writes the record."""
+        super().__init__()
+        self.formatter = formatter
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Format the record, then mask the link tokens."""
+        return mask_link_tokens(self.formatter.format(record))
+
+
 class GunicornLogger(Logger):
     """Gunicorn logger that masks link tokens in the access and error logs."""
 
     def setup(self, cfg: Any) -> None:
-        """Use the masking formatter for the error log."""
+        """Mask the output of all the error log handlers."""
         super().setup(cfg)
-        handler = self._get_gunicorn_handler(self.error_log)
-        # A custom Gunicorn log configuration can replace this handler.
-        if handler:
-            handler.setFormatter(MaskingFormatter(self.error_fmt, self.datefmt))
+        # Syslog and a custom log configuration have their own handlers.
+        for handler in self.error_log.handlers:
+            handler.setFormatter(
+                MaskingWrapper(handler.formatter or logging.Formatter())
+            )
 
     def atoms(
         self, resp: Any, req: Any, environ: dict[str, Any], request_time: timedelta
@@ -77,7 +91,7 @@ def _mask_event_value(value: Any, keep_frame_vars: bool) -> Any:
         return mask_link_tokens(value)
     if isinstance(value, dict):
         return {
-            key: MASK
+            mask_link_tokens(key): MASK
             if key.lower() in _TOKEN_KEYS
             else _mask_event_value(item, keep_frame_vars)
             for key, item in value.items()

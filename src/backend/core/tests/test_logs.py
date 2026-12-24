@@ -2,6 +2,7 @@
 
 import io
 import logging
+import logging.handlers
 import runpy
 import subprocess
 import sys
@@ -189,17 +190,50 @@ def test_logs_gunicorn_error_log(gunicorn_logger, route):
     assert TOKEN not in stream.getvalue()
 
 
-def test_logs_gunicorn_accepts_custom_log_configuration(gunicorn_cfg):
-    """The logger starts when a log configuration replaces its handlers."""
-    gunicorn_cfg.set("logconfig_dict", {"version": 1})
-    with mock.patch(
-        "gunicorn.glogging.dictConfig",
-        lambda config: logging.getLogger("gunicorn.error").handlers.clear(),
-    ):
-        logger = GunicornLogger(gunicorn_cfg)
+def _error_lines(logger):
+    """Return the line that each error log handler writes for a link."""
+    record = logging.makeLogRecord({"msg": f"Error /ical/Ab_1-x/{TOKEN}/team.ics"})
+    return [handler.format(record) for handler in logger.error_log.handlers]
 
-    assert logger.error_log.handlers == []
+
+def test_logs_gunicorn_syslog_error_handler(gunicorn_cfg):
+    """The syslog handler masks tokens and keeps its prefix."""
+    gunicorn_cfg.set("syslog", True)
+    gunicorn_cfg.set("syslog_addr", "udp://127.0.0.1:9")
+    gunicorn_cfg.set("syslog_prefix", "calendars")
+    logger = GunicornLogger(gunicorn_cfg)
+    lines = _error_lines(logger)
+    for log in (logger.error_log, logger.access_log):
+        for handler in log.handlers[:]:
+            log.removeHandler(handler)
+            if isinstance(handler, logging.handlers.SysLogHandler):
+                handler.close()
+
+    assert all("Error /ical/Ab_1-x/***/team.ics" in line for line in lines)
+    assert any(line.startswith("gunicorn.calendars.error: ") for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("handlers", "expected"),
+    [
+        ([], []),
+        ([logging.StreamHandler()], ["Error /ical/Ab_1-x/***/team.ics"]),
+    ],
+)
+def test_logs_gunicorn_custom_log_configuration(gunicorn_cfg, handlers, expected):
+    """The mask applies to the handlers of a custom log configuration."""
+    gunicorn_cfg.set("logconfig_dict", {"version": 1})
+
+    def replace_handlers(_config):
+        logging.getLogger("gunicorn.error").handlers[:] = handlers
+
+    with mock.patch("gunicorn.glogging.dictConfig", replace_handlers):
+        logger = GunicornLogger(gunicorn_cfg)
+    lines = _error_lines(logger)
+    logger.error_log.handlers.clear()
     logger.access_log.handlers.clear()
+
+    assert lines == expected
 
 
 DJANGO_LOG_SCRIPT = """

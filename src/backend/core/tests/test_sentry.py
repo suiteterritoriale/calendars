@@ -155,6 +155,16 @@ def test_sentry_event_masks_other_url_forms(transport, url):
     assert "***" in transport.payloads("event")[0]["message"]
 
 
+def test_sentry_event_masks_keys():
+    """The mask applies to a field name that contains a link."""
+    event = {"request": {"data": {REFERER: "x", "lang": "fr"}}}
+
+    assert mask_sentry_event(event, {})["request"]["data"] == {
+        "https://cal.example.com/rsvp/?lang=fr&t=***": "x",
+        "lang": "fr",
+    }
+
+
 def test_sentry_event_keeps_frame_variables_of_other_routes():
     """Only the events of the link routes lose their frame variables."""
     frame = {"function": "get", "vars": {"token": TOKEN, "limit": "10"}}
