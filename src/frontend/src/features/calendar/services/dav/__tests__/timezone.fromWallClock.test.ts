@@ -13,6 +13,12 @@ describe("fromWallClock", () => {
     expect(fromWallClock(wall(time), zone).toISOString()).toBe(expected);
   });
 
+  it("gives the instant of a wall-clock time just after a DST gap", () => {
+    // The first guess is 08:30Z (04:30 EDT). Only the second one is correct.
+    const instant = fromWallClock(wall("2026-03-08T03:30:00"), "America/New_York");
+    expect(instant.toISOString()).toBe("2026-03-08T07:30:00.000Z");
+  });
+
   it.each([
     // 02:30 does not exist. 03:30 CEST is 01:30Z.
     ["Europe/Paris", "2026-03-29T02:30:00", "2026-03-29T01:30:00.000Z"],
