@@ -9,6 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.api.permissions import IsEntitledToAccess
 from core.services.setup_service import SetupService, SetupServiceError
 from core.tasks import sync_mailbox_task
 
@@ -54,7 +55,7 @@ class SetupView(APIView):
         {"name": "Contact Team", "mailbox_email": "contact@company.com"}  → mailbox
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsEntitledToAccess]
 
     def post(self, request):
         """Create a standalone or mailbox-backed calendar."""

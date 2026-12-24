@@ -85,10 +85,15 @@ Calendars checks two entitlements:
 4. **Import events** (`core/api/viewsets.py`): Blocks
    `POST /calendars/import-events/` for non-entitled users.
    Fail-closed: denies import when entitlements are unavailable.
-5. **Frontend** (`routes/index.tsx`, `features/auth/Auth.tsx`): Checks
+5. **Calendar setup** (`core/api/viewsets_setup.py`): Blocks
+   `POST /setup/` for non-entitled users, for standalone and mailbox
+   calendars. Fail-closed: denies setup when entitlements are
+   unavailable.
+6. **Frontend** (`routes/index.tsx`, `features/auth/Auth.tsx`): Checks
    `user.can_access` and redirects to `/no-access` when `false`.
-   Calendar creation uses MKCALENDAR via CalDAV proxy (no Django
-   endpoint).
+   The frontend creates a standalone calendar with `MKCALENDAR`
+   through the CalDAV proxy. It creates a mailbox calendar with
+   `POST /setup/`.
 
 ### Error handling
 
@@ -102,6 +107,8 @@ Calendars checks two entitlements:
   (returns 403).
 - **Import events is fail-closed**: if the entitlements service is
   unavailable, ICS import is denied (returns 403).
+- **Calendar setup is fail-closed**: if the entitlements service is
+  unavailable, `POST /setup/` is denied (returns 403).
 - **Resource provisioning is fail-closed**: if the entitlements
   service is unavailable, resource creation/deletion is denied
   (returns 403). The `can_admin` check follows the same pattern
@@ -257,6 +264,7 @@ header, but cannot access calendars or events.
 | User API serializer | `src/backend/core/api/serializers.py` |
 | CalDAV proxy gating | `src/backend/core/api/viewsets_caldav.py` |
 | Import events gating | `src/backend/core/api/viewsets.py` |
+| Calendar setup gating | `src/backend/core/api/viewsets_setup.py` |
 | No-access page | `src/frontend/src/routes/no-access.tsx` |
 | Homepage gate | `src/frontend/src/routes/index.tsx` |
 | Auth gate | `src/frontend/src/features/auth/Auth.tsx` |

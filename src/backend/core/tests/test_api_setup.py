@@ -9,6 +9,7 @@ import requests
 from rest_framework.test import APIClient
 
 from core import factories
+from core.entitlements import EntitlementsUnavailableError
 from core.services.messages_service import MessagesServiceError
 
 pytestmark = pytest.mark.django_db
@@ -201,3 +202,88 @@ def test_api_setup_mailbox_ignores_a_failed_enqueue(mock_service, mock_task):
 
     assert response.status_code == 201
     assert response.json() == {"calendar_path": "path"}
+
+
+@pytest.mark.parametrize(
+    "entitlements",
+    [
+        {"return_value": {"can_access": False}},
+        {"side_effect": EntitlementsUnavailableError("unavailable")},
+    ],
+    ids=["not_entitled", "entitlements_unavailable"],
+)
+@pytest.mark.parametrize(
+    "body",
+    [{"name": "Mine"}, {"name": "Team", "mailbox_email": "team@example.com"}],
+    ids=["standalone", "mailbox"],
+)
+@override_settings(
+    FEATURE_MESSAGES_INTEGRATION=True, OIDC_USERINFO_ORGANIZATION_CLAIM=""
+)
+@mock.patch("core.api.viewsets_setup.sync_mailbox_task")
+@mock.patch("core.services.setup_service.MessagesService")
+@mock.patch("core.services.setup_service.CalDAVHTTPClient")
+def test_api_setup_requires_entitlement(
+    mock_http: mock.Mock,
+    mock_messages: mock.Mock,
+    mock_task: mock.Mock,
+    body: dict[str, str],
+    entitlements: dict[str, object],
+) -> None:
+    """Without a confirmed can_access, the setup creates no calendar."""
+    user = factories.UserFactory()
+    mock_messages.return_value.get_user_mailboxes.return_value = [
+        {"email": "team@example.com", "role": "admin"}
+    ]
+
+    with mock.patch("core.api.permissions.get_user_entitlements", **entitlements):
+        response = _client_for(user).post(SETUP_URL, body, format="json")
+
+    assert response.status_code == 403
+    mock_http.return_value.internal_request.assert_not_called()
+    mock_task.delay.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"name": "Mine"}, {"name": "Team", "mailbox_email": "team@example.com"}],
+    ids=["standalone", "mailbox"],
+)
+@override_settings(
+    FEATURE_MESSAGES_INTEGRATION=True, OIDC_USERINFO_ORGANIZATION_CLAIM=""
+)
+@mock.patch("core.api.viewsets_setup.sync_mailbox_task")
+@mock.patch("core.services.setup_service.MessagesService")
+@mock.patch("core.services.setup_service.CalDAVHTTPClient")
+def test_api_setup_allowed_when_entitled(
+    mock_http: mock.Mock,
+    mock_messages: mock.Mock,
+    _mock_task: mock.Mock,
+    body: dict[str, str],
+) -> None:
+    """An entitled user creates a calendar."""
+    user = factories.UserFactory()
+    mock_messages.return_value.get_user_mailboxes.return_value = [
+        {"email": "team@example.com", "role": "admin"}
+    ]
+    internal_request = mock_http.return_value.internal_request
+    internal_request.return_value.status_code = 201
+    internal_request.return_value.json.return_value = {
+        "calendar_uri": "default",
+        "caller_calendar_uri": "default",
+    }
+
+    with mock.patch(
+        "core.api.permissions.get_user_entitlements",
+        return_value={"can_access": True},
+    ):
+        response = _client_for(user).post(SETUP_URL, body, format="json")
+
+    assert response.status_code == 201
+    assert response.json()["calendar_path"] == f"calendars/users/{user.email}/default"
+    internal_request.assert_called_once()
+    assert internal_request.call_args.args[:3] == (
+        "POST",
+        user,
+        "internal-api/calendars/",
+    )
