@@ -433,6 +433,13 @@ class Channel(BaseModel):
         )
         methods = set()
         for scope in self.scopes:
+            # clean() refuses this scope outside global channels, but a
+            # channel can hold it from older data. Enforce the rule here too.
+            if (
+                scope == ChannelScope.CALENDARS_WRITE.value
+                and self.scope_level != ChannelScopeLevel.GLOBAL
+            ):
+                continue
             methods |= table.get(scope, frozenset())
         return frozenset(methods)
 

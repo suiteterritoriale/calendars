@@ -7,6 +7,10 @@ export const CHANNEL_SCOPES = [
 
 export type ChannelScopeValue = (typeof CHANNEL_SCOPES)[number];
 
+// The backend allows calendars:write only on global channels, which users
+// cannot manage. The scopes a user can pick leave it out.
+export const USER_CHANNEL_SCOPES = CHANNEL_SCOPES.filter((scope) => scope !== "calendars:write");
+
 // Backend-enforced enum values. Keep these in sync with:
 // - src/backend/core/api/serializers.py (ChannelCreateSerializer.type choices)
 // - src/backend/core/enums.py (ChannelScopeLevel)

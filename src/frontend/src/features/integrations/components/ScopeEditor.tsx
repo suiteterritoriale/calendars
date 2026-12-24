@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Checkbox } from "@gouvfr-lasuite/ui-components";
-import { CHANNEL_SCOPES, type ChannelScopeValue } from "../types";
+import { USER_CHANNEL_SCOPES, type ChannelScopeValue } from "../types";
 
 type ScopeEditorProps = {
   scopes: ChannelScopeValue[];
@@ -21,7 +21,7 @@ export const ScopeEditor = ({ scopes, onChange, disabled = false }: ScopeEditorP
 
   return (
     <div className="scope-editor">
-      {CHANNEL_SCOPES.map((scope) => (
+      {USER_CHANNEL_SCOPES.map((scope) => (
         <Checkbox
           key={scope}
           label={t(`integrations.scopes.${scope.replace(":", "_")}`)}

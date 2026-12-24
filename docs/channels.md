@@ -138,6 +138,9 @@ Some scopes are restricted to `scope_level=global` channels. Currently:
 - `calendars:write` — creating or deleting calendars is an admin-level
   operation that should only be available to trusted service integrations.
 
+The API refuses these scopes on other channels, and the CalDAV proxy
+ignores them there, for example on a channel that got one from older data.
+
 This mirrors Messages' `CHANNEL_API_KEY_SCOPES_GLOBAL_ONLY` pattern.
 
 ## Immutability
@@ -175,7 +178,7 @@ at runtime by SabreDAV, not checked at channel creation time.
 1. **Creation**: via the `/api/v1.0/channels/` endpoint (user/calendar
    scope) or Django admin / management command (global scope). The token
    is returned exactly once on creation. Global channels cannot be
-   created via the API.
+   created or managed via the API, even by their audit user.
 
 2. **Token rotation**: `POST /api/v1.0/channels/{id}/regenerate-token/`
    rotates the token. The old token is immediately invalidated.
