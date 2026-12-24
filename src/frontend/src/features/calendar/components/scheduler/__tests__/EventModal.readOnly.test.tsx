@@ -87,7 +87,12 @@ afterEach(() => {
   container.remove();
 });
 
-const renderModal = async (calendarUrl: string, event = meeting, calendars = [own, shared]) => {
+const renderModal = async (
+  calendarUrl: string,
+  event = meeting,
+  calendars = [own, shared],
+  mode: "create" | "edit" = "edit",
+) => {
   const i18n = createInstance();
   await i18n.init({ lng: "en", resources: {} });
   await act(async () =>
@@ -96,7 +101,7 @@ const renderModal = async (calendarUrl: string, event = meeting, calendars = [ow
         <CunninghamProvider>
           <EventModal
             isOpen
-            mode="edit"
+            mode={mode}
             event={event}
             calendarUrl={calendarUrl}
             calendars={calendars}
@@ -235,6 +240,15 @@ describe("EventModal of a read-only calendar", () => {
 });
 
 describe("EventModal of a writable calendar", () => {
+  it("does not save to a calendar that the picker does not offer", async () => {
+    await renderModal(shared.url, meeting, [shared], "create");
+
+    const save = Array.from(document.body.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "calendar.event.save",
+    );
+    expect(save?.disabled).toBe(true);
+  });
+
   it("does not offer a read-only calendar as the destination", async () => {
     await renderModal(own.url);
 

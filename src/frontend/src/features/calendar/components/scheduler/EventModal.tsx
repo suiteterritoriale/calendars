@@ -407,7 +407,7 @@ export const EventModal = ({
     !isReadOnly &&
     !isLoading &&
     !!form.title.trim() &&
-    !!form.selectedCalendarUrl &&
+    selectableCalendars.some((c) => c.url === form.selectedCalendarUrl) &&
     !hasInvalidDateRange &&
     !attendeesPendingInvalid &&
     groups.pending.length === 0 &&
