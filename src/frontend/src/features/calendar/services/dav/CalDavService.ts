@@ -762,9 +762,12 @@ export class CalDavService {
       const isFromCutoff = (value: IcsDateObject): boolean =>
         wallClock(value, zone).getTime() >= cutoffWall.getTime();
 
-      const untilWall = new Date(cutoffWall);
-      untilWall.setUTCHours(0, 0, -1, 0);
-      const untilDate = zone ? fromWallClock(untilWall, zone) : untilWall;
+      // 23:59:59 can be missing on a day with a DST change. Thus, start from
+      // midnight of the cutoff day.
+      const midnight = new Date(cutoffWall);
+      midnight.setUTCHours(0, 0, 0, 0);
+      const dayStart = zone ? fromWallClock(midnight, zone) : midnight;
+      const untilDate = new Date(Math.min(dayStart.getTime(), cutoff.getTime()) - 1000);
 
       sourceEvent.recurrenceRule = {
         ...sourceEvent.recurrenceRule,

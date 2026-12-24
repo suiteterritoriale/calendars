@@ -212,7 +212,8 @@ const inUtc = (event: IcsEvent): IcsEvent => {
  *
  * The new series has the timezone of the edit. But a UTC series stays in
  * UTC when the edit starts or ends in the hour that occurs twice at the
- * end of daylight saving time. A TZID date would lose the instant.
+ * end of daylight saving time. A TZID date would lose the instant. This
+ * applies only when the exceptions keep their positions in UTC.
  *
  * The attendees keep the PARTSTAT of the old master, not the answer for
  * one date. The overrides and EXDATEs after the cutoff move to the new
@@ -237,7 +238,13 @@ export const splitSeries = (
   const inRepeatedHour =
     isRepeatedTime(newMaster.start) || (!!newMaster.end && isRepeatedTime(newMaster.end));
   if (!zone && !allDay && inRepeatedHour) {
-    return splitSeries(source, oldMaster, inUtc(newMaster), cutoffInstant, cutoffInstant);
+    const utcMaster = inUtc(newMaster);
+    // The edit can move the UTC day but not the local day. Then the rule
+    // does not match in UTC.
+    const { recurrenceRule: rule } = oldMaster;
+    if (offsetKeepsPositions(rule, utcMaster.recurrenceRule, cutoffInstant, utcMaster.start.date)) {
+      return splitSeries(source, oldMaster, utcMaster, cutoffInstant, cutoffInstant);
+    }
   }
   const cutoffInZone = allDay ? cutoff : cutoffOf(oldMaster, cutoffInstant);
   const newStart = newMaster.start.local?.date ?? newMaster.start.date;

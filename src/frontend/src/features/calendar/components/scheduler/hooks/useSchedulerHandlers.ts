@@ -112,6 +112,12 @@ interface CalendarApi {
   refetchEvents: () => void;
 }
 
+/** Give the real start and end of a timed event, for its next change on the grid. */
+const instantsOfEvent = ({ start, end }: IcsEvent): CalDavExtendedProps["instants"] =>
+  start.type === "DATE" || !end
+    ? undefined
+    : { start: toOccurrenceInstant(start), end: toOccurrenceInstant(end) };
+
 /** The original time of an occurrence. */
 interface Occurrence {
   /** The wall-clock time, in UTC fields ("fake UTC"). */
@@ -191,7 +197,11 @@ export const useSchedulerHandlers = ({
         if (result.data?.etag && calendarRef.current) {
           const updatedEvent = {
             ...info.event,
-            extendedProps: { ...extProps, etag: result.data.etag },
+            extendedProps: {
+              ...extProps,
+              etag: result.data.etag,
+              instants: instantsOfEvent(icsEvent),
+            },
           };
           calendarRef.current.updateEvent(updatedEvent as ECEvent);
         }
@@ -247,6 +257,7 @@ export const useSchedulerHandlers = ({
             extendedProps: {
               ...extProps,
               etag: result.data.etag,
+              instants: instantsOfEvent(icsEvent),
             },
           };
           calendarRef.current.updateEvent(updatedEvent as ECEvent);

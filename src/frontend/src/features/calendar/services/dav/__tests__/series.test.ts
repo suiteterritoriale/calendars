@@ -659,3 +659,37 @@ describe("splitSeries, edit in another timezone", () => {
     expect(first?.recurrenceId?.value.local?.date).toEqual(date);
   });
 });
+
+describe("splitSeries, UTC day of the repeated hour", () => {
+  it("keeps the exceptions when the edit moves the UTC day only", () => {
+    // Sundays at 00:00 UTC, 02:00 in Jerusalem. The edit moves 2026-10-25 to
+    // 01:30, which occurs twice. 01:30 is on Saturday in UTC.
+    const utc = (time: string) => ({ type: "DATE-TIME" as const, date: new Date(time) });
+    const date = new Date("2026-10-25T01:30:00Z");
+    const start = {
+      type: "DATE-TIME" as const,
+      date,
+      local: { date, timezone: "Asia/Jerusalem", tzoffset: "+0200" },
+    };
+    const master = {
+      ...source().find((e) => !e.recurrenceId)!,
+      start: utc("2026-10-18T00:00:00Z"),
+      end: utc("2026-10-18T00:15:00Z"),
+      recurrenceRule: { frequency: "WEEKLY", byDay: [{ day: "SU" }] },
+      exceptionDates: [utc("2026-11-01T00:00:00Z")],
+    } as IcsEvent;
+    const next = { ...master, uid: "new", start, end: start } as IcsEvent;
+
+    const result = splitSeries(
+      [master],
+      master,
+      next,
+      new Date("2026-10-25T02:00:00Z"),
+      new Date("2026-10-25T00:00:00Z"),
+    );
+
+    expect(result.master.exceptionDates?.map((d) => d.local?.date)).toEqual([
+      new Date("2026-11-01T01:30:00Z"),
+    ]);
+  });
+});
