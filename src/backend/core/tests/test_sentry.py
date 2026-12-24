@@ -39,7 +39,7 @@ class MemoryTransport(Transport):
         ]
 
     def content(self):
-        """Return all the bytes that the SDK sends."""
+        """Return the serialized envelopes as text."""
         return b"".join(envelope.serialize() for envelope in self.envelopes).decode()
 
 
@@ -100,7 +100,7 @@ def _request(route):
 @pytest.mark.django_db
 @pytest.mark.parametrize("route", ["ical", "rsvp-get", "rsvp-post", "rsvp-json"])
 def test_sentry_event_has_no_link_token(transport, route):
-    """The complete content is without the token and keeps the useful data."""
+    """Events and transactions keep the diagnostic data, but not the tokens."""
     with (
         mock.patch("core.api.viewsets_ical.urlsafe_to_uuid", _fail),
         mock.patch("core.api.viewsets_rsvp._validate_and_render_error", _fail),

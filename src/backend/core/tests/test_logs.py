@@ -40,13 +40,21 @@ def fixture_gunicorn_cfg():
     return cfg
 
 
+def _remove_handlers(logger):
+    """Remove the handlers of the logger and close the syslog sockets."""
+    for log in (logger.error_log, logger.access_log):
+        for handler in log.handlers[:]:
+            log.removeHandler(handler)
+            if isinstance(handler, logging.handlers.SysLogHandler):
+                handler.close()
+
+
 @pytest.fixture(name="gunicorn_logger")
 def fixture_gunicorn_logger(gunicorn_cfg):
     """Build the configured logger, then remove its handlers."""
     logger = gunicorn_cfg.logger_class(gunicorn_cfg)
     yield logger
-    logger.access_log.handlers.clear()
-    logger.error_log.handlers.clear()
+    _remove_handlers(logger)
 
 
 def _capture(log):
@@ -165,7 +173,7 @@ def test_logs_access_rsvp_url_forms(gunicorn_cfg, gunicorn_logger, uri):
     ],
 )
 def test_logs_mask_keeps_other_urls(text):
-    """A URL without a link token does not change."""
+    """A URL without a token pattern does not change."""
     assert mask_link_tokens(text) == text
 
 
@@ -203,11 +211,7 @@ def test_logs_gunicorn_syslog_error_handler(gunicorn_cfg):
     gunicorn_cfg.set("syslog_prefix", "calendars")
     logger = GunicornLogger(gunicorn_cfg)
     lines = _error_lines(logger)
-    for log in (logger.error_log, logger.access_log):
-        for handler in log.handlers[:]:
-            log.removeHandler(handler)
-            if isinstance(handler, logging.handlers.SysLogHandler):
-                handler.close()
+    _remove_handlers(logger)
 
     assert all("Error /ical/Ab_1-x/***/team.ics" in line for line in lines)
     assert any(line.startswith("gunicorn.calendars.error: ") for line in lines)
@@ -230,8 +234,7 @@ def test_logs_gunicorn_custom_log_configuration(gunicorn_cfg, handlers, expected
     with mock.patch("gunicorn.glogging.dictConfig", replace_handlers):
         logger = GunicornLogger(gunicorn_cfg)
     lines = _error_lines(logger)
-    logger.error_log.handlers.clear()
-    logger.access_log.handlers.clear()
+    _remove_handlers(logger)
 
     assert lines == expected
 
@@ -245,7 +248,7 @@ from django.core.handlers.wsgi import WSGIHandler
 from django.test import RequestFactory
 import calendars.urls  # DEBUG adds development routes at import time.
 settings.DEBUG = True
-settings.ALLOWED_HOSTS = ["*"]
+settings.ALLOWED_HOSTS = ["testserver"]
 path = sys.argv[1]
 environ = RequestFactory().get(path).environ
 list(WSGIHandler()(environ, lambda *args: None))

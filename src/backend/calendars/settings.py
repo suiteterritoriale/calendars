@@ -898,8 +898,6 @@ class Base(Configuration):
     )
 
     # Logging
-    # We want to make it easy to log to console but by default we log production
-    # to Sentry and don't want to log to console.
     LOGGING = {
         "version": 1,
         "disable_existing_loggers": False,
@@ -933,8 +931,7 @@ class Base(Configuration):
                 ),
                 "propagate": False,
             },
-            # Replace the default handlers of Django: they do not mask link tokens.
-            # The records go to the root logger.
+            # Send Django logs to the root logger to mask link tokens.
             "django": {"handlers": [], "level": "INFO"},
             "django.server": {"handlers": [], "level": "INFO", "propagate": True},
         },
