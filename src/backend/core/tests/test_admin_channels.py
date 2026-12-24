@@ -68,3 +68,22 @@ def test_regenerate_tokens(client, channel, permission):
         assert not channel.verify_token(old_token)
         assert "regenerate_tokens" in listing.content.decode()
         assert channel.encrypted_settings["token"] in response.content.decode()
+
+
+def test_rotation_without_channel_permission(client) -> None:
+    """Staff with no channel permission cannot rotate a token."""
+    staff = factories.UserFactory(is_staff=True)
+    client.force_login(staff)
+    channel = factories.ChannelFactory(scope_level="global", user=staff)
+    old_token = channel.encrypted_settings["token"]
+
+    single = client.post(reverse("admin:core_channel_rotate_token", args=[channel.pk]))
+    bulk = client.post(
+        reverse("admin:core_channel_changelist"),
+        {"action": "regenerate_tokens", "_selected_action": str(channel.pk)},
+    )
+    channel.refresh_from_db()
+
+    assert single.status_code == 403
+    assert bulk.status_code == 403
+    assert channel.verify_token(old_token)
