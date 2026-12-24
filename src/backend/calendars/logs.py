@@ -25,9 +25,8 @@ _RSVP_TOKEN = re.compile(
 )
 
 # urllib.parse.urlsplit() removes these characters before the URL is routed.
-_IGNORED_IN_URL = str.maketrans("", "", "\t\r\n")
-# A traceback needs its line breaks.
-_IGNORED_IN_LOG = str.maketrans("", "", "\t\r")
+# It also removes the line breaks, but a traceback needs them.
+_IGNORED_IN_URL = str.maketrans("", "", "\t\r")
 
 # Sentry can store the route parameters and the form fields without their URL.
 _TOKEN_KEYS = {"t", "token"}
@@ -36,7 +35,7 @@ _LINK_ROUTES = ("/ical/", "/rsvp/")
 
 def mask_link_tokens(text: str) -> str:
     """Replace the iCal and RSVP link tokens in the text with a mask."""
-    text = _ICAL_TOKEN.sub(rf"\g<1>{MASK}", text)
+    text = _ICAL_TOKEN.sub(rf"\g<1>{MASK}", text.translate(_IGNORED_IN_URL))
     return _RSVP_TOKEN.sub(rf"\g<1>{MASK}", text)
 
 
@@ -45,7 +44,7 @@ class MaskingFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         """Format the record, then mask the link tokens."""
-        return mask_link_tokens(super().format(record).translate(_IGNORED_IN_LOG))
+        return mask_link_tokens(super().format(record))
 
 
 class GunicornLogger(Logger):
@@ -64,7 +63,7 @@ class GunicornLogger(Logger):
         """Mask link tokens in all the values that a log format can use."""
         atoms = super().atoms(resp, req, environ, request_time)
         return {
-            key: mask_link_tokens(value.translate(_IGNORED_IN_URL))
+            key: mask_link_tokens(value.replace("\n", ""))
             if isinstance(value, str)
             else value
             for key, value in atoms.items()

@@ -97,6 +97,7 @@ def _request(route):
     return factory.post("/rsvp/", {"token": TOKEN, "lang": "fr"})
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize("route", ["ical", "rsvp-get", "rsvp-post", "rsvp-json"])
 def test_sentry_event_has_no_link_token(transport, route):
     """The complete content is without the token and keeps the useful data."""
@@ -136,6 +137,22 @@ def test_sentry_log_event_has_no_link_token(transport):
     assert TOKEN not in transport.content()
     logentry = transport.payloads("event")[0]["logentry"]
     assert logentry["message"] == "Failure for %s"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"/ic\tal/Ab_1-x/{TOKEN}/team.ics",
+        f"/ical%2FAb_1-x%2F{TOKEN}%2Fteam.ics",
+        "/rsvp/?%74=S3cret-\tToken_abc",
+    ],
+)
+def test_sentry_event_masks_other_url_forms(transport, url):
+    """The mask applies to the URL forms that the routes accept."""
+    sentry_sdk.capture_message(f"Open {url}")
+
+    assert "Token_abc" not in transport.content()
+    assert "***" in transport.payloads("event")[0]["message"]
 
 
 def test_sentry_event_keeps_frame_variables_of_other_routes():

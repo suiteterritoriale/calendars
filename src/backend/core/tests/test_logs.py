@@ -106,6 +106,7 @@ def test_logs_access_rsvp_default_format(gunicorn_logger):
         f"/%69%63%61%6C/Ab_1-x/{TOKEN}/team.ics",
         f"/ical%2FAb_1-x%2f{TOKEN}%2Fteam%2Eics",
         f"/ic\tal/Ab_1-x/{TOKEN}/team.ics",
+        f"/ic\nal/Ab_1-x/{TOKEN}/team.ics",
         f"http://cal.example.com/ical/Ab_1-x/{TOKEN}/team.ics",
     ],
 )
