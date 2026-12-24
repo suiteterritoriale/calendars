@@ -406,7 +406,7 @@ export const useSchedulerHandlers = ({
         // Truncate the original series and create a new recurring series
         const fetchResult = await caldavService.fetchEvent(modalState.eventUrl);
         if (!fetchResult.success || !fetchResult.data) {
-          throw new Error("Failed to fetch source event");
+          throw davFailure(fetchResult, "Failed to fetch source event");
         }
 
         const sourceIcsEvents = fetchResult.data.data.events ?? [];
@@ -913,7 +913,7 @@ export const useSchedulerHandlers = ({
           // Fetch source event from server
           const fetchResult = await caldavService.fetchEvent(eventUrl);
           if (!fetchResult.success || !fetchResult.data) {
-            addErrorToast(t("calendar.error.updateEvent"));
+            addErrorToast(t(writeErrorKey(fetchResult, "calendar.error.updateEvent")));
             info.revert();
             return;
           }
@@ -984,7 +984,7 @@ export const useSchedulerHandlers = ({
           // This preserves RRULE, EXDATE, and all other ICS properties.
           const fetchResult = await caldavService.fetchEvent(eventUrl);
           if (!fetchResult.success || !fetchResult.data) {
-            addErrorToast(t("calendar.error.updateEvent"));
+            addErrorToast(t(writeErrorKey(fetchResult, "calendar.error.updateEvent")));
             info.revert();
             return;
           }

@@ -15,6 +15,7 @@ import { EventModal } from "../scheduler/EventModal";
 import { useCalendarContext } from "../../contexts";
 import { useLeftPanel } from "@/features/layouts/contexts/LeftPanelContext";
 import { Building, Clock, Plus, Puzzle, Settings } from "@gouvfr-lasuite/ui-components/icons";
+import { davFailure } from "@/features/calendar/services/dav/caldav-helpers";
 import { getDefaultCalendar } from "@/features/calendar/utils/calendar-order";
 import { LeftPanelFooter } from "@/features/layouts/components/left-panel/LeftPanelFooter";
 const BROWSER_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -116,7 +117,7 @@ export const LeftPanel = () => {
       });
 
       if (!result.success) {
-        throw new Error(result.error || "Failed to create event");
+        throw davFailure(result, "Failed to create event");
       }
 
       // Refresh the calendar view

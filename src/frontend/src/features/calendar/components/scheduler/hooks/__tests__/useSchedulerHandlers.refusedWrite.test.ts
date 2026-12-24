@@ -38,11 +38,15 @@ const event: IcsEvent = {
   summary: "Meeting",
 };
 
-const service = (result: object) => ({
-  fetchEvent: vi.fn(async () => ({
-    success: true,
-    data: { url: EVENT_URL, etag: '"e"', data: { events: [event] } },
-  })),
+const weekly: IcsEvent = { ...event, recurrenceRule: { frequency: "WEEKLY" } };
+
+const stored = (events: IcsEvent[]) => ({
+  success: true,
+  data: { url: EVENT_URL, etag: '"e"', data: { events } },
+});
+
+const service = (result: object, fetched: object = stored([event])) => ({
+  fetchEvent: vi.fn(async () => fetched),
   updateEvent: vi.fn(async () => result),
   respondToInvitation: vi.fn(async () => result),
 });
@@ -66,8 +70,8 @@ const render = (svc: object) =>
     }),
   );
 
-const dropInfo = () => {
-  const oldEvent = new EventCalendarAdapter().icsEventToEventCalendarEvent(event, CAL, EVENT_URL);
+const dropInfo = (dropped = event) => {
+  const oldEvent = new EventCalendarAdapter().icsEventToEventCalendarEvent(dropped, CAL, EVENT_URL);
   const moved: EventCalendarEvent = { ...oldEvent, start: "2026-12-10T11:00:00.000" };
   return { event: moved, oldEvent, revert: vi.fn() } as unknown as EventCalendarEventDropInfo;
 };
@@ -90,6 +94,27 @@ describe("useSchedulerHandlers and a refused write", () => {
 
     expect(error).toBeInstanceOf(DavCallError);
     expect(writeErrorKey(error, "api.error.unexpected")).toBe("api.error.unexpected");
+  });
+
+  it("gives the modal the forbidden message when the read before a split is refused", async () => {
+    const hook = render(service(stored([weekly]), refused));
+
+    const error = await hook.current
+      .handleModalSave(weekly, CAL, "future")
+      .catch((e: unknown) => e);
+
+    expect(writeErrorKey(error, "api.error.unexpected")).toBe("api.error.forbidden");
+  });
+
+  it("shows the forbidden message when the read before a series drag is refused", async () => {
+    const hook = render(service(stored([weekly]), refused));
+    const info = dropInfo(weekly);
+
+    await act(() => hook.current.handleEventDrop(info));
+    await act(() => hook.current.handlePendingRecurringConfirm("all"));
+
+    expect(addErrorToast).toHaveBeenCalledWith("api.error.forbidden");
+    expect(info.revert).toHaveBeenCalled();
   });
 
   it("shows the forbidden message and moves the event back for a refused drag", async () => {

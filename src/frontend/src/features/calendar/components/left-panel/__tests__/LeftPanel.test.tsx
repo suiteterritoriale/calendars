@@ -4,7 +4,9 @@ import { CunninghamProvider } from "@gouvfr-lasuite/ui-components";
 import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 
+import type { IcsEvent } from "ts-ics";
 import type { CalDavCalendar } from "@/features/calendar/services/dav/types/caldav-service";
+import { writeErrorKey } from "../../scheduler/utils/writeError";
 import type { EventModalProps } from "../../scheduler/types";
 import { LeftPanel } from "../LeftPanel";
 
@@ -24,6 +26,8 @@ const contact = {
 
 let modalProps: EventModalProps | null = null;
 
+const caldavService = vi.hoisted(() => ({ createEvent: vi.fn() }));
+
 vi.mock("../../scheduler/EventModal", () => ({
   EventModal: (props: EventModalProps) => {
     modalProps = props;
@@ -41,7 +45,7 @@ vi.mock("../../../contexts", () => ({
     setSelectedDate: vi.fn(),
     orderedCalendars: [readOnly, own, contact],
     visibleCalendarUrls: new Set([readOnly.url, contact.url]),
-    caldavService: {},
+    caldavService,
     adapter: { getTimezoneOffset: () => 0 },
     calendarRef: { current: null },
   }),
@@ -73,24 +77,41 @@ afterEach(() => {
   container.remove();
 });
 
+const openNewEvent = async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: "en", resources: {} });
+  await act(async () =>
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <CunninghamProvider>
+          <LeftPanel />
+        </CunninghamProvider>
+      </I18nextProvider>,
+    ),
+  );
+
+  const button = container.querySelector<HTMLElement>(".calendar-left-panel__create button");
+  await act(async () => button?.click());
+};
+
 describe("LeftPanel", () => {
   it("opens a new event in the first visible calendar that the user can write to", async () => {
-    const i18n = createInstance();
-    await i18n.init({ lng: "en", resources: {} });
-    await act(async () =>
-      root.render(
-        <I18nextProvider i18n={i18n}>
-          <CunninghamProvider>
-            <LeftPanel />
-          </CunninghamProvider>
-        </I18nextProvider>,
-      ),
-    );
-
-    const button = container.querySelector<HTMLElement>(".calendar-left-panel__create button");
-    await act(async () => button?.click());
+    await openNewEvent();
 
     expect(modalProps?.isOpen).toBe(true);
     expect(modalProps?.calendarUrl).toBe(contact.url);
+  });
+
+  it("gives the modal the forbidden message for a refused creation", async () => {
+    caldavService.createEvent.mockResolvedValue({
+      success: false,
+      error: "Forbidden",
+      status: 403,
+    });
+    await openNewEvent();
+
+    const error = await modalProps!.onSave({} as IcsEvent, own.url).catch((e: unknown) => e);
+
+    expect(writeErrorKey(error, "api.error.unexpected")).toBe("api.error.forbidden");
   });
 });

@@ -548,7 +548,7 @@ export class CalDavService {
       });
 
       if (!fetchResult.success || fetchResult.body === undefined) {
-        throw new Error(fetchResult.error ?? `Failed to fetch event: ${fetchResult.status}`);
+        throw davFailure(fetchResult, "Failed to fetch event");
       }
 
       const icsText = fetchResult.body;
@@ -639,7 +639,7 @@ export class CalDavService {
       });
 
       if (!fetchResult.success || fetchResult.body === undefined) {
-        throw new Error(fetchResult.error ?? `Failed to fetch event: ${fetchResult.status}`);
+        throw davFailure(fetchResult, "Failed to fetch event");
       }
 
       const icsText = fetchResult.body;
@@ -738,7 +738,7 @@ export class CalDavService {
       });
 
       if (!fetchResult.success || fetchResult.body === undefined) {
-        throw new Error(fetchResult.error ?? `Failed to fetch event: ${fetchResult.status}`);
+        throw davFailure(fetchResult, "Failed to fetch event");
       }
 
       const icsText = fetchResult.body;
@@ -837,7 +837,7 @@ export class CalDavService {
       });
 
       if (!fetchResult.success || fetchResult.body === undefined) {
-        throw new Error(fetchResult.error ?? `Failed to fetch event: ${fetchResult.status}`);
+        throw davFailure(fetchResult, "Failed to fetch event");
       }
 
       const icsText = fetchResult.body;
