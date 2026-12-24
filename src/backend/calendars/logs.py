@@ -25,6 +25,8 @@ _RSVP_TOKEN = re.compile(
 
 # urllib.parse.urlsplit() removes these characters before the URL is routed.
 _IGNORED_IN_URL = str.maketrans("", "", "\t\r\n")
+# A traceback needs its line breaks.
+_IGNORED_IN_LOG = str.maketrans("", "", "\t\r")
 
 
 def mask_link_tokens(text: str) -> str:
@@ -38,7 +40,7 @@ class MaskingFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         """Format the record, then mask the link tokens."""
-        return mask_link_tokens(super().format(record))
+        return mask_link_tokens(super().format(record).translate(_IGNORED_IN_LOG))
 
 
 class GunicornLogger(Logger):

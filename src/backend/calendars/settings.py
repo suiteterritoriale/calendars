@@ -931,6 +931,10 @@ class Base(Configuration):
                 ),
                 "propagate": False,
             },
+            # Replace the default handlers of Django: they do not mask link tokens.
+            # The records go to the root logger.
+            "django": {"handlers": [], "level": "INFO"},
+            "django.server": {"handlers": [], "level": "INFO", "propagate": True},
         },
     }
 

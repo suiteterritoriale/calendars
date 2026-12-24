@@ -1,8 +1,9 @@
 """Tests for the masking of link tokens in the logs."""
 
 import io
-import logging
 import runpy
+import subprocess
+import sys
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ import pytest
 from gunicorn.config import Config
 from gunicorn.util import split_request_uri, unquote_to_wsgi_str
 
-from calendars.logs import GunicornLogger, MaskingFormatter, mask_link_tokens
+from calendars.logs import GunicornLogger, mask_link_tokens
 
 TOKEN = "S3cret-Token_abc"
 ENCODED_TOKEN = "S3cret%2DToken%5Fabc"
@@ -170,10 +171,11 @@ def test_logs_mask_keeps_other_parameters():
     assert mask_link_tokens(text) == "/rsvp/?lang=fr&t=***&x=1"
 
 
-def test_logs_gunicorn_error_log(gunicorn_logger):
+@pytest.mark.parametrize("route", ["ical", "ic\tal"])
+def test_logs_gunicorn_error_log(gunicorn_logger, route):
     """The Gunicorn error log masks tokens in the message and the traceback."""
     stream = _capture(gunicorn_logger.error_log)
-    uri = f"/ical/Ab_1-x/{TOKEN}/team.ics"
+    uri = f"/{route}/Ab_1-x/{TOKEN}/team.ics"
     try:
         raise ValueError(uri)
     except ValueError:
@@ -184,21 +186,36 @@ def test_logs_gunicorn_error_log(gunicorn_logger):
     assert TOKEN not in stream.getvalue()
 
 
-@pytest.mark.django_db
-def test_logs_django_console(client):
-    """The Django console log masks the token of a refused iCal request."""
-    handler = next(
-        handler
-        for handler in logging.getLogger().handlers
-        if isinstance(handler.formatter, MaskingFormatter)
-    )
-    stream = io.StringIO()
-    previous = handler.setStream(stream)
-    try:
-        response = client.get(f"/ical/Ab_1-x/{TOKEN}/team.ics")
-    finally:
-        handler.setStream(previous)
+DJANGO_LOG_SCRIPT = """
+import logging, sys
+import configurations
+configurations.setup()
+from django.conf import settings
+from django.core.handlers.wsgi import WSGIHandler
+from django.test import RequestFactory
+import calendars.urls  # DEBUG adds development routes at import time.
+settings.DEBUG = True
+path = sys.argv[1]
+environ = RequestFactory().get(path).environ
+list(WSGIHandler()(environ, lambda *args: None))
+logging.getLogger("django.server").info(
+    '"%s" %s %s', f"GET {path} HTTP/1.1", 404, 179, extra={"status_code": 404}
+)
+"""
 
-    assert response.status_code == 404
-    assert "Not Found: /ical/Ab_1-x/***/team.ics" in stream.getvalue()
-    assert TOKEN not in stream.getvalue()
+
+def test_logs_django_complete_output():
+    """With DEBUG, Django writes each line one time, without the token."""
+    result = subprocess.run(
+        [sys.executable, "-c", DJANGO_LOG_SCRIPT, f"/ical/0/{TOKEN}/team.ics"],
+        cwd=settings.BASE_DIR,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    output = result.stdout + result.stderr
+
+    assert TOKEN not in output
+    assert output.count("/ical/0/") == 2
+    assert "django.request WARNING Not Found: /ical/0/***/team.ics" in output
+    assert 'django.server INFO "GET /ical/0/***/team.ics HTTP/1.1" 404 179' in output
