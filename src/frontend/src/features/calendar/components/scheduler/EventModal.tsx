@@ -265,6 +265,8 @@ export const EventModal = ({
   };
 
   const doSave = async (option?: RecurringEditOption) => {
+    // The calendars can change while the recurring prompt is open.
+    if (!canSave) return;
     setIsLoading(true);
     try {
       await onSave(toSavedEvent(option), form.selectedCalendarUrl, option);

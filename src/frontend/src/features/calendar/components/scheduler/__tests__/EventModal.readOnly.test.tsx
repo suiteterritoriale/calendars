@@ -85,6 +85,7 @@ let root: Root;
 let container: HTMLElement;
 
 beforeEach(() => {
+  onSave.mockReset();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -268,6 +269,21 @@ describe("EventModal of a writable calendar", () => {
       (b) => b.textContent?.trim() === "calendar.event.save",
     );
     expect(save?.disabled).toBe(true);
+  });
+
+  it("does not save when the calendar becomes read-only during the recurring prompt", async () => {
+    const weekly = { ...organized, recurrenceRule: { frequency: "WEEKLY" as const } };
+    await renderModal(own.url, weekly);
+    const saveButtons = () =>
+      Array.from(document.body.querySelectorAll("button")).filter(
+        (b) => b.textContent?.trim() === "calendar.event.save",
+      );
+    await act(async () => saveButtons()[0]?.click());
+
+    await renderModal(own.url, weekly, [{ ...own, readOnly: true }, shared]);
+    await act(async () => saveButtons().at(-1)?.click());
+
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it("does not offer a read-only calendar as the destination", async () => {
