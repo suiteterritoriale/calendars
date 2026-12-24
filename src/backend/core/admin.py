@@ -5,6 +5,7 @@ import secrets
 
 from django.contrib import admin
 from django.contrib.auth import admin as auth_admin
+from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.template.response import TemplateResponse
@@ -163,6 +164,8 @@ class ChannelAdmin(admin.ModelAdmin):
                 reverse("admin:core_channel_change", args=[object_id])
             )
         channel = get_object_or_404(models.Channel, pk=object_id)
+        if not self.has_change_permission(request, channel):
+            raise PermissionDenied
         token, password = self._rotate_one(channel)
         context = {
             **self.admin_site.each_context(request),
@@ -192,7 +195,9 @@ class ChannelAdmin(admin.ModelAdmin):
             password = f"{short_id}{token}"
         return token, password
 
-    @admin.action(description="Regenerate token for selected channels")
+    @admin.action(
+        permissions=["change"], description="Regenerate token for selected channels"
+    )
     def regenerate_tokens(self, request, queryset):
         """Regenerate the token for each selected channel.
 
