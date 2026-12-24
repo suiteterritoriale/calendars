@@ -49,8 +49,8 @@ class ICalExportView(View):
         if not channel.verify_token(token):
             raise Http404("Calendar not found")
 
-        if not channel.user:
-            logger.warning("ical-feed channel %s has no user", channel.id)
+        if not channel.user or not channel.user.is_active:
+            logger.warning("ical-feed channel %s has no active user", channel.id)
             raise Http404("Calendar not found")
 
         # Rate limit: 5 requests per minute per channel
