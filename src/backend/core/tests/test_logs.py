@@ -211,6 +211,7 @@ from django.core.handlers.wsgi import WSGIHandler
 from django.test import RequestFactory
 import calendars.urls  # DEBUG adds development routes at import time.
 settings.DEBUG = True
+settings.ALLOWED_HOSTS = ["*"]
 path = sys.argv[1]
 environ = RequestFactory().get(path).environ
 list(WSGIHandler()(environ, lambda *args: None))
