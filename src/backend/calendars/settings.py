@@ -903,6 +903,7 @@ class Base(Configuration):
         "disable_existing_loggers": False,
         "formatters": {
             "simple": {
+                "()": "calendars.logs.MaskingFormatter",
                 "format": "{asctime} {name} {levelname} {message}",
                 "style": "{",
             },

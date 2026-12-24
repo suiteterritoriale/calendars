@@ -16,3 +16,5 @@ accesslog = "-"
 # Using '-' for the error log file makes gunicorn log errors to stderr
 errorlog = "-"
 loglevel = "info"
+# Mask the secret tokens of public links
+logger_class = "calendars.logs.GunicornLogger"
