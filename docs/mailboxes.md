@@ -394,6 +394,9 @@ Messages — no N+1.
 - `{"name": "My Calendar"}` → standalone calendar (INDIVIDUAL principal)
 - `{"name": "Contact", "mailbox_email": "contact@co"}` → mailbox calendar
 
+It requires the `can_access` entitlement. See
+[Entitlements](entitlements.md).
+
 ## Organizations
 
 Mailbox principals need an `org_id` for org-scoped features (freebusy
