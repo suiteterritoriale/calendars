@@ -489,48 +489,53 @@ export class CalDavService {
   }
 
   /**
-   * Check if excluding an occurrence would leave zero valid occurrences.
+   * Check if excluding an occurrence leaves no other occurrence.
    *
-   * This happens when a recurring series has been truncated to a single
-   * occurrence (e.g. UNTIL = DTSTART) and we try to EXDATE that one
-   * remaining occurrence. SabreDAV rejects such ICS with a 500.
+   * This happens when a series has been truncated to one occurrence.
+   * SabreDAV rejects such ICS with a 500, so the caller deletes the event.
+   * That removes all its data. Thus, only COUNT=1 or the server, which
+   * expands the rule, can tell that no other occurrence remains.
    */
-  private isLastOccurrence(sourceEvent: IcsEvent, occurrence: Date): boolean {
+  private async isLastOccurrence(
+    eventUrl: string,
+    events: IcsEvent[],
+    sourceEvent: IcsEvent,
+    occurrence: Date,
+  ): Promise<boolean> {
+    // The expansion does not show an override that moves out of the range.
+    const hasOtherOverride = events.some(
+      (e) =>
+        e.uid === sourceEvent.uid &&
+        e.recurrenceId &&
+        !isOccurrenceAt(sourceEvent, e.recurrenceId.value, occurrence),
+    );
+    if (hasOtherOverride) return false;
+    if (sourceEvent.recurrenceRule?.count === 1) return true;
+
+    const end = this.endOfShortSeries(sourceEvent, occurrence);
+    if (!end) return false;
+    const dates = await this.fetchOccurrenceDates(eventUrl, sourceEvent.uid, {
+      start: new Date(occurrence.getTime() - DAY_MS),
+      end: new Date(end.getTime() + DAY_MS),
+    });
+    if (!dates.success || !dates.data) throw davFailure(dates, "Failed to expand event");
+    return dates.data.every((date) => date.getTime() === occurrence.getTime());
+  }
+
+  /**
+   * Give the UNTIL of a series that can have only one occurrence, the one
+   * at `occurrence`. This is an estimate, to not expand a long series.
+   */
+  private endOfShortSeries(sourceEvent: IcsEvent, occurrence: Date): Date | undefined {
     const rule = sourceEvent.recurrenceRule;
-    if (!rule) return false;
+    if (!rule?.until) return undefined;
+    if (!isOccurrenceAt(sourceEvent, sourceEvent.start, occurrence)) return undefined;
 
-    // Unbounded series (no UNTIL and no COUNT) always have more occurrences
-    if (!rule.until && !rule.count) return false;
-
-    // COUNT=1 means only one occurrence — if we exclude it, zero remain
-    if (rule.count === 1) return true;
-
-    // If the exdate doesn't match DTSTART, there are other occurrences
-    if (!isOccurrenceAt(sourceEvent, sourceEvent.start, occurrence)) return false;
-    // Local times: a day with a DST change has 23 or 25 hours.
-    const dtstartMs = cutoffOf(sourceEvent, occurrence).getTime();
-
-    // DTSTART matches the exdate — check if UNTIL allows a second occurrence
-    if (rule.until) {
-      const untilDate = wallClock(rule.until, zoneOf(sourceEvent));
-      const interval = rule.interval ?? 1;
-      const MS_PER_DAY = 86_400_000;
-
-      const intervalMs: Record<string, number> = {
-        SECONDLY: 1000 * interval,
-        MINUTELY: 60_000 * interval,
-        HOURLY: 3_600_000 * interval,
-        DAILY: MS_PER_DAY * interval,
-        WEEKLY: 7 * MS_PER_DAY * interval,
-        MONTHLY: 31 * MS_PER_DAY * interval,
-        YEARLY: 366 * MS_PER_DAY * interval,
-      };
-
-      const step = intervalMs[rule.frequency] ?? MS_PER_DAY;
-      if (untilDate.getTime() < dtstartMs + step) return true;
-    }
-
-    return false;
+    const maxDays: Record<string, number> = { WEEKLY: 7, MONTHLY: 31, YEARLY: 366 };
+    // One more day covers the DST changes.
+    const days = (maxDays[rule.frequency] ?? 1) * (rule.interval ?? 1) + 1;
+    const { date } = rule.until;
+    return date.getTime() < occurrence.getTime() + days * DAY_MS ? date : undefined;
   }
 
   /**
@@ -572,7 +577,7 @@ export class CalDavService {
       // If this EXDATE would leave zero valid occurrences, signal the
       // caller to delete the entire event instead (SabreDAV rejects
       // RRULE + EXDATE combinations that produce zero occurrences).
-      if (this.isLastOccurrence(event, occurrence)) {
+      if (await this.isLastOccurrence(eventUrl, calendar.events ?? [], event, occurrence)) {
         return { shouldDeleteEntireEvent: true };
       }
 
@@ -640,7 +645,7 @@ export class CalDavService {
 
       // If adding EXDATE would leave zero occurrences, signal caller to
       // delete the entire event instead (SabreDAV rejects empty series).
-      if (this.isLastOccurrence(sourceEvent, occurrence)) {
+      if (await this.isLastOccurrence(eventUrl, calendar.events ?? [], sourceEvent, occurrence)) {
         return { shouldDeleteEntireEvent: true };
       }
 

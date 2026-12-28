@@ -77,33 +77,100 @@ describe("CalDavService, date of one occurrence", () => {
 
     expect(line("RECURRENCE-ID")).toBe(`RECURRENCE-ID${expected}`);
   });
-
-  it("deletes the event with its last occurrence", async () => {
-    stored = seriesIcs(":20261201T080000Z", "FREQ=DAILY;UNTIL=20261201T235959Z");
-
-    const result = await new CalDavService().addExdateToEvent(
-      EVENT_URL,
-      new Date("2026-12-01T08:00:00Z"),
-    );
-
-    expect(result.data?.shouldDeleteEntireEvent).toBe(true);
-  });
 });
 
-describe("CalDavService, last occurrence over a DST change", () => {
-  // Daily at 09:00 in New York from 2026-03-07. The next day has 23 hours.
-  const start = ";TZID=America/New_York:20260307T090000";
-  const first = new Date("2026-03-07T14:00:00Z");
+describe("CalDavService, last occurrence of a series", () => {
+  const MONDAY = "2026-12-07T05:30:00Z";
+  const WEDNESDAY = "2026-12-09T05:30:00Z";
+  // Mondays and Wednesdays at 00:30 in New York, until 2026-12-13.
+  const twoDays = seriesIcs(
+    ";TZID=America/New_York:20261207T003000",
+    "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261214T045959Z",
+  );
+
+  /** Delete `occurrence`. The server expands the series to `dates`. */
+  const deleteOne = async (ics: string, occurrence: string, dates: string[]) => {
+    stored = ics;
+    const service = new CalDavService();
+    const expand = vi
+      .spyOn(service, "fetchOccurrenceDates")
+      .mockResolvedValue({ success: true, data: dates.map((d) => new Date(d)) });
+    const [added, removed] = [
+      await service.addExdateToEvent(EVENT_URL, new Date(occurrence)),
+      await service.deleteOverrideInstance(EVENT_URL, new Date(occurrence), "evt"),
+    ];
+    const deletes = !!added.data?.shouldDeleteEntireEvent;
+    expect(!!removed.data?.shouldDeleteEntireEvent).toBe(deletes);
+    return { deletes, expand };
+  };
+
+  it("keeps a weekly series with another day in the week", async () => {
+    const { deletes } = await deleteOne(twoDays, MONDAY, [MONDAY, WEDNESDAY]);
+
+    expect(deletes).toBe(false);
+    expect(line("EXDATE")).toBe("EXDATE;TZID=America/New_York:20261207T003000");
+  });
+
+  it("deletes the event when the server gives no other date", async () => {
+    // For example, Wednesday is already deleted.
+    const { deletes } = await deleteOne(twoDays, MONDAY, [MONDAY]);
+
+    expect(deletes).toBe(true);
+  });
+
+  it("keeps a monthly series that ends after a short month", async () => {
+    const monthly = seriesIcs(":20270201T090000Z", "FREQ=MONTHLY;UNTIL=20270302T235959Z");
+    const dates = ["2027-02-01T09:00:00Z", "2027-03-01T09:00:00Z"];
+
+    expect((await deleteOne(monthly, dates[0], dates)).deletes).toBe(false);
+  });
 
   it.each([
-    ["20260308T130000Z", false],
-    ["20260308T125959Z", true],
-  ])("with UNTIL=%s, deletes the event: %s", async (until, deletes) => {
-    stored = seriesIcs(start, `FREQ=DAILY;UNTIL=${until}`);
+    // The next day has 23 hours, then 25 hours.
+    ["20260307T090000", "20260308T130000Z", ["2026-03-07T14:00:00Z", "2026-03-08T13:00:00Z"]],
+    ["20261031T013000", "20261101T061500Z", ["2026-10-31T05:30:00Z", "2026-11-01T05:30:00Z"]],
+  ])("keeps a daily series over a DST change (%s)", async (start, until, dates) => {
+    const daily = seriesIcs(`;TZID=America/New_York:${start}`, `FREQ=DAILY;UNTIL=${until}`);
 
-    const result = await new CalDavService().addExdateToEvent(EVENT_URL, first);
+    expect((await deleteOne(daily, dates[0], dates)).deletes).toBe(false);
+  });
 
-    expect(!!result.data?.shouldDeleteEntireEvent).toBe(deletes);
+  it("keeps an override that moves out of the range", async () => {
+    const moved = twoDays.replace(
+      "END:VCALENDAR",
+      [
+        "BEGIN:VEVENT",
+        "UID:evt",
+        "DTSTAMP:20261101T000000Z",
+        "RECURRENCE-ID;TZID=America/New_York:20261209T003000",
+        "DTSTART:20270301T090000Z",
+        "SUMMARY:Moved",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n"),
+    );
+
+    expect((await deleteOne(moved, MONDAY, [MONDAY])).deletes).toBe(false);
+  });
+
+  it("does not expand a long series", async () => {
+    const long = seriesIcs(":20261207T053000Z", "FREQ=DAILY;UNTIL=20281207T053000Z");
+
+    const { deletes, expand } = await deleteOne(long, MONDAY, []);
+
+    expect(deletes).toBe(false);
+    expect(expand).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when the server cannot expand the series", async () => {
+    stored = twoDays;
+    const service = new CalDavService();
+    vi.spyOn(service, "fetchOccurrenceDates").mockResolvedValue({ success: false, status: 500 });
+
+    const result = await service.addExdateToEvent(EVENT_URL, new Date(MONDAY));
+
+    expect(result.success).toBe(false);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
   });
 });
 
