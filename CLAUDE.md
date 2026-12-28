@@ -123,7 +123,7 @@ PHP SabreDAV server providing CalDAV protocol support, running against the share
 - Feature-based folder structure under `src/features/`
 - Use React Query for server state management as possible, if it is not possible, don't worry. 
 - Use the vercel-react-best-practices skill when you write a react code 
-- Please, make many tiny files and separate components in differentes files
+- Keep components in small, separate files. Group helper functions by topic, not one per file
 - Check for Lint and TypeScript errors before telling me that you have finished
 
 ### Git
