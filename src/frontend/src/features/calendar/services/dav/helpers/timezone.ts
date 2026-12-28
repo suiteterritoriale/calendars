@@ -115,6 +115,12 @@ export const isKnownTimezone = (timezone: string): boolean => {
   }
 };
 
+/** Give one ID for all the names of a timezone. An unknown name does not change. */
+export const canonicalTimezone = (timezone: string): string =>
+  isKnownTimezone(timezone)
+    ? new Intl.DateTimeFormat("en-US", { timeZone: timezone }).resolvedOptions().timeZone
+    : timezone;
+
 /**
  * Give the wall-clock time of `date` in `timezone`. The result stores
  * that time in UTC fields ("fake UTC"), so 10:00 in Paris becomes 10:00Z.

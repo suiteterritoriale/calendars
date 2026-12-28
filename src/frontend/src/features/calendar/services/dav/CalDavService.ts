@@ -77,7 +77,7 @@ import {
   withSeriesChange,
   zoneOf,
 } from "./helpers/series";
-import { fromWallClock, isKnownTimezone } from "./helpers/timezone";
+import { canonicalTimezone, fromWallClock, isKnownTimezone } from "./helpers/timezone";
 import { buildFreeBusyRequestIcs } from "./helpers/freebusy-builder";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -139,7 +139,7 @@ function isSignificantReschedule(oldEvent: IcsEvent, newEvent: IcsEvent): boolea
   if (!isSameTime(oldEvent.start, newEvent.start)) return true;
   if (!isSameTime(oldEvent.end, newEvent.end)) return true;
   // In another timezone, the later dates of a series can move.
-  const zone = ({ start }: IcsEvent) => start.local?.timezone ?? "UTC";
+  const zone = ({ start }: IcsEvent) => canonicalTimezone(start.local?.timezone ?? "UTC");
   if (newEvent.recurrenceRule && zone(oldEvent) !== zone(newEvent)) return true;
   if (oldEvent.start.type !== newEvent.start.type) return true; // all-day ⇄ timed
   if (canonical(oldEvent.duration) !== canonical(newEvent.duration)) return true;
