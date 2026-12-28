@@ -1,6 +1,7 @@
+import { Temporal } from "@js-temporal/polyfill";
 import type { IcsEvent } from "ts-ics";
 import type { MonthlySeries } from "@/model/series";
-import { inTimeZone, isKnownTimezone } from "./timezone";
+import { isKnownTimezone } from "./timezone";
 
 /** Read the schedule of a single monthly event with EXDATEs and no overrides. */
 export function readMonthlySeries(events: readonly IcsEvent[]): MonthlySeries | undefined {
@@ -15,9 +16,8 @@ export function readMonthlySeries(events: readonly IcsEvent[]): MonthlySeries | 
     return;
 
   const localStart = (date: Date) =>
-    inTimeZone({ epochMilliseconds: date.getTime() }, timeZone).local;
+    Temporal.Instant.fromEpochMilliseconds(date.getTime()).toZonedDateTimeISO(timeZone);
   return {
-    timeZone,
     start: localStart(event.start.date),
     cancelled: cancelled.map((value) => localStart(value.date)),
   };

@@ -27,6 +27,7 @@
     "@event-calendar/core": "5.7.1",
     "@fontsource/material-icons": "5.2.5",
     "@gouvfr-lasuite/ui-components": "1.4.0",
+    "@js-temporal/polyfill": "0.5.1",
     "@tanstack/react-query": "5.101.0",
     "@tanstack/react-router": "1.170.15",
     "date-fns": "4.4.0",

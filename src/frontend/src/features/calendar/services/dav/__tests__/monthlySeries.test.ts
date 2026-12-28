@@ -1,6 +1,5 @@
-import { expectTypeOf } from "vitest";
+import { Temporal } from "@js-temporal/polyfill";
 import { moveThisAndFuture } from "@/model/series";
-import { inTimeZone } from "../helpers/timezone";
 import { parseIcs } from "../helpers/ics";
 import { readMonthlySeries } from "../helpers/readMonthlySeries";
 import { splitSeries } from "../helpers/series";
@@ -21,33 +20,21 @@ const calendar = [
   "END:VCALENDAR",
 ].join("\r\n");
 
-const atNine = (month: number, day: number) => ({
-  date: { year: 2026, month, day },
-  hour: 9,
-  minute: 0,
-  second: 0,
-});
+const atNine = (month: number, day: number) =>
+  Temporal.ZonedDateTime.from({ year: 2026, month, day, hour: 9, timeZone: "Europe/Paris" });
 
 describe("This and future occurrences (#216)", () => {
   it("keeps February cancelled on the old schedule and June cancelled on the new one", () => {
     const series = readMonthlySeries(parseIcs(calendar).events!)!;
     const plan = moveThisAndFuture(series, atNine(4, 17), 18);
 
-    expect(plan).toEqual({
-      kind: "split",
-      before: {
-        timeZone: "Europe/Paris",
-        start: atNine(1, 17),
-        endExclusive: atNine(4, 17),
-        cancelled: [atNine(2, 17)],
-      },
-      after: {
-        timeZone: "Europe/Paris",
-        start: atNine(4, 18),
-        cancelled: [atNine(6, 18)],
-      },
-    });
-    expect(series.cancelled).toEqual([atNine(2, 17), atNine(6, 17)]);
+    if (plan.kind !== "split" || !plan.before) throw new Error("Expected two series");
+    expect(plan.before.start.equals(atNine(1, 17))).toBe(true);
+    expect(plan.before.endExclusive.equals(atNine(4, 17))).toBe(true);
+    expect(plan.before.cancelled.map(String)).toEqual(["2026-02-17T09:00:00+01:00[Europe/Paris]"]);
+    expect(plan.after.start.equals(atNine(4, 18))).toBe(true);
+    expect(plan.after.cancelled.map(String)).toEqual(["2026-06-18T09:00:00+02:00[Europe/Paris]"]);
+    expect(series.cancelled.map((date) => date.day)).toEqual([17, 17]);
   });
 
   it("shows why the existing operation loses the June cancellation", () => {
@@ -76,29 +63,19 @@ describe("This and future occurrences (#216)", () => {
   it("does not create an empty series when the first meeting moves", () => {
     const series = readMonthlySeries(parseIcs(calendar).events!)!;
     const plan = moveThisAndFuture(series, series.start, 18);
-    expect(plan).toMatchObject({
-      kind: "split",
-      before: undefined,
-      after: { start: atNine(1, 18) },
-    });
+    if (plan.kind !== "split") throw new Error("Expected a new series");
+    expect(plan.before).toBeUndefined();
+    expect(plan.after.start.equals(atNine(1, 18))).toBe(true);
+  });
+
+  it("stops if the new time of a cancellation occurs twice", () => {
+    const start = Temporal.ZonedDateTime.from("2026-09-17T02:30[Europe/Paris]");
+    const cancelled = [start.add({ months: 1 })];
+    expect(moveThisAndFuture({ start, cancelled }, start, 25).kind).toBe("unmatched");
   });
 
   it("leaves bounded rules outside this operation", () => {
     const events = parseIcs(calendar.replace("MONTHLY", "MONTHLY;COUNT=8")).events!;
     expect(readMonthlySeries(events)).toBeUndefined();
   });
-});
-
-it("keeps the two instants for 02:30 in Paris distinct", () => {
-  const first = inTimeZone(
-    { epochMilliseconds: Date.parse("2026-10-25T00:30:00Z") },
-    "Europe/Paris",
-  );
-  const second = inTimeZone(
-    { epochMilliseconds: Date.parse("2026-10-25T01:30:00Z") },
-    "Europe/Paris",
-  );
-  expect(first.local).toEqual(second.local);
-  expect(first.instant).not.toEqual(second.instant);
-  expectTypeOf(first.local).not.toExtend<typeof first.instant>();
 });

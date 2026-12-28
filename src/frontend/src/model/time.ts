@@ -1,24 +1,17 @@
-/** A day on a calendar, independent of the display time zone. */
-export interface CalendarDate {
-  readonly year: number;
-  readonly month: number;
-  readonly day: number;
-}
+import { Temporal } from "@js-temporal/polyfill";
 
-/** A clock reading. Two instants can have the same reading when clocks go back. */
-export interface LocalDateTime {
-  readonly date: CalendarDate;
-  readonly hour: number;
-  readonly minute: number;
-  readonly second: number;
-}
-
-export interface Instant {
-  readonly epochMilliseconds: number;
-}
-
-export interface ZonedStart {
-  readonly instant: Instant;
-  readonly timeZone: string;
-  readonly local: LocalDateTime;
+/**
+ * Keep the local time when moving a meeting to another date.
+ * An unchanged date keeps its exact instant, including the second
+ * occurrence of a repeated hour. A new date must have a unique match.
+ */
+export function moveToDate(start: Temporal.ZonedDateTime, date: Temporal.PlainDate) {
+  if (date.equals(start.toPlainDate())) return start;
+  const local = date.toPlainDateTime(start.toPlainTime());
+  try {
+    return local.toZonedDateTime(start.timeZoneId, { disambiguation: "reject" });
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
+  }
 }
