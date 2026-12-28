@@ -109,7 +109,10 @@ describe("LeftPanel", () => {
 
     visibleCalendarUrls = new Set([own.url]);
     await renderPanel();
+    expect(modalProps?.calendarUrl).toBe(contact.url);
 
+    // A second tap returns to the open form.
+    await openNewEvent();
     expect(modalProps?.calendarUrl).toBe(contact.url);
   });
 });

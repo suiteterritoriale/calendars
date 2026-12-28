@@ -133,6 +133,7 @@ export const LeftPanel = () => {
   // The event form opens below the drawer, so close the drawer first.
   const handleNewEvent = () => {
     setIsLeftPanelOpen(false);
+    if (modal.isOpen) return;
     setNewEventCalendarUrl(defaultCalendarUrl);
     modal.open();
   };
