@@ -166,9 +166,8 @@ const offsetMs = (tzoffset: string): number => {
  * midnight UTC, as in the server expansion.
  */
 export const toOccurrenceInstant = (value: IcsDateObject): Date => {
-  const date = new Date(value.date);
-  if (value.type === "DATE" || !value.local) return date;
-  return new Date(date.getTime() - offsetMs(value.local.tzoffset));
+  if (value.type === "DATE" || !value.local) return new Date(value.date);
+  return new Date(new Date(value.local.date).getTime() - offsetMs(value.local.tzoffset));
 };
 
 /**
@@ -179,7 +178,7 @@ export const toOccurrenceInstant = (value: IcsDateObject): Date => {
 export const isRepeatedTime = (value: IcsDateObject): boolean => {
   if (value.type === "DATE" || !value.local) return false;
   const { timezone } = value.local;
-  const wall = new Date(value.date).getTime();
+  const wall = new Date(value.local.date).getTime();
   const instant = toOccurrenceInstant(value).getTime();
   // The offsets before and after a DST change give the two instants.
   return [-DAY_MS, DAY_MS].some((delta) => {

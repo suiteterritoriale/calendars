@@ -140,10 +140,14 @@ export const describeRepeatedHourSplit = (
       expect(values(body, "RECURRENCE-ID")).toEqual([]);
     };
 
-    const drag = async (hook: ReturnType<typeof render>["hook"], minutes: number) => {
+    const drag = async (
+      hook: ReturnType<typeof render>["hook"],
+      minutes: number,
+      option: "this" | "future" = "future",
+    ) => {
       const info = { event: inGrid(minutes), oldEvent: occurrence, revert: vi.fn() };
       await act(() => hook.current.handleEventDrop(info as unknown as EventCalendarEventDropInfo));
-      await act(() => hook.current.handlePendingRecurringConfirm("future"));
+      await act(() => hook.current.handlePendingRecurringConfirm(option));
       expect(info.revert).not.toHaveBeenCalled();
     };
 
@@ -195,6 +199,43 @@ export const describeRepeatedHourSplit = (
       expectOldSeriesEnds(oldSeries);
       expect(newSeries).toContain(`DTSTART;VALUE=DATE-TIME;TZID=${timezone}:${wall}`);
       expect(newSeries).toContain(`RECURRENCE-ID;VALUE=DATE-TIME;TZID=${timezone}:${wall}`);
+    });
+
+    it("deletes this occurrence only", async () => {
+      const { hook, putBodies } = render();
+
+      await act(() => hook.current.handleModalDelete(opened, CAL, "this"));
+
+      const [body] = putBodies();
+      expect(values(body, "RECURRENCE-ID")).toEqual([]);
+      expect(values(body, "EXDATE")).toEqual([at(-2), at(2), at(0)]);
+    });
+
+    it("edits this occurrence only", async () => {
+      const { hook, putBodies } = render();
+
+      await act(() =>
+        hook.current.handleModalSave({ ...opened, summary: "New title" }, CAL, "this"),
+      );
+
+      const [body] = putBodies();
+      expect(values(body, "RECURRENCE-ID")).toEqual([at(0)]);
+      expect(values(body, "DTSTART")).toEqual([at(-7), at(0)]);
+      expect(values(body, "DTEND")).toEqual([icsUtc(new Date(instant.getTime() + 15 * 60_000))]);
+      expect(values(body, "SUMMARY")).toEqual(["Meeting", "New title"]);
+    });
+
+    it("drags this occurrence only", async () => {
+      const { hook, putBodies } = render();
+
+      await drag(hook, -15, "this");
+
+      const [body] = putBodies();
+      expect(values(body, "RECURRENCE-ID")).toEqual([at(0)]);
+      expect(values(body, "DTSTART")).toEqual([
+        at(-7),
+        icsUtc(new Date(instant.getTime() - 15 * 60_000)),
+      ]);
     });
 
     it("ends the series on the day before after a delete", async () => {

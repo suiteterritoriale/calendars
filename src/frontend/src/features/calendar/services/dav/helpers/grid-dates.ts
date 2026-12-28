@@ -41,21 +41,26 @@ const instantsOf = (gridDate: Date, original: Date): Date[] => {
  * The grid keeps local times without their UTC offset. Thus, a time in the
  * hour that occurs twice at the end of daylight saving time has two
  * instants. The result is the pair with the duration nearest to the
- * original one, or to the duration on the grid after a resize.
+ * expected one: the original duration and the change on the grid.
  *
  * An event over the clock change can end at its local start time or before
- * it. After a drag out of that hour, its end comes from the duration.
+ * it. After a drag out of that hour, no pair is possible, and the end comes
+ * from the expected duration.
  */
 export const instantsFromGrid = (grid: EventInstants, original: EventInstants): EventInstants => {
-  const gridDuration = localTime(grid.end) - localTime(grid.start);
-  const resized = gridDuration !== localTime(original.end) - localTime(original.start);
-  const duration = resized ? gridDuration : original.end.getTime() - original.start.getTime();
+  const localDuration = ({ start, end }: EventInstants) => localTime(end) - localTime(start);
+  const elapsed = original.end.getTime() - original.start.getTime();
+  const expected = elapsed + localDuration(grid) - localDuration(original);
   const errorOf = ({ start, end }: EventInstants) =>
-    Math.abs(end.getTime() - start.getTime() - duration);
+    Math.abs(end.getTime() - start.getTime() - expected);
 
-  const nearest = instantsOf(grid.start, original.start)
+  const starts = instantsOf(grid.start, original.start);
+  const [first, ...others] = starts
     .flatMap((start) => instantsOf(grid.end, original.end).map((end) => ({ start, end })))
-    .reduce((best, pair) => (errorOf(pair) < errorOf(best) ? pair : best));
-  if (resized || nearest.end > nearest.start) return nearest;
-  return { start: nearest.start, end: new Date(nearest.start.getTime() + duration) };
+    .filter(({ start, end }) => end > start);
+  if (!first) {
+    const duration = expected > 0 ? expected : elapsed;
+    return { start: starts[0], end: new Date(starts[0].getTime() + duration) };
+  }
+  return others.reduce((best, pair) => (errorOf(pair) < errorOf(best) ? pair : best), first);
 };

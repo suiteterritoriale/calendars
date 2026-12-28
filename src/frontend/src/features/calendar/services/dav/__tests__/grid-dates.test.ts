@@ -83,6 +83,33 @@ describe("instantsFromGrid", () => {
     expect(instantsFromGrid(grid, original)).toEqual({ start: utc("06:30"), end: utc("06:55") });
   });
 
+  it("follows a resize of an event over the clock change", () => {
+    // 01:45 EDT to 01:15 EST. The end moves by 15 minutes.
+    const original = { start: utc("05:45"), end: utc("06:15") };
+
+    const grid = { start: onGrid(original.start), end: onGrid(original.end, 15) };
+
+    expect(instantsFromGrid(grid, original)).toEqual({ start: utc("05:45"), end: utc("06:30") });
+  });
+
+  it("gives an end after the start for each short resize", () => {
+    const failures: string[] = [];
+    for (let from = 0; from < 300; from += 15) {
+      for (const length of [15, 30, 60, 90, 120]) {
+        for (let change = 15 - length; change <= 120; change += 15) {
+          const start = new Date(utc("04:00").getTime() + from * MINUTE);
+          const original = { start, end: new Date(start.getTime() + length * MINUTE) };
+          const grid = { start: onGrid(start), end: onGrid(original.end, change) };
+          const result = instantsFromGrid(grid, original);
+          if (result.start.getTime() !== start.getTime() || result.end <= result.start) {
+            failures.push(`${start.toISOString()} +${length} resized by ${change}`);
+          }
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
   it("keeps the duration of each short event after each short drag", () => {
     const failures: string[] = [];
     for (let from = 0; from < 300; from += 15) {

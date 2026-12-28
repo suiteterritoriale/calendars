@@ -65,11 +65,18 @@ import {
   findRsvpBlocker,
   resolveRsvpEvent,
   seriesTargets,
-  toSeriesWallClock,
   withPartstat,
 } from "./helpers/rsvp";
-import { cutoffOf, wallClock, withSeriesChange, zoneOf } from "./helpers/series";
-import { fromWallClock, isKnownTimezone, toWallClock } from "./helpers/timezone";
+import {
+  cutoffOf,
+  isOccurrenceAt,
+  occurrenceDateOf,
+  wallClock,
+  withRealInstants,
+  withSeriesChange,
+  zoneOf,
+} from "./helpers/series";
+import { fromWallClock, isKnownTimezone } from "./helpers/timezone";
 import { buildFreeBusyRequestIcs } from "./helpers/freebusy-builder";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -488,7 +495,7 @@ export class CalDavService {
    * occurrence (e.g. UNTIL = DTSTART) and we try to EXDATE that one
    * remaining occurrence. SabreDAV rejects such ICS with a 500.
    */
-  private isLastOccurrence(sourceEvent: IcsEvent, exdateDate: Date): boolean {
+  private isLastOccurrence(sourceEvent: IcsEvent, occurrence: Date): boolean {
     const rule = sourceEvent.recurrenceRule;
     if (!rule) return false;
 
@@ -498,12 +505,9 @@ export class CalDavService {
     // COUNT=1 means only one occurrence — if we exclude it, zero remain
     if (rule.count === 1) return true;
 
-    const dtstart = sourceEvent.start.local?.date ?? sourceEvent.start.date;
-
     // If the exdate doesn't match DTSTART, there are other occurrences
-    const exdateMs = exdateDate.getTime();
-    const dtstartMs = dtstart.getTime();
-    if (exdateMs !== dtstartMs) return false;
+    if (!isOccurrenceAt(sourceEvent, sourceEvent.start, occurrence)) return false;
+    const dtstartMs = occurrence.getTime();
 
     // DTSTART matches the exdate — check if UNTIL allows a second occurrence
     if (rule.until) {
@@ -533,10 +537,11 @@ export class CalDavService {
    *
    * Uses ts-ics to parse and regenerate the ICS, ensuring correct
    * EXDATE formatting (DATE vs DATE-TIME, timezone handling).
+   * `occurrence` is an instant, or midnight UTC for an all-day series.
    */
   async addExdateToEvent(
     eventUrl: string,
-    exdateToAdd: Date,
+    occurrence: Date,
     etag?: string,
   ): Promise<CalDavResponse<{ etag?: string; shouldDeleteEntireEvent?: boolean }>> {
     return asResult(async () => {
@@ -566,33 +571,12 @@ export class CalDavService {
       // If this EXDATE would leave zero valid occurrences, signal the
       // caller to delete the entire event instead (SabreDAV rejects
       // RRULE + EXDATE combinations that produce zero occurrences).
-      if (this.isLastOccurrence(event, exdateToAdd)) {
+      if (this.isLastOccurrence(event, occurrence)) {
         return { shouldDeleteEntireEvent: true };
       }
 
-      // Build EXDATE entry matching DTSTART format (DATE vs DATE-TIME, timezone)
-      // exdateToAdd is already in "fake UTC" format (UTC components = local timezone
-      // time), since it comes from adapter.toIcsEvent() which creates fake UTC dates.
-      // Use it directly with the source event's timezone info.
-      const exdateFakeUtc = exdateToAdd;
-      let exdateLocal: { date: Date; timezone: string; tzoffset: string } | undefined;
-
-      if (event.start.local) {
-        exdateLocal = {
-          date: exdateFakeUtc,
-          timezone: event.start.local.timezone,
-          tzoffset: event.start.local.tzoffset,
-        };
-      }
-
-      const newExdate: IcsDateObject = {
-        date: exdateFakeUtc,
-        type: event.start.type,
-        local: exdateLocal,
-      };
-
       // Append to existing exception dates
-      event.exceptionDates = [...(event.exceptionDates ?? []), newExdate];
+      event.exceptionDates = [...(event.exceptionDates ?? []), occurrenceDateOf(event, occurrence)];
 
       // Regenerate ICS with the updated event
       this.validateTimezones(calendar);
@@ -623,10 +607,11 @@ export class CalDavService {
    * Removes the override VEVENT (identified by RECURRENCE-ID) from the ICS
    * and ensures the EXDATE for that occurrence exists on the source event,
    * so SabreDAV won't return the original occurrence either.
+   * `occurrence` is an instant, or midnight UTC for an all-day series.
    */
   async deleteOverrideInstance(
     eventUrl: string,
-    occurrenceDate: Date,
+    occurrence: Date,
     uid: string,
     etag?: string,
   ): Promise<CalDavResponse<{ etag?: string; shouldDeleteEntireEvent?: boolean }>> {
@@ -654,44 +639,21 @@ export class CalDavService {
 
       // If adding EXDATE would leave zero occurrences, signal caller to
       // delete the entire event instead (SabreDAV rejects empty series).
-      if (this.isLastOccurrence(sourceEvent, occurrenceDate)) {
+      if (this.isLastOccurrence(sourceEvent, occurrence)) {
         return { shouldDeleteEntireEvent: true };
       }
 
-      // occurrenceDate is in fake UTC format. Find and remove the override VEVENT
-      // by comparing against both real UTC and fake UTC (local.date) recurrenceId.
-      const occurrenceFakeUtc = occurrenceDate;
-      calendar.events = calendar.events?.filter((e) => {
-        if (e.uid !== uid || !e.recurrenceId) return true;
-        return !(
-          e.recurrenceId.value.date.getTime() === occurrenceFakeUtc.getTime() ||
-          e.recurrenceId.value.local?.date.getTime() === occurrenceFakeUtc.getTime()
-        );
-      });
-
-      // Ensure EXDATE exists on the source event for this occurrence
-      const exdateAlreadyExists = sourceEvent.exceptionDates?.some(
-        (exd) =>
-          exd.date.getTime() === occurrenceFakeUtc.getTime() ||
-          exd.local?.date.getTime() === occurrenceFakeUtc.getTime(),
+      calendar.events = calendar.events?.filter(
+        (e) =>
+          e.uid !== uid ||
+          !e.recurrenceId ||
+          !isOccurrenceAt(sourceEvent, e.recurrenceId.value, occurrence),
       );
 
-      if (!exdateAlreadyExists) {
-        let occurrenceLocal: { date: Date; timezone: string; tzoffset: string } | undefined;
-        if (sourceEvent.start.local) {
-          occurrenceLocal = {
-            date: occurrenceFakeUtc,
-            timezone: sourceEvent.start.local.timezone,
-            tzoffset: sourceEvent.start.local.tzoffset,
-          };
-        }
-
-        const newExdate: IcsDateObject = {
-          date: occurrenceFakeUtc,
-          type: sourceEvent.start.type,
-          local: occurrenceLocal,
-        };
-        sourceEvent.exceptionDates = [...(sourceEvent.exceptionDates ?? []), newExdate];
+      // Ensure EXDATE exists on the source event for this occurrence
+      const exdates = sourceEvent.exceptionDates ?? [];
+      if (!exdates.some((exd) => isOccurrenceAt(sourceEvent, exd, occurrence))) {
+        sourceEvent.exceptionDates = [...exdates, occurrenceDateOf(sourceEvent, occurrence)];
       }
       calendar.events = withMeetingHiddenAttendees(calendar.events ?? [], uid, hidden);
 
@@ -813,18 +775,18 @@ export class CalDavService {
    * reads a new EXDATE from an attendee as a decline of the occurrence.
    * The method keeps the EXDATEs that the master already has.
    *
-   * `occurrenceDate` identifies the original occurrence, also when the
-   * override moves it. The UTC fields of the date hold the wall-clock
-   * time in the timezone of the series ("fake UTC").
+   * `occurrence` is the instant of the original occurrence, also when the
+   * override moves it. It is midnight UTC for an all-day series.
    *
-   * Limitation: the method compares wall-clock times. In the hour that
-   * repeats when DST ends, two occurrences can have the same wall-clock
-   * time. The method cannot tell them apart, so they share one override.
+   * Limitation: with a TZID, the method compares wall-clock times. In the
+   * hour that repeats when DST ends, two occurrences can have the same
+   * wall-clock time. The method cannot tell them apart, so they share one
+   * override.
    */
   async createOverrideInstance(
     eventUrl: string,
     overrideEvent: IcsEvent,
-    occurrenceDate: Date,
+    occurrence: Date,
     etag?: string,
   ): Promise<CalDavResponse<{ etag?: string }>> {
     return asResult(async () => {
@@ -849,55 +811,34 @@ export class CalDavService {
         throw new Error("Source event not found in ICS data");
       }
 
-      const occurrenceFakeUtc = occurrenceDate;
-      let occurrenceLocal: { date: Date; timezone: string; tzoffset: string } | undefined;
-
-      if (sourceEvent.start.local) {
-        occurrenceLocal = {
-          date: occurrenceFakeUtc,
-          timezone: sourceEvent.start.local.timezone,
-          tzoffset: sourceEvent.start.local.tzoffset,
-        };
-      }
+      const override = sourceEvent.start.local
+        ? overrideEvent
+        : withRealInstants({ ...overrideEvent, recurrenceRule: undefined });
 
       // Find the existing override of this occurrence. Its RECURRENCE-ID can
-      // be in UTC or in another timezone. Thus compare it as wall-clock time
-      // in the timezone of the series, like occurrenceFakeUtc. A date, or a
-      // series without timezone, compares as is.
-      const timezone = occurrenceLocal?.timezone;
-      const toSeriesTime = (value: IcsDateObject): Date => {
-        if (!timezone || value.type === "DATE") return value.date;
-        if (value.local?.timezone === timezone) return value.local.date;
-        return toWallClock(value.date, timezone);
-      };
+      // be in UTC or in another timezone.
       const existingOverrideIdx =
         calendar.events?.findIndex(
           (e) =>
             e.uid === overrideEvent.uid &&
             e.recurrenceId &&
-            toSeriesTime(e.recurrenceId.value).getTime() === occurrenceFakeUtc.getTime(),
+            isOccurrenceAt(sourceEvent, e.recurrenceId.value, occurrence),
         ) ?? -1;
 
       if (existingOverrideIdx >= 0) {
         // Replace the existing override. Keep its RECURRENCE-ID.
         const existingOverride = calendar.events![existingOverrideIdx];
         calendar.events![existingOverrideIdx] = {
-          ...overrideEvent,
+          ...override,
           recurrenceRule: undefined,
           recurrenceId: existingOverride.recurrenceId,
           sequence: (existingOverride.sequence ?? 0) + 1,
         };
       } else {
         const overrideVevent: IcsEvent = {
-          ...overrideEvent,
+          ...override,
           recurrenceRule: undefined,
-          recurrenceId: {
-            value: {
-              date: occurrenceFakeUtc,
-              type: sourceEvent.start.type,
-              local: occurrenceLocal,
-            },
-          },
+          recurrenceId: { value: occurrenceDateOf(sourceEvent, occurrence) },
           sequence: (overrideEvent.sequence ?? 0) + 1,
         };
 
@@ -1072,7 +1013,9 @@ export class CalDavService {
         }) ?? -1;
       if (existingIndex >= 0 && icsCalendar.events) {
         const oldEvent = icsCalendar.events[existingIndex];
-        const updatedEvent = { ...params.event };
+        const updatedEvent = {
+          ...(oldEvent.start.local ? params.event : withRealInstants(params.event)),
+        };
         updatedEvent.sequence = (updatedEvent.sequence ?? 0) + 1;
 
         // On a reschedule (time/RRULE change), clear every attendee's
@@ -1608,11 +1551,10 @@ export class CalDavService {
       }
       const reply = buildOccurrenceReply(resolved, occurrence, attendeeEmail, partstat);
       if (!reply) throw new Error("Occurrence not found");
-      const seriesTime = toSeriesWallClock(master, occurrence);
       const written = await this.createOverrideInstance(
         eventUrl,
         withHiddenAttendees(reply, meetingHidesAttendees(data.events, uid)),
-        seriesTime,
+        occurrence,
         etag,
       );
       if (!written.success) throw davFailure(written, "Failed to write the response");

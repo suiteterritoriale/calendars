@@ -29,66 +29,90 @@ afterAll(() => {
 
 const CAL = "http://srv/cal/A/";
 
+const at = (time: string) => new Date(`2026-11-01T${time}:00`);
+
+const render = (start: string, end: string) => {
+  const ics = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//test//EN",
+    "BEGIN:VEVENT",
+    "UID:evt",
+    "DTSTAMP:20261001T000000Z",
+    `DTSTART:20261101T${start}Z`,
+    `DTEND:20261101T${end}Z`,
+    "SUMMARY:Meeting",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+  const adapter = new EventCalendarAdapter();
+  const input = adapter.icsEventToEventCalendarEvent(
+    parseIcs(ics).events![0],
+    CAL,
+    `${CAL}evt.ics`,
+  );
+  const updateEvent = vi.fn(async (_params: { event: ReturnType<typeof adapter.toIcsEvent> }) => ({
+    success: true,
+    data: { etag: '"2"' },
+  }));
+  const grid = { updateEvent: vi.fn(), refetchEvents: vi.fn() };
+  const hook = renderHook(() =>
+    useSchedulerHandlers({
+      adapter,
+      caldavService: { updateEvent } as unknown as CalDavService,
+      calendarRef: { current: grid as never },
+      calendarUrl: CAL,
+      modalState: { isOpen: false, mode: "create", event: null, calendarUrl: CAL },
+      setModalState: vi.fn(),
+    }),
+  );
+  const change = async (
+    kind: "handleEventDrop" | "handleEventResize",
+    from: object,
+    dates: { start: Date; end: Date },
+  ) => {
+    const info = { event: { ...from, ...dates }, oldEvent: from, revert: vi.fn() };
+    await act(() =>
+      hook.current[kind](
+        info as unknown as EventCalendarEventDropInfo & EventCalendarEventResizeInfo,
+      ),
+    );
+    return grid.updateEvent.mock.lastCall![0] as EventCalendarEvent;
+  };
+  const savedInstants = () => {
+    const event = updateEvent.mock.lastCall![0].event;
+    return [event.start, event.end!].map((value) => toOccurrenceInstant(value).toISOString());
+  };
+  return { adapter, input, change, savedInstants };
+};
+
 describe("useSchedulerHandlers, two changes on the grid", () => {
   it("does not restore the old end after a resize and a drag", async () => {
     // 00:00 EDT to 01:00 EST in New York.
-    const ics = [
-      "BEGIN:VCALENDAR",
-      "VERSION:2.0",
-      "PRODID:-//test//EN",
-      "BEGIN:VEVENT",
-      "UID:evt",
-      "DTSTAMP:20261001T000000Z",
-      "DTSTART:20261101T040000Z",
-      "DTEND:20261101T060000Z",
-      "SUMMARY:Meeting",
-      "END:VEVENT",
-      "END:VCALENDAR",
-      "",
-    ].join("\r\n");
-    const adapter = new EventCalendarAdapter();
-    const input = adapter.icsEventToEventCalendarEvent(
-      parseIcs(ics).events![0],
-      CAL,
-      `${CAL}evt.ics`,
-    );
-    const updateEvent = vi.fn(
-      async (_params: { event: ReturnType<typeof adapter.toIcsEvent> }) => ({
-        success: true,
-        data: { etag: '"2"' },
-      }),
-    );
-    const grid = { updateEvent: vi.fn(), refetchEvents: vi.fn() };
-    const hook = renderHook(() =>
-      useSchedulerHandlers({
-        adapter,
-        caldavService: { updateEvent } as unknown as CalDavService,
-        calendarRef: { current: grid as never },
-        calendarUrl: CAL,
-        modalState: { isOpen: false, mode: "create", event: null, calendarUrl: CAL },
-        setModalState: vi.fn(),
-      }),
-    );
-    const at = (time: string) => new Date(`2026-11-01T${time}:00`);
-    const resized = { ...input, start: at("00:00"), end: at("00:30") };
+    const { input, change, savedInstants } = render("040000", "060000");
 
-    await act(() =>
-      hook.current.handleEventResize({
-        event: resized,
-        revert: vi.fn(),
-      } as unknown as EventCalendarEventResizeInfo),
-    );
-    const saved = grid.updateEvent.mock.calls[0][0] as EventCalendarEvent;
-    await act(() =>
-      hook.current.handleEventDrop({
-        event: { ...saved, start: at("00:30"), end: at("01:00") },
-        oldEvent: saved,
-        revert: vi.fn(),
-      } as unknown as EventCalendarEventDropInfo),
-    );
+    const saved = await change("handleEventResize", input, {
+      start: at("00:00"),
+      end: at("00:30"),
+    });
+    await change("handleEventDrop", saved, { start: at("00:30"), end: at("01:00") });
 
-    const { start, end } = updateEvent.mock.calls[1][0].event;
-    expect(toOccurrenceInstant(start)).toEqual(new Date("2026-11-01T04:30:00Z"));
-    expect(toOccurrenceInstant(end!)).toEqual(new Date("2026-11-01T05:00:00Z"));
+    expect(savedInstants()).toEqual(["2026-11-01T04:30:00.000Z", "2026-11-01T05:00:00.000Z"]);
+  });
+
+  it("keeps the duration when the event opens after a drag from the clock change", async () => {
+    // 01:30 EDT to 01:30 EST in New York: one hour.
+    const { adapter, input, change, savedInstants } = render("053000", "063000");
+    const instants = ["2026-11-01T08:30:00.000Z", "2026-11-01T09:30:00.000Z"];
+
+    const saved = await change("handleEventDrop", input, { start: at("03:30"), end: at("03:30") });
+
+    expect(savedInstants()).toEqual(instants);
+    expect(saved.end).toEqual(at("04:30"));
+    const opened = adapter.toIcsEvent(saved, { defaultTimezone: "America/New_York" });
+    expect([opened.start, opened.end!].map((v) => toOccurrenceInstant(v).toISOString())).toEqual(
+      instants,
+    );
   });
 });

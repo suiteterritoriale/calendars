@@ -125,6 +125,21 @@ export const cutoffOf = (master: IcsEvent, instant: Date): Date => {
   return zone ? toWallClock(instant, zone) : instant;
 };
 
+/** Tell if a date of the series, such as a RECURRENCE-ID, is the occurrence at `instant`. */
+export const isOccurrenceAt = (master: IcsEvent, value: IcsDateObject, instant: Date): boolean =>
+  wallClock(value, zoneOf(master)).getTime() === cutoffOf(master, instant).getTime();
+
+/**
+ * Give the date of the occurrence at `instant` in the format of the series,
+ * for a RECURRENCE-ID or an EXDATE. In a timezone that Intl does not know,
+ * the date is in UTC.
+ */
+export const occurrenceDateOf = (master: IcsEvent, instant: Date): IcsDateObject => {
+  const date = cutoffOf(master, instant);
+  const { type, local } = master.start;
+  return { type, date, local: local && zoneOf(master) ? { ...local, date } : undefined };
+};
+
 /**
  * Give the duration of an event. A DTEND gives a wall-clock duration, so
  * a date over a DST change compares well. No DTEND and no DURATION gives
@@ -202,6 +217,17 @@ const inUtc = (event: IcsEvent): IcsEvent => {
   } as IcsEvent;
 };
 
+/** Tell if the start or the end of an event occurs twice in its timezone. */
+const isInRepeatedHour = ({ start, end }: IcsEvent): boolean =>
+  isRepeatedTime(start) || (!!end && isRepeatedTime(end));
+
+/**
+ * Prepare a single date of a UTC event for its ICS. In the hour that
+ * occurs twice, it stays in UTC, as a TZID date would lose the instant.
+ */
+export const withRealInstants = (event: IcsEvent): IcsEvent =>
+  !event.recurrenceRule && isInRepeatedHour(event) ? inUtc(event) : event;
+
 /**
  * Build the new series of a "this and future" edit.
  *
@@ -235,9 +261,7 @@ export const splitSeries = (
 ): SplitSeries => {
   const zone = zoneOf(oldMaster);
   const allDay = oldMaster.start.type === "DATE";
-  const inRepeatedHour =
-    isRepeatedTime(newMaster.start) || (!!newMaster.end && isRepeatedTime(newMaster.end));
-  if (!zone && !allDay && inRepeatedHour) {
+  if (!zone && !allDay && isInRepeatedHour(newMaster)) {
     const utcMaster = inUtc(newMaster);
     // The edit can move the UTC day but not the local day. Then the rule
     // does not match in UTC.

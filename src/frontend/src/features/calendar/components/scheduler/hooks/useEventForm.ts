@@ -41,7 +41,11 @@ const withOffsetOf = (
 ): LocalTime => {
   const reference = references.find((local) => {
     if (local?.timezone !== BROWSER_TIMEZONE) return false;
-    const instant = toOccurrenceInstant({ type: "DATE-TIME", date: wall, local });
+    const instant = toOccurrenceInstant({
+      type: "DATE-TIME",
+      date: wall,
+      local: { ...local, date: wall },
+    });
     return toWallClock(instant, BROWSER_TIMEZONE).getTime() === wall.getTime();
   });
   return {

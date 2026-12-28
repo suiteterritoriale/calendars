@@ -112,11 +112,17 @@ interface CalendarApi {
   refetchEvents: () => void;
 }
 
-/** Give the real start and end of a timed event, for its next change on the grid. */
-const instantsOfEvent = ({ start, end }: IcsEvent): CalDavExtendedProps["instants"] =>
-  start.type === "DATE" || !end
-    ? undefined
-    : { start: toOccurrenceInstant(start), end: toOccurrenceInstant(end) };
+/**
+ * Give the grid event after a save. Its dates are the saved ones, which can
+ * differ from the grid near a DST change. The next change starts from them.
+ */
+const savedGridEvent = (event: ECEvent, { start, end }: IcsEvent, etag: string): ECEvent => {
+  const instants: CalDavExtendedProps["instants"] =
+    start.type === "DATE" || !end
+      ? undefined
+      : { start: toOccurrenceInstant(start), end: toOccurrenceInstant(end) };
+  return { ...event, ...instants, extendedProps: { ...event.extendedProps, etag, instants } };
+};
 
 /** The original time of an occurrence. */
 interface Occurrence {
@@ -195,15 +201,7 @@ export const useSchedulerHandlers = ({
         }
 
         if (result.data?.etag && calendarRef.current) {
-          const updatedEvent = {
-            ...info.event,
-            extendedProps: {
-              ...extProps,
-              etag: result.data.etag,
-              instants: instantsOfEvent(icsEvent),
-            },
-          };
-          calendarRef.current.updateEvent(updatedEvent as ECEvent);
+          calendarRef.current.updateEvent(savedGridEvent(info.event, icsEvent, result.data.etag));
         }
       } catch (error) {
         console.error("Error updating event:", error);
@@ -252,15 +250,7 @@ export const useSchedulerHandlers = ({
         }
 
         if (result.data?.etag && calendarRef.current) {
-          const updatedEvent = {
-            ...info.event,
-            extendedProps: {
-              ...extProps,
-              etag: result.data.etag,
-              instants: instantsOfEvent(icsEvent),
-            },
-          };
-          calendarRef.current.updateEvent(updatedEvent as ECEvent);
+          calendarRef.current.updateEvent(savedGridEvent(info.event, icsEvent, result.data.etag));
         }
       } catch (error) {
         console.error("Error resizing event:", error);
@@ -410,12 +400,12 @@ export const useSchedulerHandlers = ({
 
       if (option === "this") {
         // Create an override instance for this occurrence only
-        const { date: occurrenceDate } = getOccurrence();
+        const { instant } = getOccurrence();
 
         const result = await caldavService.createOverrideInstance(
           modalState.eventUrl,
           event,
-          occurrenceDate,
+          instant,
           modalState.etag,
         );
 
@@ -626,14 +616,7 @@ export const useSchedulerHandlers = ({
         // Get the occurrence date
         // Prefer recurrenceId if available (it identifies this specific occurrence)
         // Otherwise fall back to start date
-        let occurrenceDate: Date;
-        if (event.recurrenceId?.value?.date) {
-          occurrenceDate = event.recurrenceId.value.date;
-        } else if (event.start.date instanceof Date) {
-          occurrenceDate = event.start.date;
-        } else {
-          occurrenceDate = new Date(event.start.date);
-        }
+        const instant = toOccurrenceInstant(event.recurrenceId?.value ?? event.start);
 
         if (option === "this") {
           // Delete only this occurrence
@@ -649,7 +632,7 @@ export const useSchedulerHandlers = ({
               (etag) =>
                 caldavService.deleteOverrideInstance(
                   modalState.eventUrl!,
-                  occurrenceDate,
+                  instant,
                   event.uid,
                   etag,
                 ),
@@ -665,7 +648,7 @@ export const useSchedulerHandlers = ({
               caldavService,
               modalState.eventUrl,
               modalState.etag,
-              (etag) => caldavService.addExdateToEvent(modalState.eventUrl!, occurrenceDate, etag),
+              (etag) => caldavService.addExdateToEvent(modalState.eventUrl!, instant, etag),
             );
 
             if (!addExdateResult.success) {
@@ -697,8 +680,6 @@ export const useSchedulerHandlers = ({
           const sourceEvents =
             fetchResult.success && fetchResult.data ? (fetchResult.data.data.events ?? []) : [];
           const sourceEvent = sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
-
-          const instant = toOccurrenceInstant(event.recurrenceId?.value ?? event.start);
 
           // If deleting from first occurrence, delete entire series
           const isFirst =
@@ -903,7 +884,7 @@ export const useSchedulerHandlers = ({
 
       try {
         if (option === "this") {
-          // Get occurrence date from BEFORE the drag/resize (in fake UTC)
+          // Get occurrence date from BEFORE the drag/resize
           const occurrence = getOccurrenceFromInfo(info, extProps);
           if (!occurrence) {
             info.revert();
@@ -918,7 +899,7 @@ export const useSchedulerHandlers = ({
           const result = await caldavService.createOverrideInstance(
             eventUrl,
             newIcsEvent,
-            occurrence.date,
+            occurrence.instant,
             extProps.etag,
           );
 
