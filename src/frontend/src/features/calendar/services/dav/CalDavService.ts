@@ -519,7 +519,10 @@ export class CalDavService {
       end: new Date(end.getTime() + DAY_MS),
     });
     if (!dates.success || !dates.data) throw davFailure(dates, "Failed to expand event");
-    return dates.data.every((date) => date.getTime() === occurrence.getTime());
+    // An empty answer proves nothing.
+    return (
+      dates.data.length > 0 && dates.data.every((date) => date.getTime() === occurrence.getTime())
+    );
   }
 
   /**

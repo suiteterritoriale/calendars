@@ -118,6 +118,12 @@ describe("CalDavService, last occurrence of a series", () => {
     expect(deletes).toBe(true);
   });
 
+  it("keeps the event when the server gives no date at all", async () => {
+    const { deletes } = await deleteOne(twoDays, MONDAY, []);
+
+    expect(deletes).toBe(false);
+  });
+
   it("keeps a monthly series that ends after a short month", async () => {
     const monthly = seriesIcs(":20270201T090000Z", "FREQ=MONTHLY;UNTIL=20270302T235959Z");
     const dates = ["2027-02-01T09:00:00Z", "2027-03-01T09:00:00Z"];
