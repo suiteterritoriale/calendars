@@ -149,6 +149,18 @@ def test_resume_skips_a_run_of_the_past(
         assert job.next_run_time > now
 
 
+def test_lease_ends_at_its_ttl() -> None:
+    """The lease ends exactly ``ttl`` seconds after its start."""
+    lease = scheduler._Lease(ttl=10)
+    lease.start(since=100)
+
+    with mock.patch("calendars.scheduler.time") as clock:
+        clock.monotonic.return_value = 109.99
+        assert lease.held
+        clock.monotonic.return_value = 110
+        assert not lease.held
+
+
 def test_no_task_is_sent_after_the_lease_expires() -> None:
     """A stalled renewal does not let the scheduler send after the lease.
 
