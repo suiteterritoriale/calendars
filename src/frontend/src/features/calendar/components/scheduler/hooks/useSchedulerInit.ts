@@ -19,6 +19,7 @@ import {
 import { addErrorToast } from "@/features/ui/components/toaster/Toaster";
 import { useCalendarLocale } from "../../../hooks/useCalendarLocale";
 import { createEventContent, type EventContentInfo } from "../utils/eventContent";
+import { getInitialScrollTime } from "../utils/initialScrollTime";
 
 import type {
   EventCalendarAdapter,
@@ -60,12 +61,6 @@ interface UseSchedulerInitProps {
   onEventsLoaded?: () => void;
 }
 
-// Helper to get current time as HH:MM string
-const getCurrentTimeString = (): string => {
-  const now = new Date();
-  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-};
-
 export const useSchedulerInit = ({
   containerRef,
   calendarRef,
@@ -91,8 +86,8 @@ export const useSchedulerInit = ({
   const userEmailRef = useRef(user?.email);
   userEmailRef.current = user?.email;
 
-  // Capture initial scroll time only once on first render
-  const initialScrollTimeRef = useRef<string>(getCurrentTimeString());
+  // Set once, so that a new calendar instance keeps the same scroll time.
+  const initialScrollTimeRef = useRef<string | null>(null);
 
   // Store event handlers in refs for stable references (advanced-event-handler-refs pattern)
   // This prevents calendar recreation when handlers change (e.g., when modalState changes)
@@ -125,6 +120,11 @@ export const useSchedulerInit = ({
     // The fetch runs on every navigation; the fixed id keeps a single toast.
     const notifyFetchEventsError = () =>
       addErrorToast(t("calendar.error.fetchEvents"), { toastId: "fetch-events-error" });
+
+    initialScrollTimeRef.current ??= getInitialScrollTime(
+      new Date(),
+      containerRef.current.clientHeight,
+    );
 
     const ec = createCalendar(containerRef.current, [TimeGrid, DayGrid, List, Interaction], {
       // View configuration
