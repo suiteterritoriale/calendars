@@ -185,16 +185,41 @@ describe("CalDavService, last occurrence of a series", () => {
   });
 
   it.each(["FREQ=MONTHLY;UNTIL=20260303T100000Z", "FREQ=DAILY;COUNT=1"])(
-    "keeps a series that has an RDATE (%s)",
+    "writes nothing for the last date of a rule with an RDATE (%s)",
     async (rule) => {
+      const last = new Date("2026-01-31T09:00:00Z");
       const ics = seriesIcs(":20260131T090000Z", rule);
-      const withRdate = ics.replace("SUMMARY", "RDATE:20260401T090000Z\r\nSUMMARY");
-      const last = "2026-01-31T09:00:00Z";
+      stored = ics.replace("SUMMARY", "RDATE:20260401T090000Z\r\nSUMMARY");
 
-      expect((await deleteOne(withRdate, last, [last])).deletes).toBe(false);
-      expect((await deleteOne(ics, last, [last])).deletes).toBe(true);
+      const result = await new CalDavService().addExdateToEvent(EVENT_URL, last);
+
+      expect(result.success).toBe(false);
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+      expect((await deleteOne(ics, last.toISOString(), [last.toISOString()])).deletes).toBe(true);
     },
   );
+
+  it.each(["UNTIL=20261214T045959Z", "COUNT=2"])(
+    "deletes the event when the first date is already deleted (%s)",
+    async (end) => {
+      const rest = seriesIcs(
+        ";TZID=America/New_York:20261207T003000",
+        `FREQ=WEEKLY;BYDAY=MO,WE;${end}`,
+      ).replace("SUMMARY", "EXDATE;TZID=America/New_York:20261207T003000\r\nSUMMARY");
+
+      const { deletes, expand } = await deleteOne(rest, WEDNESDAY, [WEDNESDAY]);
+
+      expect(deletes).toBe(true);
+      expect(expand.mock.lastCall![2].start.getTime()).toBeLessThan(Date.parse(MONDAY));
+    },
+  );
+
+  it("does not ask the server while the first date remains", async () => {
+    const { deletes, expand } = await deleteOne(twoDays, WEDNESDAY, []);
+
+    expect(deletes).toBe(false);
+    expect(expand).not.toHaveBeenCalled();
+  });
 
   it("does not expand a long series", async () => {
     const long = seriesIcs(":20261207T053000Z", "FREQ=DAILY;UNTIL=20281207T053000Z");
