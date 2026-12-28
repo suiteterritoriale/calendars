@@ -22,38 +22,29 @@ When creating an issue, please provide the following details:
 
 All commit messages must adhere to the following format:
 
-`<gitmoji>(type) title description`
+`<gitmoji>(area) title description`
 
 *   <**gitmoji**>: Use a gitmoji to represent the purpose of the commit. For example, ✨ for adding a new feature or 🔥 for removing something, see the list [here](https://gitmoji.dev/).
-*   **(type)**: Describe the type of change. Common types include `backend`, `frontend`, `CI`, `docker` etc...
+*   **(area)**: The part of the project that changes: `front`, `back`, `caldav`, `docs` or `global`.
 *   **title**: A short, descriptive title for the change (*)
 *   **blank line after the commit title
 *   **description**: Include additional details on why you made the changes (**).
     
-(*) ⚠️ **Make sure you add no space between the emoji and the (type) but add a space after the closing parenthesis of the type and use no caps!**
+(*) ⚠️ **Make sure you add no space between the emoji and the (area) but add a space after the closing parenthesis of the area and use no caps!**
 
 (**) ⚠️ **Commit description message is mandatory and shouldn't be too long**
 
 ### Example Commit Message
 
 ```
-✨(frontend) add user authentication logic 
+✨(front) add user authentication logic
 
 Implemented login and signup features, and integrated OAuth2 for social login.
 ```
 
-## Changelog Update
+## Changelog
 
-Please add a line to the changelog describing your development. The changelog entry should include a brief summary of the changes, this helps in tracking changes effectively and keeping everyone informed. We usually include the title of the pull request, followed by the pull request ID to finish the log entry. The changelog line should be less than 80 characters in total.
-
-### Example Changelog Message
-```
-## [Unreleased]
-
-## Added
-
-- ✨(frontend) add AI to the project #321
-```
+Do not edit `CHANGELOG.md` in a pull request. The maintainers update it when they prepare a release.
 
 ## Pull Requests
 
@@ -65,7 +56,6 @@ It is nice to add information about the purpose of the pull request to help revi
 - check your commits (see warnings above)
 - check the linting: `make lint`
 - check the tests: `make test`
-- add a changelog entry
 
 Once all the required tests have passed, you can request a review from the project maintainers.
 

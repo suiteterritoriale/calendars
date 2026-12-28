@@ -188,6 +188,13 @@ analyze-front: ## analyze frontend bundle sizes (per-chunk + per-package breakdo
 
 # -- Tests
 
+# Accept the arguments of the test rules, such as file paths, as goals that do
+# nothing. Otherwise make fails after the tests.
+ifneq (,$(filter test-back test-back-parallel test-front test-e2e,$(firstword $(MAKECMDGOALS))))
+%:
+	@:
+endif
+
 test: ## run all tests
 test: \
 	test-back-parallel \
