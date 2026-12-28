@@ -58,11 +58,14 @@ describe("showCurrentTime", () => {
     expect(isMarkerVisible()).toBe(true);
   });
 
-  it("does not override a manual scroll", () => {
+  it.each([
+    ["to another time", 100],
+    ["back to the opening time", OPENING_TOP],
+  ])("does not override a manual scroll %s", (_, top) => {
     const { container, grid } = buildGrid(22.3, 724, 62);
     const lastScrollTop = showCurrentTime(container, null);
-    grid.scrollTop = 100;
+    grid.scrollTop = top;
     showCurrentTime(container, lastScrollTop);
-    expect(grid.scrollTop).toBe(100);
+    expect(grid.scrollTop).toBe(top);
   });
 });

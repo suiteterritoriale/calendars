@@ -197,7 +197,8 @@ export const useSchedulerInit = ({
       // Sync current date with MiniCalendar when navigating
       datesSet: (info: { start: Date; end: Date }) => {
         handlersRef.current.setCurrentDate(info);
-        // Wait for the library to draw the view and scroll to scrollTime.
+        // The library draws the new dates, then scrolls to scrollTime.
+        lastScrollTopRef.current = null;
         requestAnimationFrame(revealCurrentTime);
       },
       // All-day events make the header taller and can hide the current time.

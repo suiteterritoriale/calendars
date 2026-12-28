@@ -7,8 +7,8 @@ const OPENING_SCROLL_TOP = 13.5 * SLOT_HEIGHT;
 /**
  * Center the current time in the time grid when it is out of view.
  *
- * It does nothing after a manual scroll, that is when the grid is neither at
- * the opening time nor at `lastScrollTop`, the last position set here.
+ * It does nothing after a manual scroll, that is when the grid is not at
+ * `lastScrollTop`, the last position set here, or at the opening time if null.
  * Returns the position to pass as `lastScrollTop` to the next call.
  */
 export const showCurrentTime = (
@@ -21,10 +21,8 @@ export const showCurrentTime = (
   if (!grid || !marker || !header) return lastScrollTop;
 
   const maxScrollTop = grid.scrollHeight - grid.clientHeight;
-  const isAt = (top: number) => Math.abs(grid.scrollTop - Math.min(top, maxScrollTop)) <= 1;
-  if (!isAt(OPENING_SCROLL_TOP) && (lastScrollTop === null || !isAt(lastScrollTop))) {
-    return lastScrollTop;
-  }
+  const expectedScrollTop = Math.min(lastScrollTop ?? OPENING_SCROLL_TOP, maxScrollTop);
+  if (Math.abs(grid.scrollTop - expectedScrollTop) > 1) return lastScrollTop;
 
   // The header is sticky and covers the top of the grid.
   const viewTop = grid.getBoundingClientRect().top + header.offsetHeight;
