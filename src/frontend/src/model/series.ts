@@ -1,4 +1,3 @@
-import type { Temporal } from "@js-temporal/polyfill";
 import { moveToDate } from "./time";
 
 /** One meeting each month at the same local time, with no end date. */

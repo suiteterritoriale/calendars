@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["dom", "dom.iterable", "es2022"],
+    "lib": ["dom", "dom.iterable", "es2022", "esnext.temporal"],
     "types": ["vite/client", "vitest/globals", "node"],
     "allowJs": true,
     "skipLibCheck": true,
