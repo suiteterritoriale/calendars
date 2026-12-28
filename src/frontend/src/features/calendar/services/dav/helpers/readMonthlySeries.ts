@@ -1,5 +1,5 @@
 import type { IcsEvent } from "ts-ics";
-import type { MonthlySeries } from "../../../model/monthlySeries";
+import type { MonthlySeries } from "@/model/series";
 import { inTimeZone, isKnownTimezone } from "./timezone";
 
 /** Read the schedule of a single monthly event with EXDATEs and no overrides. */

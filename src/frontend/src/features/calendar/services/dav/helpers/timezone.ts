@@ -1,4 +1,4 @@
-import type { Instant, ZonedStart } from "../../../model/time";
+import type { Instant, ZonedStart } from "@/model/time";
 
 /** The date and time of an instant in an IANA timezone. */
 export type DateComponents = {

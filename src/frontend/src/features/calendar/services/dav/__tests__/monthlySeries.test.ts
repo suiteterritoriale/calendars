@@ -1,5 +1,5 @@
 import { expectTypeOf } from "vitest";
-import { moveThisAndFuture } from "../../../model/monthlySeries";
+import { moveThisAndFuture } from "@/model/series";
 import { inTimeZone } from "../helpers/timezone";
 import { parseIcs } from "../helpers/ics";
 import { readMonthlySeries } from "../helpers/readMonthlySeries";
