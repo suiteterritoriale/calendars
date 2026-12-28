@@ -7,6 +7,21 @@ export interface MonthlySeries {
   readonly cancelled: readonly Temporal.ZonedDateTime[];
 }
 
+interface EarlierMeetings {
+  readonly start: Temporal.ZonedDateTime;
+  readonly endExclusive: Temporal.ZonedDateTime;
+  readonly cancelled: readonly Temporal.ZonedDateTime[];
+}
+
+export type MoveThisAndFutureResult =
+  | { readonly kind: "unmatched" }
+  | {
+      readonly kind: "split";
+      /** No earlier meetings remain when the first meeting moves. */
+      readonly before: EarlierMeetings | undefined;
+      readonly after: MonthlySeries;
+    };
+
 /** Identify a meeting by its scheduled start in the time zone of the series. */
 function matches(start: Temporal.ZonedDateTime, value: Temporal.ZonedDateTime) {
   return (
@@ -21,32 +36,32 @@ export function moveThisAndFuture(
   series: MonthlySeries,
   selected: Temporal.ZonedDateTime,
   newDay: number,
-) {
+): MoveThisAndFutureResult {
   const { start, cancelled } = series;
   // Only days 1 to 28 exist in every month. A change to the 31st can
   // leave a cancellation without a meeting in the new schedule.
   if (!Number.isInteger(newDay) || newDay < 1 || newDay > 28 || start.day > 28) {
-    return { kind: "unmatched" } as const;
+    return { kind: "unmatched" };
   }
-  if (!matches(start, selected)) return { kind: "unmatched" } as const;
+  if (!matches(start, selected)) return { kind: "unmatched" };
 
   const move = (value: Temporal.ZonedDateTime) =>
     moveToDate(value, value.toPlainDate().with({ day: newDay }));
   const newStart = move(selected);
-  if (!newStart) return { kind: "unmatched" } as const;
+  if (!newStart) return { kind: "unmatched" };
 
   const earlier: Temporal.ZonedDateTime[] = [];
   const later: Temporal.ZonedDateTime[] = [];
   for (const date of cancelled) {
     if (!matches(start, date) || date.toPlainDate().equals(selected.toPlainDate())) {
-      return { kind: "unmatched" } as const;
+      return { kind: "unmatched" };
     }
     if (date.epochNanoseconds < selected.epochNanoseconds) {
       earlier.push(date);
       continue;
     }
     const moved = move(date);
-    if (!moved) return { kind: "unmatched" } as const;
+    if (!moved) return { kind: "unmatched" };
     later.push(moved);
   }
 
@@ -56,5 +71,5 @@ export function moveThisAndFuture(
       ? undefined
       : { start, endExclusive: selected, cancelled: earlier },
     after: { start: newStart, cancelled: later },
-  } as const;
+  };
 }
