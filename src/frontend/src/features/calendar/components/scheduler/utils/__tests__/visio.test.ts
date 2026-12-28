@@ -1,4 +1,4 @@
-import { normalizeVisioUrl } from "../normalizeVisioUrl";
+import { generateVisioRoomId, normalizeVisioUrl } from "../visio";
 
 describe("normalizeVisioUrl", () => {
   it("keeps an https link", () => {
@@ -61,5 +61,22 @@ describe("normalizeVisioUrl", () => {
     ["https://user:pass@meet.example.org/room"],
   ])("rejects %j", (input) => {
     expect(normalizeVisioUrl(input)).toBeNull();
+  });
+});
+
+describe("generateVisioRoomId", () => {
+  it("returns a string matching the xxx-xxxx-xxx format", () => {
+    const id = generateVisioRoomId();
+    expect(id).toMatch(/^[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
+  });
+
+  it("generates different IDs on subsequent calls", () => {
+    const ids = new Set(Array.from({ length: 20 }, () => generateVisioRoomId()));
+    expect(ids.size).toBeGreaterThan(1);
+  });
+
+  it("has exactly 12 characters (3 + 1 + 4 + 1 + 3)", () => {
+    const id = generateVisioRoomId();
+    expect(id.length).toBe(12);
   });
 });

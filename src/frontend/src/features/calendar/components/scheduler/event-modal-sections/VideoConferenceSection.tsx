@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@gouvfr-lasuite/ui-components";
 import { SectionRow } from "./SectionRow";
-import { generateVisioRoomId } from "./generateVisioRoomId";
+import { generateVisioRoomId } from "../utils/visio";
 import { CustomVisioLinkInput } from "./CustomVisioLinkInput";
 import { VisioLinkDisplay } from "./VisioLinkDisplay";
 import { sanitizeIcsUrl } from "../../../services/dav/EventCalendarAdapter";

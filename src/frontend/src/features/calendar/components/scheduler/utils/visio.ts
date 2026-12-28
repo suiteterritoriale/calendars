@@ -1,4 +1,4 @@
-import { extractUrl } from "../utils/eventDisplayRules";
+import { extractUrl } from "./eventDisplayRules";
 
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const TRAILING_PUNCTUATION_RE = /[.,;:!?)\]>"']+$/;
@@ -35,3 +35,11 @@ export const normalizeVisioUrl = (raw: string): string | null => {
   if (parsed.username || parsed.password) return null;
   return candidate;
 };
+
+const randomLetters = (n: number): string =>
+  Array.from({ length: n }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join(
+    "",
+  );
+
+export const generateVisioRoomId = (): string =>
+  `${randomLetters(3)}-${randomLetters(4)}-${randomLetters(3)}`;
