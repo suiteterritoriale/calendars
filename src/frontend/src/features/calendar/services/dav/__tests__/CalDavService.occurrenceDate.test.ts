@@ -159,6 +159,29 @@ describe("CalDavService, last occurrence of a series", () => {
     expect((await deleteOne(moved, MONDAY, [MONDAY])).deletes).toBe(false);
   });
 
+  it("expands a range that includes the new date of a moved occurrence", async () => {
+    const moved = twoDays.replace(
+      "END:VCALENDAR",
+      [
+        "BEGIN:VEVENT",
+        "UID:evt",
+        "DTSTAMP:20261101T000000Z",
+        "RECURRENCE-ID;TZID=America/New_York:20261207T003000",
+        "DTSTART:20270301T090000Z",
+        "SUMMARY:Moved",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n"),
+    );
+
+    const { deletes, expand } = await deleteOne(moved, MONDAY, [MONDAY]);
+
+    expect(deletes).toBe(true);
+    const { start, end } = expand.mock.lastCall![2];
+    expect(start.getTime()).toBeLessThan(Date.parse(MONDAY));
+    expect(end.getTime()).toBeGreaterThan(Date.parse("2027-03-01T09:00:00Z"));
+  });
+
   it("does not expand a long series", async () => {
     const long = seriesIcs(":20261207T053000Z", "FREQ=DAILY;UNTIL=20281207T053000Z");
 

@@ -138,12 +138,8 @@ function isSignificantReschedule(oldEvent: IcsEvent, newEvent: IcsEvent): boolea
   if (!isSameTime(oldEvent.start, newEvent.start)) return true;
   if (!isSameTime(oldEvent.end, newEvent.end)) return true;
   // In another timezone, the later dates of a series can move.
-  if (
-    newEvent.recurrenceRule &&
-    oldEvent.start.local?.timezone !== newEvent.start.local?.timezone
-  ) {
-    return true;
-  }
+  const zone = ({ start }: IcsEvent) => start.local?.timezone ?? "UTC";
+  if (newEvent.recurrenceRule && zone(oldEvent) !== zone(newEvent)) return true;
   if (oldEvent.start.type !== newEvent.start.type) return true; // all-day ⇄ timed
   if (canonical(oldEvent.duration) !== canonical(newEvent.duration)) return true;
   // RRULE change (frequency / interval / until / count / byDay / …).
@@ -537,9 +533,12 @@ export class CalDavService {
 
     const end = this.endOfShortSeries(sourceEvent, occurrence);
     if (!end) return false;
+    // The only possible override is the one of this occurrence.
+    const override = events.find((e) => e.uid === sourceEvent.uid && e.recurrenceId);
+    const movedTo = (override?.start.date ?? occurrence).getTime();
     const dates = await this.fetchOccurrenceDates(eventUrl, sourceEvent.uid, {
-      start: new Date(occurrence.getTime() - DAY_MS),
-      end: new Date(end.getTime() + DAY_MS),
+      start: new Date(Math.min(occurrence.getTime(), movedTo) - DAY_MS),
+      end: new Date(Math.max(end.getTime(), movedTo) + DAY_MS),
     });
     if (!dates.success || !dates.data) throw davFailure(dates, "Failed to expand event");
     // An empty answer proves nothing.

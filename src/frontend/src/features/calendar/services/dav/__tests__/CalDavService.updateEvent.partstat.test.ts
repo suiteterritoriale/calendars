@@ -130,6 +130,29 @@ describe("CalDavService.updateEvent — PARTSTAT reset on reschedule", () => {
     expect(body.match(/PARTSTAT=ACCEPTED/g)).toHaveLength(2);
   });
 
+  it("preserves all responses on a title edit of a UTC series in a UTC browser", async () => {
+    const recurrenceRule = { frequency: "WEEKLY" } as IcsEvent["recurrenceRule"];
+    const old = makeEvent({ recurrenceRule });
+    const svc = new CalDavService();
+    seed(svc, old);
+    const inForm = (d: IcsEvent["start"]) => ({
+      ...d,
+      local: { date: d.date, timezone: "UTC", tzoffset: "+0000" },
+    });
+
+    await svc.updateEvent({
+      eventUrl: EVENT_URL,
+      event: {
+        ...old,
+        summary: "New",
+        start: inForm(old.start),
+        end: inForm(old.end!),
+      } as IcsEvent,
+    });
+
+    expect(putBody(fetchMock)).not.toContain("NEEDS-ACTION");
+  });
+
   it("treats an RRULE change as a reschedule", async () => {
     const svc = new CalDavService();
     seed(svc, makeEvent({ recurrenceRule: { frequency: "DAILY", interval: 1 } }));
