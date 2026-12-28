@@ -3,7 +3,6 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { useIsMobile } from "@/hooks/useIsMobile";
 import {
   addMonths,
   eachDayOfInterval,
@@ -20,7 +19,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useCalendarContext } from "../../contexts";
 import { useCalendarLocale } from "../../hooks/useCalendarLocale";
-import { Button } from "@gouvfr-lasuite/ui-components";
+import { Button, useResponsive } from "@gouvfr-lasuite/ui-components";
 import { useLeftPanel } from "@/features/layouts/contexts/LeftPanelContext";
 import { ChevronLeft, ChevronRight } from "@gouvfr-lasuite/ui-components/icons";
 
@@ -42,7 +41,7 @@ export const MiniCalendar = ({ selectedDate, onDateSelect }: MiniCalendarProps) 
   const { t } = useTranslation();
   const { goToDate, currentDate } = useCalendarContext();
   const leftPanel = useLeftPanel();
-  const isMobile = useIsMobile();
+  const { isTablet } = useResponsive();
 
   const { dateFnsLocale, firstDayOfWeek } = useCalendarLocale();
   const [viewDate, setViewDate] = useState(selectedDate);
@@ -100,7 +99,7 @@ export const MiniCalendar = ({ selectedDate, onDateSelect }: MiniCalendarProps) 
   const handleDayClick = (day: Date) => {
     onDateSelect(day);
     goToDate(day);
-    if (isMobile) {
+    if (isTablet) {
       leftPanel.setIsLeftPanelOpen(false);
     }
   };

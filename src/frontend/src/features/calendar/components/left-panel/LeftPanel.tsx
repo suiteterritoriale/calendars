@@ -2,7 +2,7 @@
  * LeftPanel component - Calendar sidebar with mini calendar and calendar list.
  */
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, useModal, useResponsive } from "@gouvfr-lasuite/ui-components";
 import { useNavigate } from "@tanstack/react-router";
@@ -59,6 +59,8 @@ export const LeftPanel = () => {
   } = useCalendarContext();
 
   const defaultCalendarUrl = getDefaultCalendar(orderedCalendars, visibleCalendarUrls)?.url || "";
+  // The form resets when its calendar changes, so set it only on open.
+  const [newEventCalendarUrl, setNewEventCalendarUrl] = useState("");
 
   // Create default event with rounded times
   const defaultEvent = useMemo(() => {
@@ -131,6 +133,7 @@ export const LeftPanel = () => {
   // The event form opens below the drawer, so close the drawer first.
   const handleNewEvent = () => {
     setIsLeftPanelOpen(false);
+    setNewEventCalendarUrl(defaultCalendarUrl);
     modal.open();
   };
 
@@ -219,7 +222,7 @@ export const LeftPanel = () => {
           isOpen={modal.isOpen}
           mode="create"
           event={defaultEvent}
-          calendarUrl={defaultCalendarUrl}
+          calendarUrl={newEventCalendarUrl}
           calendars={orderedCalendars}
           adapter={adapter}
           onSave={handleSave}
