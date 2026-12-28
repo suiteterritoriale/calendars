@@ -33,6 +33,10 @@ export const parseIcs = (ics: string): IcsCalendar =>
 export const generateIcs = (calendar: IcsCalendar): string =>
   generateIcsCalendar(calendar, generateOptions);
 
+/** Tell if an event has an RDATE, which ts-ics drops. A VTIMEZONE can have one too. */
+export const hasRdate = (ics: string): boolean =>
+  /^RDATE[;:]/im.test(ics.replace(/BEGIN:VTIMEZONE[\s\S]*?END:VTIMEZONE/gi, ""));
+
 /** Tell if the event hides its guest list from the guests. */
 export const hidesAttendees = (event: Partial<IcsEvent> | null | undefined): boolean =>
   event?.nonStandard?.hideAttendees === true;

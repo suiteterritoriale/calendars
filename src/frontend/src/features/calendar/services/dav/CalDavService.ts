@@ -54,6 +54,7 @@ import {
 import { getIcalTimezoneBlock } from "./helpers/ical-timezones";
 import {
   generateIcs,
+  hasRdate,
   hidesAttendees,
   meetingHidesAttendees,
   parseIcs,
@@ -515,10 +516,13 @@ export class CalDavService {
    */
   private async isLastOccurrence(
     eventUrl: string,
+    icsText: string,
     events: IcsEvent[],
     sourceEvent: IcsEvent,
     occurrence: Date,
   ): Promise<boolean> {
+    // An RDATE can be out of the range too. ts-ics does not read it.
+    if (hasRdate(icsText)) return false;
     // The expansion does not show an override that moves out of the range.
     const hasOtherOverride = events.some(
       (e) =>
@@ -601,7 +605,9 @@ export class CalDavService {
       // If this EXDATE would leave zero valid occurrences, signal the
       // caller to delete the entire event instead (SabreDAV rejects
       // RRULE + EXDATE combinations that produce zero occurrences).
-      if (await this.isLastOccurrence(eventUrl, calendar.events ?? [], event, occurrence)) {
+      if (
+        await this.isLastOccurrence(eventUrl, icsText, calendar.events ?? [], event, occurrence)
+      ) {
         return {
           etag: fetchResult.responseHeaders?.get("etag") ?? undefined,
           shouldDeleteEntireEvent: true,
@@ -672,7 +678,15 @@ export class CalDavService {
 
       // If adding EXDATE would leave zero occurrences, signal caller to
       // delete the entire event instead (SabreDAV rejects empty series).
-      if (await this.isLastOccurrence(eventUrl, calendar.events ?? [], sourceEvent, occurrence)) {
+      if (
+        await this.isLastOccurrence(
+          eventUrl,
+          icsText,
+          calendar.events ?? [],
+          sourceEvent,
+          occurrence,
+        )
+      ) {
         return {
           etag: fetchResult.responseHeaders?.get("etag") ?? undefined,
           shouldDeleteEntireEvent: true,

@@ -99,6 +99,8 @@ describe("CalDavService, last occurrence of a series", () => {
       await service.addExdateToEvent(EVENT_URL, new Date(occurrence)),
       await service.deleteOverrideInstance(EVENT_URL, new Date(occurrence), "evt"),
     ];
+    expect(added.success).toBe(true);
+    expect(removed.success).toBe(true);
     const deletes = !!added.data?.shouldDeleteEntireEvent;
     expect(!!removed.data?.shouldDeleteEntireEvent).toBe(deletes);
     return { deletes, expand };
@@ -181,6 +183,18 @@ describe("CalDavService, last occurrence of a series", () => {
     expect(start.getTime()).toBeLessThan(Date.parse(MONDAY));
     expect(end.getTime()).toBeGreaterThan(Date.parse("2027-03-01T09:00:00Z"));
   });
+
+  it.each(["FREQ=MONTHLY;UNTIL=20260303T100000Z", "FREQ=DAILY;COUNT=1"])(
+    "keeps a series that has an RDATE (%s)",
+    async (rule) => {
+      const ics = seriesIcs(":20260131T090000Z", rule);
+      const withRdate = ics.replace("SUMMARY", "RDATE:20260401T090000Z\r\nSUMMARY");
+      const last = "2026-01-31T09:00:00Z";
+
+      expect((await deleteOne(withRdate, last, [last])).deletes).toBe(false);
+      expect((await deleteOne(ics, last, [last])).deletes).toBe(true);
+    },
+  );
 
   it("does not expand a long series", async () => {
     const long = seriesIcs(":20261207T053000Z", "FREQ=DAILY;UNTIL=20281207T053000Z");
