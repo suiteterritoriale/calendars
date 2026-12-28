@@ -137,6 +137,13 @@ function canonical(value: unknown): string {
 function isSignificantReschedule(oldEvent: IcsEvent, newEvent: IcsEvent): boolean {
   if (!isSameTime(oldEvent.start, newEvent.start)) return true;
   if (!isSameTime(oldEvent.end, newEvent.end)) return true;
+  // In another timezone, the later dates of a series can move.
+  if (
+    newEvent.recurrenceRule &&
+    oldEvent.start.local?.timezone !== newEvent.start.local?.timezone
+  ) {
+    return true;
+  }
   if (oldEvent.start.type !== newEvent.start.type) return true; // all-day ⇄ timed
   if (canonical(oldEvent.duration) !== canonical(newEvent.duration)) return true;
   // RRULE change (frequency / interval / until / count / byDay / …).
@@ -524,6 +531,8 @@ export class CalDavService {
         !isOccurrenceAt(sourceEvent, e.recurrenceId.value, occurrence),
     );
     if (hasOtherOverride) return false;
+    // Another client can have moved the series to another date.
+    if (!isOccurrenceAt(sourceEvent, sourceEvent.start, occurrence)) return false;
     if (sourceEvent.recurrenceRule?.count === 1) return true;
 
     const end = this.endOfShortSeries(sourceEvent, occurrence);
@@ -546,7 +555,6 @@ export class CalDavService {
   private endOfShortSeries(sourceEvent: IcsEvent, occurrence: Date): Date | undefined {
     const rule = sourceEvent.recurrenceRule;
     if (!rule?.until) return undefined;
-    if (!isOccurrenceAt(sourceEvent, sourceEvent.start, occurrence)) return undefined;
 
     const maxDays: Record<string, number> = { WEEKLY: 7, MONTHLY: 31, YEARLY: 366 };
     // One more day covers the DST changes.

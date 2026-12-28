@@ -153,6 +153,16 @@ describe("useSchedulerHandlers, a delete and a change at the same time", () => {
     expect(server.requests.filter((m) => m === "DELETE")).toHaveLength(1);
   });
 
+  it("keeps a single occurrence that another client moves before the delete", async () => {
+    const once = SHORT.replace("UNTIL=20261208T090000Z", "COUNT=1");
+    const moved = once.replace("DTSTART:20261207", "DTSTART:20261210");
+    const server = fakeServer(moved, []);
+
+    expect(await remove("this", true)).toBeUndefined();
+    expect(server.requests).not.toContain("DELETE");
+    expect(server.stored()).toMatch(/^DTSTART.*:20261210T090000Z/m);
+  });
+
   it("deletes a changed event after a new check", async () => {
     const renamed = SHORT.replace("SUMMARY:Daily", "SUMMARY:Renamed");
     const server = fakeServer(SHORT, [renamed]);

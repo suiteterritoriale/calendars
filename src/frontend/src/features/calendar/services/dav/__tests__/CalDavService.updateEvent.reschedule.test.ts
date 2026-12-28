@@ -109,6 +109,28 @@ describe("CalDavService.updateEvent, answers after an edit", () => {
     });
   });
 
+  it.each([
+    // The first date is the same, but in summer the meetings move by an hour.
+    [
+      "resets them when a UTC series gets a TZID",
+      ":20261210T090000Z",
+      ":20261210T100000Z",
+      "NEEDS-ACTION",
+    ],
+    [
+      "keeps them after a title edit of a TZID series",
+      `;TZID=${TZ}:20261210T100000`,
+      `;TZID=${TZ}:20261210T110000`,
+      "ACCEPTED",
+    ],
+  ])("%s", async (_, start, end, guest) => {
+    const ics = icsOf(start, end).replace("SUMMARY", "RRULE:FREQ=WEEKLY\r\nSUMMARY");
+
+    const saved = await save(ics, ["2026-12-10T09:00:00Z", "2026-12-10T10:00:00Z"]);
+
+    expect(saved).toEqual({ dtstart: `DTSTART;TZID=${TZ}:20261210T100000`, guest });
+  });
+
   const REPEATED = icsOf(`;TZID=${TZ}:20261025T023000`, `;TZID=${TZ}:20261025T024500`);
   it.each([
     [
