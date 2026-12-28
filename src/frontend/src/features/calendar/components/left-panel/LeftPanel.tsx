@@ -128,6 +128,12 @@ export const LeftPanel = () => {
     [caldavService, calendarRef],
   );
 
+  // The event form opens below the drawer, so close the drawer first.
+  const handleNewEvent = () => {
+    setIsLeftPanelOpen(false);
+    modal.open();
+  };
+
   const handleClose = useCallback(() => {
     modal.close();
   }, [modal]);
@@ -173,7 +179,7 @@ export const LeftPanel = () => {
     <>
       <div className="calendar-left-panel">
         <div className="calendar-left-panel__create">
-          <Button onClick={modal.open} icon={<Plus />}>
+          <Button onClick={handleNewEvent} icon={<Plus />}>
             {t("calendar.leftPanel.newEvent")}
           </Button>
         </div>
