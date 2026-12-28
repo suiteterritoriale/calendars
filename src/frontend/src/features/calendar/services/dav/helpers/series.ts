@@ -222,8 +222,8 @@ const isInRepeatedHour = ({ start, end }: IcsEvent): boolean =>
   isRepeatedTime(start) || (!!end && isRepeatedTime(end));
 
 /**
- * Prepare a single date of a UTC event for its ICS. In the hour that
- * occurs twice, it stays in UTC, as a TZID date would lose the instant.
+ * Prepare an event with no RRULE for its ICS. In the hour that occurs
+ * twice, its dates are in UTC, as a TZID date would lose the instant.
  */
 export const withRealInstants = (event: IcsEvent): IcsEvent =>
   !event.recurrenceRule && isInRepeatedHour(event) ? inUtc(event) : event;

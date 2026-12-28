@@ -14,6 +14,7 @@ import {
   splitSeries,
   wallClock,
   withPartstatsFrom,
+  withRealInstants,
   zoneOf,
 } from "../../../services/dav/helpers/series";
 import {
@@ -200,8 +201,12 @@ export const useSchedulerHandlers = ({
           return;
         }
 
-        if (result.data?.etag && calendarRef.current) {
-          calendarRef.current.updateEvent(savedGridEvent(info.event, icsEvent, result.data.etag));
+        // With no ETag, the grid cannot write again. Read the event instead.
+        const etag = result.data?.etag;
+        if (etag) {
+          calendarRef.current?.updateEvent(savedGridEvent(info.event, icsEvent, etag));
+        } else {
+          calendarRef.current?.refetchEvents();
         }
       } catch (error) {
         console.error("Error updating event:", error);
@@ -249,8 +254,12 @@ export const useSchedulerHandlers = ({
           return;
         }
 
-        if (result.data?.etag && calendarRef.current) {
-          calendarRef.current.updateEvent(savedGridEvent(info.event, icsEvent, result.data.etag));
+        // With no ETag, the grid cannot write again. Read the event instead.
+        const etag = result.data?.etag;
+        if (etag) {
+          calendarRef.current?.updateEvent(savedGridEvent(info.event, icsEvent, etag));
+        } else {
+          calendarRef.current?.refetchEvents();
         }
       } catch (error) {
         console.error("Error resizing event:", error);
@@ -404,7 +413,7 @@ export const useSchedulerHandlers = ({
 
         const result = await caldavService.createOverrideInstance(
           modalState.eventUrl,
-          event,
+          withRealInstants({ ...event, recurrenceRule: undefined }),
           instant,
           modalState.etag,
         );
@@ -898,7 +907,7 @@ export const useSchedulerHandlers = ({
 
           const result = await caldavService.createOverrideInstance(
             eventUrl,
-            newIcsEvent,
+            withRealInstants({ ...newIcsEvent, recurrenceRule: undefined }),
             occurrence.instant,
             extProps.etag,
           );

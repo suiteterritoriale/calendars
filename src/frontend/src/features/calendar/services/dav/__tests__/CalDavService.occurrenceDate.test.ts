@@ -90,6 +90,23 @@ describe("CalDavService, date of one occurrence", () => {
   });
 });
 
+describe("CalDavService, last occurrence over a DST change", () => {
+  // Daily at 09:00 in New York from 2026-03-07. The next day has 23 hours.
+  const start = ";TZID=America/New_York:20260307T090000";
+  const first = new Date("2026-03-07T14:00:00Z");
+
+  it.each([
+    ["20260308T130000Z", false],
+    ["20260308T125959Z", true],
+  ])("with UNTIL=%s, deletes the event: %s", async (until, deletes) => {
+    stored = seriesIcs(start, `FREQ=DAILY;UNTIL=${until}`);
+
+    const result = await new CalDavService().addExdateToEvent(EVENT_URL, first);
+
+    expect(!!result.data?.shouldDeleteEntireEvent).toBe(deletes);
+  });
+});
+
 describe("CalDavService.updateEvent in the repeated hour", () => {
   // The second 01:30 in New York on 2026-11-01.
   const wall = new Date("2026-11-01T01:30:00Z");
@@ -123,5 +140,31 @@ describe("CalDavService.updateEvent in the repeated hour", () => {
     expect(line("DTSTART")).toBe("DTSTART:20261101T063000Z");
     expect(line("DTEND")).toBe("DTEND:20261101T064500Z");
     expect(putBody()).toContain("PARTSTAT=ACCEPTED");
+  });
+
+  it.each([
+    [
+      "keeps the TZID with the same times",
+      "013000",
+      "DTSTART;TZID=America/New_York:20261101T013000",
+    ],
+    ["uses UTC after a move into the hour", "003000", "DTSTART:20261101T063000Z"],
+  ])("%s", async (_, time, expected) => {
+    stored = seriesIcs(`;TZID=America/New_York:20261101T${time}`).replace(
+      "RRULE:FREQ=DAILY\r\n",
+      "",
+    );
+    const service = new CalDavService();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (service as any)._calendars.set(CAL_URL, { url: CAL_URL });
+    const event = (await service.fetchEvent(EVENT_URL)).data!.data.events![0];
+
+    await service.updateEvent({ eventUrl: EVENT_URL, event: { ...event, start: edit } });
+
+    expect(
+      putBody()
+        .split("\r\n")
+        .map((l) => l.replace(";VALUE=DATE-TIME", "")),
+    ).toContain(expected);
   });
 });

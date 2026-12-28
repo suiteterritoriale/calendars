@@ -31,7 +31,7 @@ const CAL = "http://srv/cal/A/";
 
 const at = (time: string) => new Date(`2026-11-01T${time}:00`);
 
-const render = (start: string, end: string) => {
+const render = (start: string, end: string, etag: string | undefined = '"2"') => {
   const ics = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -54,7 +54,7 @@ const render = (start: string, end: string) => {
   );
   const updateEvent = vi.fn(async (_params: { event: ReturnType<typeof adapter.toIcsEvent> }) => ({
     success: true,
-    data: { etag: '"2"' },
+    data: { etag },
   }));
   const grid = { updateEvent: vi.fn(), refetchEvents: vi.fn() };
   const hook = renderHook(() =>
@@ -78,13 +78,13 @@ const render = (start: string, end: string) => {
         info as unknown as EventCalendarEventDropInfo & EventCalendarEventResizeInfo,
       ),
     );
-    return grid.updateEvent.mock.lastCall![0] as EventCalendarEvent;
+    return grid.updateEvent.mock.lastCall?.[0] as EventCalendarEvent;
   };
   const savedInstants = () => {
     const event = updateEvent.mock.lastCall![0].event;
     return [event.start, event.end!].map((value) => toOccurrenceInstant(value).toISOString());
   };
-  return { adapter, input, change, savedInstants };
+  return { adapter, input, grid, change, savedInstants };
 };
 
 describe("useSchedulerHandlers, two changes on the grid", () => {
@@ -114,5 +114,14 @@ describe("useSchedulerHandlers, two changes on the grid", () => {
     expect([opened.start, opened.end!].map((v) => toOccurrenceInstant(v).toISOString())).toEqual(
       instants,
     );
+  });
+
+  it("reads the events again when the save gives no ETag", async () => {
+    const { input, grid, change } = render("150000", "160000", "");
+
+    await change("handleEventDrop", input, { start: at("11:00"), end: at("12:00") });
+
+    expect(grid.updateEvent).not.toHaveBeenCalled();
+    expect(grid.refetchEvents).toHaveBeenCalledOnce();
   });
 });

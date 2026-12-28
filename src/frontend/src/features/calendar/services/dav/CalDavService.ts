@@ -507,11 +507,12 @@ export class CalDavService {
 
     // If the exdate doesn't match DTSTART, there are other occurrences
     if (!isOccurrenceAt(sourceEvent, sourceEvent.start, occurrence)) return false;
-    const dtstartMs = occurrence.getTime();
+    // Local times: a day with a DST change has 23 or 25 hours.
+    const dtstartMs = cutoffOf(sourceEvent, occurrence).getTime();
 
     // DTSTART matches the exdate — check if UNTIL allows a second occurrence
     if (rule.until) {
-      const untilDate = rule.until.local?.date ?? rule.until.date;
+      const untilDate = wallClock(rule.until, zoneOf(sourceEvent));
       const interval = rule.interval ?? 1;
       const MS_PER_DAY = 86_400_000;
 
@@ -811,10 +812,6 @@ export class CalDavService {
         throw new Error("Source event not found in ICS data");
       }
 
-      const override = sourceEvent.start.local
-        ? overrideEvent
-        : withRealInstants({ ...overrideEvent, recurrenceRule: undefined });
-
       // Find the existing override of this occurrence. Its RECURRENCE-ID can
       // be in UTC or in another timezone.
       const existingOverrideIdx =
@@ -829,14 +826,14 @@ export class CalDavService {
         // Replace the existing override. Keep its RECURRENCE-ID.
         const existingOverride = calendar.events![existingOverrideIdx];
         calendar.events![existingOverrideIdx] = {
-          ...override,
+          ...overrideEvent,
           recurrenceRule: undefined,
           recurrenceId: existingOverride.recurrenceId,
           sequence: (existingOverride.sequence ?? 0) + 1,
         };
       } else {
         const overrideVevent: IcsEvent = {
-          ...override,
+          ...overrideEvent,
           recurrenceRule: undefined,
           recurrenceId: { value: occurrenceDateOf(sourceEvent, occurrence) },
           sequence: (overrideEvent.sequence ?? 0) + 1,
@@ -1013,9 +1010,12 @@ export class CalDavService {
         }) ?? -1;
       if (existingIndex >= 0 && icsCalendar.events) {
         const oldEvent = icsCalendar.events[existingIndex];
-        const updatedEvent = {
-          ...(oldEvent.start.local ? params.event : withRealInstants(params.event)),
-        };
+        // An event with a TZID and the same times keeps its format.
+        const keepsTimes =
+          oldEvent.start.local &&
+          resolvedInstant(oldEvent.start) === resolvedInstant(params.event.start) &&
+          resolvedInstant(oldEvent.end) === resolvedInstant(params.event.end);
+        const updatedEvent = { ...(keepsTimes ? params.event : withRealInstants(params.event)) };
         updatedEvent.sequence = (updatedEvent.sequence ?? 0) + 1;
 
         // On a reschedule (time/RRULE change), clear every attendee's
