@@ -45,6 +45,12 @@ $tablet: map.get($themes, "default", "globals", "breakpoints", "tablet");
   border: none !important;
 }
 
+// When all-day events load, the header grows. Without this, the browser scrolls
+// the grid by the same height and the opening time goes out of view.
+.ec-time-grid .ec-main {
+  overflow-anchor: none;
+}
+
 .ec-day {
   &.ec-today {
     --ec-day-bg-color: var(--c--contextuals--background--surface--secondary) !important;

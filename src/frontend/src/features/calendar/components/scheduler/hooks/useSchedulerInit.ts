@@ -19,7 +19,12 @@ import {
 import { addErrorToast } from "@/features/ui/components/toaster/Toaster";
 import { useCalendarLocale } from "../../../hooks/useCalendarLocale";
 import { createEventContent, type EventContentInfo } from "../utils/eventContent";
-import { getInitialScrollTime } from "../utils/initialScrollTime";
+import {
+  OPENING_TIME,
+  showCurrentTime,
+  SLOT_DURATION,
+  SLOT_HEIGHT,
+} from "../utils/currentTimeScroll";
 
 import type {
   EventCalendarAdapter,
@@ -86,8 +91,7 @@ export const useSchedulerInit = ({
   const userEmailRef = useRef(user?.email);
   userEmailRef.current = user?.email;
 
-  // Set once, so that a new calendar instance keeps the same scroll time.
-  const initialScrollTimeRef = useRef<string | null>(null);
+  const lastScrollTopRef = useRef<number | null>(null);
 
   // Store event handlers in refs for stable references (advanced-event-handler-refs pattern)
   // This prevents calendar recreation when handlers change (e.g., when modalState changes)
@@ -121,10 +125,10 @@ export const useSchedulerInit = ({
     const notifyFetchEventsError = () =>
       addErrorToast(t("calendar.error.fetchEvents"), { toastId: "fetch-events-error" });
 
-    initialScrollTimeRef.current ??= getInitialScrollTime(
-      new Date(),
-      containerRef.current.clientHeight,
-    );
+    const revealCurrentTime = () => {
+      if (!containerRef.current) return;
+      lastScrollTopRef.current = showCurrentTime(containerRef.current, lastScrollTopRef.current);
+    };
 
     const ec = createCalendar(containerRef.current, [TimeGrid, DayGrid, List, Interaction], {
       // View configuration
@@ -161,8 +165,9 @@ export const useSchedulerInit = ({
       // Locale & time settings
       locale,
       firstDay: firstDayOfWeek,
-      slotDuration: "00:30",
-      scrollTime: initialScrollTimeRef.current,
+      slotDuration: SLOT_DURATION,
+      slotHeight: SLOT_HEIGHT,
+      scrollTime: OPENING_TIME,
       displayEventEnd: true,
       // @event-calendar/core renders the all-day lane label from the
       // ``allDayContent`` option (a string or content fn); when it's
@@ -192,7 +197,11 @@ export const useSchedulerInit = ({
       // Sync current date with MiniCalendar when navigating
       datesSet: (info: { start: Date; end: Date }) => {
         handlersRef.current.setCurrentDate(info);
+        // Wait for the library to draw the view and scroll to scrollTime.
+        requestAnimationFrame(revealCurrentTime);
       },
+      // All-day events make the header taller and can hide the current time.
+      eventAllUpdated: revealCurrentTime,
 
       // Custom event content — adapts layout to event duration
       eventContent: (info: EventContentInfo) =>
@@ -348,7 +357,7 @@ export const useSchedulerInit = ({
         containerRef.current.innerHTML = "";
       }
     };
-    // Note: refs (containerRef, calendarRef, visibleCalendarUrlsRef, davCalendarsRef, initialScrollTimeRef, handlersRef)
+    // Note: refs (containerRef, calendarRef, visibleCalendarUrlsRef, davCalendarsRef, lastScrollTopRef, handlersRef)
     // are excluded from dependencies as they are stable references that don't trigger re-renders.
     // Event handlers are accessed via handlersRef to prevent calendar recreation on handler changes.
   }, [
