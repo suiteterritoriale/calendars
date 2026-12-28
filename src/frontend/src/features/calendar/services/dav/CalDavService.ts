@@ -81,12 +81,26 @@ import { buildFreeBusyRequestIcs } from "./helpers/freebusy-builder";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Resolve an ICS date to its authoritative wall-clock instant. When a
- * TZID is present `local.date` is the wall-clock value; otherwise fall
- * back to `date` (real UTC). Mirrors getResolvedUntilDate in the editor. */
-function resolvedInstant(d: IcsDateObject | null | undefined): number | undefined {
-  const date = d?.local?.date ?? d?.date;
-  return date instanceof Date ? date.getTime() : undefined;
+/** Give the real instant of a date. The `date` of a form event with a TZID
+ * is not one, as it holds the wall-clock time. */
+function instantOf({ type, date, local }: IcsDateObject): number {
+  if (type === "DATE" || !local || !isKnownTimezone(local.timezone)) return date.getTime();
+  return fromWallClock(local.date, local.timezone).getTime();
+}
+
+type OptionalDate = IcsDateObject | null | undefined;
+
+/** Tell if two dates have the same TZID and the same wall-clock time, or are missing. */
+function isSameLocalTime(a: OptionalDate, b: OptionalDate): boolean {
+  if (!a || !b) return !a && !b;
+  if (!a.local || !b.local) return false;
+  return a.local.timezone === b.local.timezone && a.local.date.getTime() === b.local.date.getTime();
+}
+
+/** Tell if two dates are the same time, in UTC or with any TZID. */
+function isSameTime(a: OptionalDate, b: OptionalDate): boolean {
+  if (isSameLocalTime(a, b)) return true;
+  return !!a && !!b && instantOf(a) === instantOf(b);
 }
 
 // Order-independent structural compare. `JSON.stringify` is sensitive to
@@ -121,8 +135,8 @@ function canonical(value: unknown): string {
  * for clearing the responses it persists.
  */
 function isSignificantReschedule(oldEvent: IcsEvent, newEvent: IcsEvent): boolean {
-  if (resolvedInstant(oldEvent.start) !== resolvedInstant(newEvent.start)) return true;
-  if (resolvedInstant(oldEvent.end) !== resolvedInstant(newEvent.end)) return true;
+  if (!isSameTime(oldEvent.start, newEvent.start)) return true;
+  if (!isSameTime(oldEvent.end, newEvent.end)) return true;
   if (oldEvent.start.type !== newEvent.start.type) return true; // all-day ⇄ timed
   if (canonical(oldEvent.duration) !== canonical(newEvent.duration)) return true;
   // RRULE change (frequency / interval / until / count / byDay / …).
@@ -581,7 +595,10 @@ export class CalDavService {
       // caller to delete the entire event instead (SabreDAV rejects
       // RRULE + EXDATE combinations that produce zero occurrences).
       if (await this.isLastOccurrence(eventUrl, calendar.events ?? [], event, occurrence)) {
-        return { shouldDeleteEntireEvent: true };
+        return {
+          etag: fetchResult.responseHeaders?.get("etag") ?? undefined,
+          shouldDeleteEntireEvent: true,
+        };
       }
 
       // Append to existing exception dates
@@ -649,7 +666,10 @@ export class CalDavService {
       // If adding EXDATE would leave zero occurrences, signal caller to
       // delete the entire event instead (SabreDAV rejects empty series).
       if (await this.isLastOccurrence(eventUrl, calendar.events ?? [], sourceEvent, occurrence)) {
-        return { shouldDeleteEntireEvent: true };
+        return {
+          etag: fetchResult.responseHeaders?.get("etag") ?? undefined,
+          shouldDeleteEntireEvent: true,
+        };
       }
 
       calendar.events = calendar.events?.filter(
@@ -1020,9 +1040,8 @@ export class CalDavService {
         const oldEvent = icsCalendar.events[existingIndex];
         // An event with a TZID and the same times keeps its format.
         const keepsTimes =
-          oldEvent.start.local &&
-          resolvedInstant(oldEvent.start) === resolvedInstant(params.event.start) &&
-          resolvedInstant(oldEvent.end) === resolvedInstant(params.event.end);
+          isSameLocalTime(oldEvent.start, params.event.start) &&
+          isSameLocalTime(oldEvent.end, params.event.end);
         const updatedEvent = { ...(keepsTimes ? params.event : withRealInstants(params.event)) };
         updatedEvent.sequence = (updatedEvent.sequence ?? 0) + 1;
 
@@ -1273,8 +1292,15 @@ export class CalDavService {
    *   404, the resource is gone (SabreDAV emits 412 when If-Match cannot
    *   match a missing resource, so the original status alone doesn't tell
    *   us whether to retry or treat as success — the GET disambiguates).
-   * - anything else: propagate as an error. */
-  async deleteEvent(eventUrl: string, etag?: string): Promise<CalDavResponse> {
+   * - anything else: propagate as an error.
+   *
+   * With `onlyThisVersion`, delete only the version that has `etag`. Then a
+   * 412 for an event that still exists is an error. */
+  async deleteEvent(
+    eventUrl: string,
+    etag?: string,
+    { onlyThisVersion = false } = {},
+  ): Promise<CalDavResponse> {
     const cachedEvent = this._events.get(eventUrl);
 
     return asResult(async () => {
@@ -1285,6 +1311,7 @@ export class CalDavService {
           headers: e ? { "If-Match": e } : undefined,
         });
 
+      if (onlyThisVersion && !etag) throw new Error("No ETag for the event");
       let response = await tryDelete(etag ?? cachedEvent?.etag);
 
       if (response.status === 404) {
@@ -1304,7 +1331,7 @@ export class CalDavService {
         }
         if (!fresh.success) throw davFailure(fresh, "Failed to fetch event");
         const freshEtag = fresh.responseHeaders?.get("etag");
-        if (fresh.success && freshEtag) {
+        if (freshEtag && !onlyThisVersion) {
           response = await tryDelete(freshEtag);
           if (response.status === 404) {
             this._events.delete(eventUrl);

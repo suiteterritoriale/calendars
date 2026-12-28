@@ -626,57 +626,31 @@ export const useSchedulerHandlers = ({
         // Prefer recurrenceId if available (it identifies this specific occurrence)
         // Otherwise fall back to start date
         const instant = toOccurrenceInstant(event.recurrenceId?.value ?? event.start);
+        const { eventUrl } = modalState;
 
         if (option === "this") {
-          // Delete only this occurrence
-          let shouldDeleteEntireEvent = false;
+          // An override also needs the removal of its VEVENT.
+          const removeOccurrence = (etag: string | undefined) =>
+            event.recurrenceId
+              ? caldavService.deleteOverrideInstance(eventUrl, instant, event.uid, etag)
+              : caldavService.addExdateToEvent(eventUrl, instant, etag);
 
-          if (event.recurrenceId) {
-            // This is an override instance — remove the override VEVENT
-            // and ensure EXDATE exists on the source event
-            const deleteResult = await withEtagRetry(
-              caldavService,
-              modalState.eventUrl,
-              modalState.etag,
-              (etag) =>
-                caldavService.deleteOverrideInstance(
-                  modalState.eventUrl!,
-                  instant,
-                  event.uid,
-                  etag,
-                ),
-            );
-
-            if (!deleteResult.success) {
-              throw davFailure(deleteResult, "Failed to delete override instance");
-            }
-            shouldDeleteEntireEvent = !!deleteResult.data?.shouldDeleteEntireEvent;
-          } else {
-            // Regular occurrence (not an override) — just add EXDATE
-            const addExdateResult = await withEtagRetry(
-              caldavService,
-              modalState.eventUrl,
-              modalState.etag,
-              (etag) => caldavService.addExdateToEvent(modalState.eventUrl!, instant, etag),
-            );
-
-            if (!addExdateResult.success) {
-              throw davFailure(addExdateResult, "Failed to add EXDATE");
-            }
-            shouldDeleteEntireEvent = !!addExdateResult.data?.shouldDeleteEntireEvent;
-          }
-
-          // If the EXDATE would leave zero occurrences, delete entirely
-          if (shouldDeleteEntireEvent) {
-            const fullDeleteResult = await withEtagRetry(
-              caldavService,
-              modalState.eventUrl,
-              modalState.etag,
-              (etag) => caldavService.deleteEvent(modalState.eventUrl!, etag),
-            );
-            if (!fullDeleteResult.success) {
-              throw davFailure(fullDeleteResult, "Failed to delete event");
-            }
+          const result = await withEtagRetry<unknown>(
+            caldavService,
+            eventUrl,
+            modalState.etag,
+            async (etag) => {
+              const removed = await removeOccurrence(etag);
+              if (!removed.data?.shouldDeleteEntireEvent) return removed;
+              // The last occurrence: delete the version that shows it. If the
+              // event changes, the retry looks at the new version.
+              return caldavService.deleteEvent(eventUrl, removed.data.etag, {
+                onlyThisVersion: true,
+              });
+            },
+          );
+          if (!result.success) {
+            throw davFailure(result, "Failed to delete occurrence");
           }
 
           // Refetch events to update UI
@@ -684,42 +658,28 @@ export const useSchedulerHandlers = ({
             calendarRef.current.refetchEvents();
           }
         } else if (option === "future") {
-          // Fetch source event to check if this is the first occurrence
-          const fetchResult = await caldavService.fetchEvent(modalState.eventUrl);
-          const sourceEvents =
-            fetchResult.success && fetchResult.data ? (fetchResult.data.data.events ?? []) : [];
-          const sourceEvent = sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
+          const result = await withEtagRetry<unknown>(
+            caldavService,
+            eventUrl,
+            modalState.etag,
+            async (etag) => {
+              // Fetch source event to check if this is the first occurrence
+              const { data: stored } = await caldavService.fetchEvent(eventUrl);
+              const sourceEvent = stored?.data.events?.find(
+                (e) => e.uid === event.uid && !e.recurrenceId,
+              );
 
-          // If deleting from first occurrence, delete entire series
-          const isFirst =
-            sourceEvent &&
-            cutoffOf(sourceEvent, instant) <= wallClock(sourceEvent.start, zoneOf(sourceEvent));
-          if (isFirst) {
-            const deleteResult = await withEtagRetry(
-              caldavService,
-              modalState.eventUrl,
-              modalState.etag,
-              (etag) => caldavService.deleteEvent(modalState.eventUrl!, etag),
-            );
-            if (!deleteResult.success) {
-              throw davFailure(deleteResult, "Failed to delete event");
-            }
-          } else {
-            const truncateResult = await withEtagRetry(
-              caldavService,
-              modalState.eventUrl,
-              modalState.etag,
-              (etag) =>
-                caldavService.truncateRecurringSeries(
-                  modalState.eventUrl!,
-                  instant,
-                  event.uid,
-                  etag,
-                ),
-            );
-            if (!truncateResult.success) {
-              throw davFailure(truncateResult, "Failed to truncate series");
-            }
+              // If deleting from first occurrence, delete entire series
+              const isFirst =
+                sourceEvent &&
+                cutoffOf(sourceEvent, instant) <= wallClock(sourceEvent.start, zoneOf(sourceEvent));
+              return isFirst
+                ? caldavService.deleteEvent(eventUrl, stored?.etag, { onlyThisVersion: true })
+                : caldavService.truncateRecurringSeries(eventUrl, instant, event.uid, etag);
+            },
+          );
+          if (!result.success) {
+            throw davFailure(result, "Failed to delete this and future occurrences");
           }
 
           if (calendarRef.current) {

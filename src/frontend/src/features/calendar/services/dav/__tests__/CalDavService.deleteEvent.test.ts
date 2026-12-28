@@ -163,4 +163,26 @@ describe("CalDavService.deleteEvent", () => {
 
     expect(result).toMatchObject({ success: false, status: 403 });
   });
+
+  it("does not delete a newer version with onlyThisVersion", async () => {
+    fetchMock
+      .mockResolvedValueOnce(mockResponse({ status: 412 }))
+      .mockResolvedValueOnce(mockResponse({ status: 200, etag: '"fresh"', body: "" }));
+
+    const result = await new CalDavService().deleteEvent(EVENT_URL, '"stale"', {
+      onlyThisVersion: true,
+    });
+
+    expect(result).toMatchObject({ success: false, status: 412 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends nothing with onlyThisVersion and no ETag", async () => {
+    const result = await new CalDavService().deleteEvent(EVENT_URL, undefined, {
+      onlyThisVersion: true,
+    });
+
+    expect(result.success).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
