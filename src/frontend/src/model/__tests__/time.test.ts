@@ -1,4 +1,4 @@
-import { Temporal } from "@js-temporal/polyfill";
+import { Temporal } from "@/model/temporal";
 import { expectTypeOf } from "vitest";
 import { moveToDate } from "../time";
 
@@ -7,7 +7,7 @@ describe("moveToDate", () => {
     const start = Temporal.ZonedDateTime.from("2026-10-25T02:30+01:00[Europe/Paris]");
     const result = moveToDate(start, start.toPlainDate());
     expect(result?.toInstant().toString()).toBe("2026-10-25T01:30:00Z");
-    expectTypeOf(moveToDate).parameter(1).toEqualTypeOf<Temporal.PlainDate>();
+    expectTypeOf(moveToDate).parameter(1).toEqualTypeOf<ReturnType<typeof start.toPlainDate>>();
   });
 
   it("keeps the meeting at 09:00 when the offset changes", () => {

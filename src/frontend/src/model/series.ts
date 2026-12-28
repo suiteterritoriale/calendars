@@ -1,4 +1,4 @@
-import { Temporal } from "@js-temporal/polyfill";
+import type { Temporal } from "@js-temporal/polyfill";
 import { moveToDate } from "./time";
 
 /** One meeting each month at the same local time, with no end date. */
@@ -10,7 +10,7 @@ export interface MonthlySeries {
 /** Identify a meeting by its scheduled start in the time zone of the series. */
 function matches(start: Temporal.ZonedDateTime, value: Temporal.ZonedDateTime) {
   return (
-    Temporal.ZonedDateTime.compare(value, start) >= 0 &&
+    value.epochNanoseconds >= start.epochNanoseconds &&
     value.day === start.day &&
     moveToDate(start, value.toPlainDate())?.equals(value)
   );
@@ -41,7 +41,7 @@ export function moveThisAndFuture(
     if (!matches(start, date) || date.toPlainDate().equals(selected.toPlainDate())) {
       return { kind: "unmatched" } as const;
     }
-    if (Temporal.ZonedDateTime.compare(date, selected) < 0) {
+    if (date.epochNanoseconds < selected.epochNanoseconds) {
       earlier.push(date);
       continue;
     }

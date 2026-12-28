@@ -1,4 +1,4 @@
-import { Temporal } from "@js-temporal/polyfill";
+import { Temporal } from "@/model/temporal";
 import { moveThisAndFuture } from "@/model/series";
 import { parseIcs } from "../helpers/ics";
 import { readMonthlySeries } from "../helpers/readMonthlySeries";

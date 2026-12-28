@@ -1,4 +1,4 @@
-import { Temporal } from "@js-temporal/polyfill";
+import { Temporal } from "@/model/temporal";
 import type { IcsEvent } from "ts-ics";
 import type { MonthlySeries } from "@/model/series";
 import { isKnownTimezone } from "./timezone";
