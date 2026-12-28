@@ -1,3 +1,5 @@
+import type { Instant, ZonedStart } from "../../../model/time";
+
 /** The date and time of an instant in an IANA timezone. */
 export type DateComponents = {
   year: number;
@@ -144,3 +146,17 @@ export const fromWallClock = (wall: Date, timezone: string): Date => {
   // fall on each side of the gap.
   return new Date(Math.max(first, second) + ms);
 };
+
+/** Keep the original instant even when the local time occurs twice. */
+export function inTimeZone(instant: Instant, timeZone: string): ZonedStart {
+  const { year, month, day, hours, minutes, seconds } = shared.getDateComponents(
+    new Date(instant.epochMilliseconds),
+    timeZone,
+  );
+  if (shared.hasFailed(timeZone)) throw new RangeError(`Unknown time zone: ${timeZone}`);
+  return {
+    instant,
+    timeZone,
+    local: { date: { year, month, day }, hour: hours, minute: minutes, second: seconds },
+  };
+}
