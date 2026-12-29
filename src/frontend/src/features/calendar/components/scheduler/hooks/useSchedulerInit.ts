@@ -50,13 +50,6 @@ interface UseSchedulerInitProps {
   visibleCalendarUrlsRef: MutableRefObject<Set<string>>;
   davCalendarsRef: MutableRefObject<CalDavCalendar[]>;
   initialView?: string;
-  /**
-   * Date the calendar should land on when (re)created. Stored in a ref
-   * by the caller so locale / first-day changes that trigger a recreate
-   * still restore the user's previous viewport instead of snapping
-   * back to today.
-   */
-  currentDateRef?: MutableRefObject<Date>;
   setCurrentDate: (info: { start: Date; end: Date }) => void;
   handleEventClick: (info: unknown) => void;
   handleEventDrop: (info: unknown) => void;
@@ -76,7 +69,6 @@ export const useSchedulerInit = ({
   visibleCalendarUrlsRef,
   davCalendarsRef,
   initialView = "timeGridWeek",
-  currentDateRef,
   setCurrentDate,
   handleEventClick,
   handleEventDrop,
@@ -92,6 +84,8 @@ export const useSchedulerInit = ({
   userEmailRef.current = user?.email;
 
   const lastScrollTopRef = useRef<number | null>(null);
+  // Date of the destroyed calendar. The next calendar starts on this date.
+  const lastDateRef = useRef<Date | null>(null);
 
   // Store event handlers in refs for stable references (advanced-event-handler-refs pattern)
   // This prevents calendar recreation when handlers change (e.g., when modalState changes)
@@ -136,7 +130,7 @@ export const useSchedulerInit = ({
       // Recreating the calendar (e.g. on locale / firstDayOfWeek
       // change) would otherwise snap back to today and yank the user
       // out of whatever week or month they were inspecting.
-      ...(currentDateRef?.current ? { date: currentDateRef.current } : {}),
+      ...(lastDateRef.current ? { date: lastDateRef.current } : {}),
       // Native toolbar disabled - using custom React toolbar (SchedulerToolbar)
       headerToolbar: false,
 
@@ -349,6 +343,7 @@ export const useSchedulerInit = ({
 
     return () => {
       if (calendarRef.current) {
+        lastDateRef.current = calendarRef.current.getOption("date") as Date;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         destroyCalendar(calendarRef.current as any);
         calendarRef.current = null;
@@ -358,7 +353,7 @@ export const useSchedulerInit = ({
         containerRef.current.innerHTML = "";
       }
     };
-    // Note: refs (containerRef, calendarRef, visibleCalendarUrlsRef, davCalendarsRef, lastScrollTopRef, handlersRef)
+    // Note: refs (containerRef, calendarRef, visibleCalendarUrlsRef, davCalendarsRef, lastScrollTopRef, lastDateRef, handlersRef)
     // are excluded from dependencies as they are stable references that don't trigger re-renders.
     // Event handlers are accessed via handlersRef to prevent calendar recreation on handler changes.
   }, [

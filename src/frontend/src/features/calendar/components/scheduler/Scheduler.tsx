@@ -80,13 +80,6 @@ export const Scheduler = ({ defaultCalendarUrl }: SchedulerProps) => {
   const davCalendarsRef = useRef<CalDavCalendar[]>(davCalendars);
   davCalendarsRef.current = davCalendars;
 
-  // Mirror currentDate into a ref so useSchedulerInit can restore the
-  // viewport on locale/firstDayOfWeek-triggered recreates without
-  // listing currentDate in its dependency array (which would re-create
-  // on every navigation tick).
-  const currentDateRef = useRef<Date>(currentDate);
-  currentDateRef.current = currentDate;
-
   const preferredCalendarUrl = getDefaultCalendar(orderedCalendars, visibleCalendarUrls)?.url;
 
   // Initialize calendar URL from context
@@ -172,7 +165,6 @@ export const Scheduler = ({ defaultCalendarUrl }: SchedulerProps) => {
     davCalendarsRef,
     // Keep the current view when a locale change creates the calendar again.
     initialView: currentView,
-    currentDateRef,
     setCurrentDate: handleDatesSet,
     handleEventClick: handleEventClick as (info: unknown) => void,
     handleEventDrop: handleEventDrop as unknown as (info: unknown) => void,
