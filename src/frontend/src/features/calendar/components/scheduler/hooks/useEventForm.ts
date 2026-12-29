@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cleanEventForDisplay } from "../utils/eventDisplayRules";
 import {
   formatDateTimeLocal,
@@ -17,12 +17,22 @@ import type {
   IcsTimeTransparentType,
   IcsOrganizer,
 } from "ts-ics";
+import type { FormTimes } from "../../../services/dav/helpers/time-edit";
 import type { EventCalendarAdapter } from "../../../services/dav/EventCalendarAdapter";
 import { hidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
-import type { AttachmentMeta, EventFormSectionId, EventTimeUpdate } from "../types";
+import type { AttachmentMeta, EventFormSectionId } from "../types";
 
 const BROWSER_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+const toFormTimes = (start: string, end: string, allDay: boolean): FormTimes => {
+  const type = allDay ? "DATE" : "DATE-TIME";
+  const toDate = (value: string) => new Date(allDay ? value : `${value}Z`);
+  const endDate = toDate(end);
+  // The form shows the last day of an all-day event. DTEND is the day after.
+  if (allDay) endDate.setUTCDate(endDate.getUTCDate() + 1);
+  return { start: { type, date: toDate(start) }, end: { type, date: endDate } };
+};
 
 interface UseEventFormParams {
   event: Partial<IcsEvent> | null;
@@ -46,8 +56,7 @@ export const useEventForm = ({
   const [location, setLocation] = useState("");
   const [startDateTime, setStartDateTime] = useState("");
   const [endDateTime, setEndDateTime] = useState("");
-  // Compare the values the user saw, before any conversion to an instant.
-  const [initialTime, setInitialTime] = useState({ start: "", end: "", allDay: false });
+  const [shownDateTimes, setShownDateTimes] = useState({ start: "", end: "", allDay: false });
   // Stash full datetime strings so toggling all-day off restores the original times
   const savedDateTimesRef = useRef({ start: "", end: "" });
   const [selectedCalendarUrl, setSelectedCalendarUrl] = useState(calendarUrl);
@@ -160,7 +169,7 @@ export const useEventForm = ({
       }
     }
 
-    setInitialTime({ start: initStart, end: initEnd, allDay: eventIsAllDay });
+    setShownDateTimes({ start: initStart, end: initEnd, allDay: eventIsAllDay });
     setStartDateTime(initStart);
     setEndDateTime(initEnd);
 
@@ -428,16 +437,14 @@ export const useEventForm = ({
     adapter,
   ]);
 
-  const eventTimeUpdate: EventTimeUpdate =
-    mode === "edit" &&
-    initialTime.start === startDateTime &&
-    initialTime.end === endDateTime &&
-    initialTime.allDay === isAllDay
-      ? "keepStoredTimes"
-      : "applyFormTimes";
+  // The times before the edits of the user, in the format of toIcsEvent.
+  const shownTimes = useMemo(
+    () => toFormTimes(shownDateTimes.start, shownDateTimes.end, shownDateTimes.allDay),
+    [shownDateTimes],
+  );
 
   return {
-    eventTimeUpdate,
+    shownTimes,
     // Basic fields
     title,
     setTitle,
