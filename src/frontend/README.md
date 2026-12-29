@@ -4,7 +4,14 @@ This is the Calendars frontend, built with [Vite](https://vite.dev/) and [TanSta
 
 ## Getting Started
 
-Start the development server, from the root of the repository:
+Run these commands from the root of the repository. The first time, prepare the
+project and start all the services:
+
+```bash
+make bootstrap
+```
+
+After that, start the services with:
 
 ```bash
 make start

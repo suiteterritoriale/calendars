@@ -148,6 +148,9 @@ services:
     volumes:
       - ./src/frontend/:/home/frontend/
       - /home/frontend/node_modules
+      # series-split-fixtures.test.ts compares its output with these files.
+      # Only `make update-fixtures-front` can write them.
+      - ./src/backend/core/tests/fixtures/series_split:/home/backend/core/tests/fixtures/series_split:${SPLIT_FIXTURES_MODE:-ro}
     ports:
       - "8930:8930"
 
