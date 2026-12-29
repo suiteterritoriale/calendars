@@ -218,8 +218,7 @@ test-front: ## run the frontend tests
 .PHONY: test-front
 
 update-fixtures-front: ## write the series split fixtures again, after a change of the output
-	@SPLIT_FIXTURES_MODE=rw $(COMPOSE) run --rm --no-deps frontend-dev \
-		npx vitest run series-split-fixtures -u
+	@SPLIT_FIXTURES_MODE=rw bin/front npx vitest run series-split-fixtures -u
 .PHONY: update-fixtures-front
 
 # -- E2E Tests
