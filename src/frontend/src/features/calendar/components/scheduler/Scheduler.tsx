@@ -82,7 +82,7 @@ export const Scheduler = ({ defaultCalendarUrl }: SchedulerProps) => {
 
   const preferredCalendarUrl = getDefaultCalendar(orderedCalendars, visibleCalendarUrls)?.url;
 
-  // Initialize calendar URL from context
+  // Keep the first default as a fallback for mobile events without a calendar URL.
   useEffect(() => {
     if (preferredCalendarUrl && !calendarUrl) {
       setCalendarUrl(defaultCalendarUrl || preferredCalendarUrl);
@@ -90,8 +90,7 @@ export const Scheduler = ({ defaultCalendarUrl }: SchedulerProps) => {
   }, [preferredCalendarUrl, defaultCalendarUrl, calendarUrl]);
 
   // A new event goes to the default calendar. This changes when the user
-  // shows or hides a calendar. Do not use `calendarUrl` here: it keeps its
-  // first value, because a change rebuilds the calendar grid.
+  // shows or hides a calendar.
   const newEventCalendarUrl = defaultCalendarUrl || preferredCalendarUrl || "";
 
   // Check scheduling capabilities on mount
@@ -158,7 +157,6 @@ export const Scheduler = ({ defaultCalendarUrl }: SchedulerProps) => {
     containerRef,
     calendarRef,
     isConnected,
-    calendarUrl,
     caldavService,
     adapter,
     visibleCalendarUrlsRef,

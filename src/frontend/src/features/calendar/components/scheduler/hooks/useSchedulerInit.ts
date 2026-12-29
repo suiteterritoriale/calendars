@@ -44,7 +44,6 @@ interface UseSchedulerInitProps {
   containerRef: MutableRefObject<HTMLDivElement | null>;
   calendarRef: MutableRefObject<CalendarApi | null>;
   isConnected: boolean;
-  calendarUrl: string;
   caldavService: CalDavService;
   adapter: EventCalendarAdapter;
   visibleCalendarUrlsRef: MutableRefObject<Set<string>>;
@@ -63,7 +62,6 @@ export const useSchedulerInit = ({
   containerRef,
   calendarRef,
   isConnected,
-  calendarUrl,
   caldavService,
   adapter,
   visibleCalendarUrlsRef,
@@ -358,7 +356,6 @@ export const useSchedulerInit = ({
     // Event handlers are accessed via handlersRef to prevent calendar recreation on handler changes.
   }, [
     isConnected,
-    calendarUrl,
     locale,
     firstDayOfWeek,
     formatDayHeader,

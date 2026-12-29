@@ -32,9 +32,17 @@ const calendarRef: { current: CalendarApi | null } = { current: null };
 const services = {
   calendarRef,
   isConnected: true,
-  visibleCalendarUrls: new Set<string>(),
-  caldavService: { getSchedulingCapabilities: vi.fn() },
-  adapter: {},
+  visibleCalendarUrls: new Set([calendar.url]),
+  caldavService: {
+    getSchedulingCapabilities: vi.fn(),
+    fetchEvents: vi.fn().mockResolvedValue({ success: true, data: [{ data: { events: [] } }] }),
+  },
+  adapter: {
+    createCalendarColorMap: () => new Map(),
+    toEventCalendarEvents: () => [
+      { id: "meeting", start: new Date(2026, 11, 29, 10), end: new Date(2026, 11, 29, 11) },
+    ],
+  },
 };
 
 let root: Root;
@@ -66,15 +74,6 @@ const renderInView = async (view: string) => {
   );
 };
 
-/** Runs a change that must make the scheduler create the calendar again. */
-const recreate = async (change: () => unknown) => {
-  const previous = calendarRef.current;
-  await act(async () => {
-    await change();
-  });
-  expect(calendarRef.current).not.toBe(previous);
-};
-
 const openDayView = async () => {
   await act(async () => calendarRef.current!.setOption("view", "timeGridDay"));
   return calendarRef.current!.getView().currentStart;
@@ -102,7 +101,11 @@ describe("Scheduler date", () => {
     "opens the day view on today after a page load in %s",
     async (view) => {
       await renderInView(view);
-      await recreate(() => loadCalendars());
+      const grid = calendarRef.current;
+      await act(async () => loadCalendars());
+
+      expect(calendarRef.current).toBe(grid);
+      expect(grid!.getEvents().map((event) => event.id)).toEqual(["meeting"]);
 
       expect(calendarRef.current!.getView().type).toBe(view);
       expect(await openDayView()).toEqual(new Date(2026, 11, 29));
@@ -111,9 +114,11 @@ describe("Scheduler date", () => {
 
   it("keeps the date of the user when the locale changes", async () => {
     await renderInView("timeGridWeek");
-    await recreate(() => loadCalendars());
+    await act(async () => loadCalendars());
     await act(async () => calendarRef.current!.next());
-    await recreate(() => i18n.changeLanguage("en"));
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
 
     // The week starts on Sunday in English.
     expect(calendarRef.current!.getView().currentStart).toEqual(new Date(2027, 0, 3));
