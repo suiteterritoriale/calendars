@@ -17,7 +17,7 @@ const eventUrl = calendarUrl + "team.ics";
 afterEach(() => vi.unstubAllGlobals());
 
 /** Exercise the form, scheduler and DAV service. Check the request sent to a stub HTTP server. */
-function open(times: readonly string[], recurring = true) {
+function open(times: readonly string[], recurring = true, dayOffset = 0) {
   const file = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -39,6 +39,9 @@ function open(times: readonly string[], recurring = true) {
   const event = structuredClone(stored);
   if (event.start.local) event.start.date = event.start.local.date;
   if (event.end?.local) event.end.date = event.end.local.date;
+  for (const value of [event.start, event.end]) {
+    if (value) value.date.setUTCDate(value.date.getUTCDate() + dayOffset);
+  }
   const writes: string[] = [];
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     if (init.method === "PUT") writes.push(String(init.body));
@@ -123,6 +126,13 @@ describe("saving a title without rescheduling (#259)", () => {
     expect(saved.attendees?.[0].partstat).toBe("ACCEPTED");
   });
 
+  it("keeps the first date when the organizer opens a later meeting", async () => {
+    const { form, save, stored } = open(paris, true, 7);
+    expect(form.current.startDateTime).toBe("2026-12-14T00:30");
+    act(() => form.current.setTitle("New title"));
+    expect((await save()).start).toEqual(stored.start);
+  });
+
   it("does not substitute the displayed time when the stored schedule is unavailable", async () => {
     const { form, save, writes } = open(paris);
     act(() => form.current.setTitle("New title"));
@@ -131,6 +141,19 @@ describe("saving a title without rescheduling (#259)", () => {
       return new Response(null, { status: 404 });
     });
     await expect(save()).rejects.toThrow();
+    expect(writes).toHaveLength(0);
+  });
+
+  it("stops if the resource no longer contains the selected event", async () => {
+    const { form, save, writes } = open(paris);
+    act(() => form.current.setTitle("New title"));
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      if (init.method === "PUT") writes.push(String(init.body));
+      return new Response(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nEND:VCALENDAR\r\n",
+      );
+    });
+    await expect(save()).rejects.toThrow("Stored event not found");
     expect(writes).toHaveLength(0);
   });
 

@@ -474,6 +474,9 @@ export const useSchedulerHandlers = ({
         if (fetchResult.success && fetchResult.data) {
           sourceEvents = fetchResult.data.data.events ?? [];
           const sourceEvent = sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
+          if (!sourceEvent && timeEdit === "keep") {
+            throw new Error("Stored event not found");
+          }
           if (sourceEvent) {
             if (timeEdit === "keep") {
               // The displayed occurrence can have a different date from the master.
