@@ -1,6 +1,3 @@
-/** A change to the title must leave the stored times and duration intact. */
-export type TimeEdit = "keep" | "change";
-
 /**
  * Keep the local time when moving a meeting to another date.
  * An unchanged date keeps its exact instant, including the second

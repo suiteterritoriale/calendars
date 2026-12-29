@@ -79,7 +79,7 @@ function open(times: readonly string[], recurring = true, dayOffset = 0) {
         form.current.toIcsEvent(),
         calendarUrl,
         recurring ? "all" : undefined,
-        form.current.timeEdit,
+        form.current.eventTimeUpdate,
       ),
     );
     expect(writes).toHaveLength(1);

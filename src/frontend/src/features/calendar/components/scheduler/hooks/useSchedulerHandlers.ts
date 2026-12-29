@@ -6,7 +6,6 @@
 import { useCallback, useState, MutableRefObject } from "react";
 import { IcsEvent, IcsDateObject } from "ts-ics";
 import { useTranslation } from "react-i18next";
-import type { TimeEdit } from "@/model/time";
 import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
@@ -35,7 +34,12 @@ import type {
 import type { CalDavService } from "../../../services/dav/CalDavService";
 
 import type { CalDavResponse } from "../../../services/dav/types/caldav-service";
-import type { EventModalState, RecurringDeleteOption, RecurringEditOption } from "../types";
+import type {
+  EventModalState,
+  EventTimeUpdate,
+  RecurringDeleteOption,
+  RecurringEditOption,
+} from "../types";
 
 // Get browser timezone
 const BROWSER_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -350,7 +354,7 @@ export const useSchedulerHandlers = ({
       event: IcsEvent,
       targetCalendarUrl: string,
       option?: RecurringEditOption,
-      timeEdit: TimeEdit = "change",
+      eventTimeUpdate: EventTimeUpdate = "applyFormTimes",
     ) => {
       if (modalState.mode === "create") {
         const result = await caldavService.createEvent({
@@ -468,17 +472,17 @@ export const useSchedulerHandlers = ({
 
         const isRecurring = !!event.recurrenceRule;
         const fetchResult = await caldavService.fetchEvent(modalState.eventUrl);
-        if (timeEdit === "keep" && (!fetchResult.success || !fetchResult.data)) {
+        if (eventTimeUpdate === "keepStoredTimes" && (!fetchResult.success || !fetchResult.data)) {
           throw davFailure(fetchResult, "Could not read the stored schedule");
         }
         if (fetchResult.success && fetchResult.data) {
           sourceEvents = fetchResult.data.data.events ?? [];
           const sourceEvent = sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
-          if (!sourceEvent && timeEdit === "keep") {
+          if (!sourceEvent && eventTimeUpdate === "keepStoredTimes") {
             throw new Error("Stored event not found");
           }
           if (sourceEvent) {
-            if (timeEdit === "keep") {
+            if (eventTimeUpdate === "keepStoredTimes") {
               // The displayed occurrence can have a different date from the master.
               eventToUpdate = {
                 ...event,

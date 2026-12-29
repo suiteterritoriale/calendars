@@ -11,7 +11,6 @@ import type {
   IcsEventStatusType,
   IcsTimeTransparentType,
 } from "ts-ics";
-import type { TimeEdit } from "@/model/time";
 import type { CalDavCalendar } from "../../services/dav/types/caldav-service";
 import type { EventCalendarAdapter } from "../../services/dav/EventCalendarAdapter";
 
@@ -24,6 +23,8 @@ export type RecurringDeleteOption = "this" | "future" | "all";
  * Options for editing recurring events.
  */
 export type RecurringEditOption = "this" | "future" | "all";
+
+export type EventTimeUpdate = "keepStoredTimes" | "applyFormTimes";
 
 /**
  * Props for the EventModal component.
@@ -39,7 +40,7 @@ export interface EventModalProps {
     event: IcsEvent,
     calendarUrl: string,
     option: RecurringEditOption | undefined,
-    timeEdit: TimeEdit,
+    eventTimeUpdate: EventTimeUpdate,
   ) => Promise<void>;
   onDelete?: (
     event: IcsEvent,

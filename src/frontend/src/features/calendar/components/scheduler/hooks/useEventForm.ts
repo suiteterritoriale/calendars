@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { TimeEdit } from "@/model/time";
 import { cleanEventForDisplay } from "../utils/eventDisplayRules";
 import {
   formatDateTimeLocal,
@@ -21,7 +20,7 @@ import type {
 import type { EventCalendarAdapter } from "../../../services/dav/EventCalendarAdapter";
 import { hidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
-import type { AttachmentMeta, EventFormSectionId } from "../types";
+import type { AttachmentMeta, EventFormSectionId, EventTimeUpdate } from "../types";
 
 const BROWSER_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -429,16 +428,16 @@ export const useEventForm = ({
     adapter,
   ]);
 
-  const timeEdit: TimeEdit =
+  const eventTimeUpdate: EventTimeUpdate =
     mode === "edit" &&
     initialTime.start === startDateTime &&
     initialTime.end === endDateTime &&
     initialTime.allDay === isAllDay
-      ? "keep"
-      : "change";
+      ? "keepStoredTimes"
+      : "applyFormTimes";
 
   return {
-    timeEdit,
+    eventTimeUpdate,
     // Basic fields
     title,
     setTitle,
