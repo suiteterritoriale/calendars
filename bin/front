@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+
+# Run a command in the frontend container, from src/frontend/.
+#
+# usage: bin/front npx vitest run path/to/file.test.ts
+
+source "$(dirname "${BASH_SOURCE[0]}")/_config.sh"
+
+# GID 1000 owns node_modules in the image (see frontend-dev in compose.yaml).
+USER_ID="$(id -u):1000"
+
+_dc_run --no-deps frontend-dev "$@"

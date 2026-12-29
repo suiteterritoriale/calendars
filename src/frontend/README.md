@@ -4,20 +4,20 @@ This is the Calendars frontend, built with [Vite](https://vite.dev/) and [TanSta
 
 ## Getting Started
 
-Install dependencies and run the development server:
+Start the development server, from the root of the repository:
 
 ```bash
-npm install
-npm run dev
+make start
 ```
 
-Open [http://localhost:8930](http://localhost:8930) — Vite serves on the same
-port whether you run `npm run dev` locally or via `make start`.
+Open [http://localhost:8930](http://localhost:8930).
 
 Routes are file-based under `src/routes/`. The TanStack Router code generator
 produces `src/routes.gen.ts` as part of `npm run dev` / `npm run build`.
 
 ## Useful scripts
+
+Run them in the container with `bin/front`, for example `bin/front npm run test`.
 
 - `npm run dev` — start the Vite dev server.
 - `npm run build` — type-check and produce a production build in `dist/`.

@@ -160,8 +160,10 @@ services:
       # make it use the system store instead.
       NODE_OPTIONS: --use-openssl-ca
       SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+    # Only the frontend: a dependency script must not reach .git or bin/,
+    # whose files run on the host.
     volumes:
-      - ".:/app"
+      - ./src/frontend:/app/src/frontend
 
   # CalDAV Server
   caldav:

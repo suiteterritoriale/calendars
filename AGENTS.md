@@ -27,7 +27,8 @@ API, and a worker task imports it.
 
 The commands run in Docker, except Playwright in `make test-e2e`: it runs on the
 host and needs `npm install` in `src/e2e/`. `make help` lists them all, and
-`README.md` has the setup and the test users.
+`README.md` has the setup and the test users. Do not run `npm` or `npx` on the
+host for `src/frontend/`. A new worktree needs `make create-env-files` first.
 
 ```bash
 make start                                # all services, http://localhost:8930
@@ -35,6 +36,7 @@ make test-back -- path/to/test.py::TestClass::test_method   # from src/backend/
 make lint-back                            # ruff format, ruff --fix, pylint
 make test-front -- path/to/file.test.ts   # from src/frontend/
 make lint-front                           # oxfmt, tsc, oxlint
+bin/front npx tsc --noEmit                # any other frontend command
 make test-e2e -- --project chromium       # stops the running services first
 ```
 
