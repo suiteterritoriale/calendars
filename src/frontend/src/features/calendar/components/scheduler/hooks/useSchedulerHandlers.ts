@@ -10,6 +10,7 @@ import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
 import { splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
+import { toWallClock } from "../../../services/dav/helpers/timezone";
 import {
   hidesAttendees,
   meetingHidesAttendees,
@@ -34,7 +35,12 @@ import type {
 import type { CalDavService } from "../../../services/dav/CalDavService";
 
 import type { CalDavResponse } from "../../../services/dav/types/caldav-service";
-import type { EventModalState, RecurringDeleteOption, RecurringEditOption } from "../types";
+import type {
+  EventModalState,
+  EventTimeUpdate,
+  RecurringDeleteOption,
+  RecurringEditOption,
+} from "../types";
 
 // Get browser timezone
 const BROWSER_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -60,40 +66,34 @@ async function withEtagRetry<T>(
   return attempt(refresh.data.etag);
 }
 
+/** Set the date of a value from the form ("fake UTC"). */
+const withDate = (value: IcsDateObject, date: Date): IcsDateObject => ({
+  ...value,
+  date,
+  local: value.local && { ...value.local, date },
+});
+
 /**
- * Merge source event's date (year/month/day) with form event's time
- * (hours/minutes/seconds). Both use the "fake UTC" pattern where
- * UTC components represent local timezone values.
+ * Apply the times of the form to the series. The form can show a later
+ * occurrence, so the series keeps its own first day, read in the timezone
+ * of the form. The duration comes from the form.
  */
-function mergeSourceDateWithFormTime(
-  sourceDate: IcsDateObject,
-  formDate: IcsDateObject,
-): IcsDateObject {
-  const src = sourceDate.date;
-  const frm = formDate.date;
-
-  const merged = new Date(
-    Date.UTC(
-      src.getUTCFullYear(),
-      src.getUTCMonth(),
-      src.getUTCDate(),
-      frm.getUTCHours(),
-      frm.getUTCMinutes(),
-      frm.getUTCSeconds(),
-    ),
-  );
-
+const withFormTimes = (source: IcsEvent, event: IcsEvent): Pick<IcsEvent, "start" | "end"> => {
+  const firstDay =
+    source.start.type === "DATE"
+      ? source.start.date
+      : toWallClock(source.start.date, BROWSER_TIMEZONE);
+  const start = new Date(event.start.date);
+  start.setUTCFullYear(firstDay.getUTCFullYear(), firstDay.getUTCMonth(), firstDay.getUTCDate());
+  const shift = start.getTime() - event.start.date.getTime();
   return {
-    ...formDate,
-    date: merged,
-    local: formDate.local
-      ? {
-          ...formDate.local,
-          date: merged,
-        }
-      : undefined,
+    start: withDate(event.start, start),
+    end:
+      event.end && source.end
+        ? withDate(event.end, new Date(event.end.date.getTime() + shift))
+        : undefined,
   };
-}
+};
 
 type ECEvent = EventCalendarEvent;
 
@@ -346,7 +346,12 @@ export const useSchedulerHandlers = ({
    * For recurring events, `option` determines the scope of the edit.
    */
   const handleModalSave = useCallback(
-    async (event: IcsEvent, targetCalendarUrl: string, option?: RecurringEditOption) => {
+    async (
+      event: IcsEvent,
+      targetCalendarUrl: string,
+      option?: RecurringEditOption,
+      eventTimeUpdate: EventTimeUpdate = "applyFormTimes",
+    ) => {
       if (modalState.mode === "create") {
         const result = await caldavService.createEvent({
           calendarUrl: targetCalendarUrl,
@@ -463,33 +468,43 @@ export const useSchedulerHandlers = ({
 
         const isRecurring = !!event.recurrenceRule;
         const fetchResult = await caldavService.fetchEvent(modalState.eventUrl);
+        if (eventTimeUpdate === "keepStoredTimes" && (!fetchResult.success || !fetchResult.data)) {
+          throw davFailure(fetchResult, "Could not read the stored schedule");
+        }
         if (fetchResult.success && fetchResult.data) {
           sourceEvents = fetchResult.data.data.events ?? [];
           const sourceEvent = sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
+          if (!sourceEvent && eventTimeUpdate === "keepStoredTimes") {
+            throw new Error("Stored event not found");
+          }
           if (sourceEvent) {
-            if (isRecurring) {
-              // Recurring series: keep sourceEvent's date to preserve DTSTART,
-              // but apply user's time changes (hours/minutes) from the form.
-              const mergedStart = mergeSourceDateWithFormTime(sourceEvent.start, event.start);
-              const mergedEnd = event.end
-                ? mergeSourceDateWithFormTime(sourceEvent.end!, event.end)
-                : undefined;
-
+            // Without its rule, the series becomes the occurrence in the form.
+            const removesRule = !isRecurring && !!sourceEvent.recurrenceRule;
+            if (eventTimeUpdate === "keepStoredTimes" && !removesRule) {
+              // The displayed occurrence can have a different date from the master.
               eventToUpdate = {
                 ...event,
-                start: mergedStart,
-                end: mergedEnd,
+                start: sourceEvent.start,
+                end: sourceEvent.end,
                 duration: sourceEvent.duration,
+              } as IcsEvent;
+            } else if (isRecurring) {
+              eventToUpdate = {
+                ...event,
+                ...withFormTimes(sourceEvent, event),
+                duration: sourceEvent.duration,
+              } as IcsEvent;
+            } else {
+              eventToUpdate = { ...event, duration: sourceEvent.duration } as IcsEvent;
+            }
+
+            if (isRecurring) {
+              eventToUpdate = {
+                ...eventToUpdate,
                 recurrenceId: undefined,
                 exceptionDates: sourceEvent.exceptionDates,
                 attendees: withPartstatsFrom(event.attendees, sourceEvent),
-              } as IcsEvent;
-            } else {
-              // Non-recurring: use form dates directly (user can change date)
-              eventToUpdate = {
-                ...event,
-                duration: sourceEvent.duration,
-              } as IcsEvent;
+              };
             }
           }
           etag = fetchResult.data.etag;

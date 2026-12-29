@@ -24,6 +24,8 @@ export type RecurringDeleteOption = "this" | "future" | "all";
  */
 export type RecurringEditOption = "this" | "future" | "all";
 
+export type EventTimeUpdate = "keepStoredTimes" | "applyFormTimes";
+
 /**
  * Props for the EventModal component.
  */
@@ -34,7 +36,12 @@ export interface EventModalProps {
   calendarUrl: string;
   calendars: CalDavCalendar[];
   adapter: EventCalendarAdapter;
-  onSave: (event: IcsEvent, calendarUrl: string, option?: RecurringEditOption) => Promise<void>;
+  onSave: (
+    event: IcsEvent,
+    calendarUrl: string,
+    option: RecurringEditOption | undefined,
+    eventTimeUpdate: EventTimeUpdate,
+  ) => Promise<void>;
   onDelete?: (
     event: IcsEvent,
     calendarUrl: string,

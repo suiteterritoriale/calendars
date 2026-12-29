@@ -20,7 +20,7 @@ import type {
 import type { EventCalendarAdapter } from "../../../services/dav/EventCalendarAdapter";
 import { hidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
-import type { AttachmentMeta, EventFormSectionId } from "../types";
+import type { AttachmentMeta, EventFormSectionId, EventTimeUpdate } from "../types";
 
 const BROWSER_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -46,6 +46,8 @@ export const useEventForm = ({
   const [location, setLocation] = useState("");
   const [startDateTime, setStartDateTime] = useState("");
   const [endDateTime, setEndDateTime] = useState("");
+  // Compare the values the user saw, before any conversion to an instant.
+  const [initialTime, setInitialTime] = useState({ start: "", end: "", allDay: false });
   // Stash full datetime strings so toggling all-day off restores the original times
   const savedDateTimesRef = useRef({ start: "", end: "" });
   const [selectedCalendarUrl, setSelectedCalendarUrl] = useState(calendarUrl);
@@ -158,6 +160,7 @@ export const useEventForm = ({
       }
     }
 
+    setInitialTime({ start: initStart, end: initEnd, allDay: eventIsAllDay });
     setStartDateTime(initStart);
     setEndDateTime(initEnd);
 
@@ -425,7 +428,16 @@ export const useEventForm = ({
     adapter,
   ]);
 
+  const eventTimeUpdate: EventTimeUpdate =
+    mode === "edit" &&
+    initialTime.start === startDateTime &&
+    initialTime.end === endDateTime &&
+    initialTime.allDay === isAllDay
+      ? "keepStoredTimes"
+      : "applyFormTimes";
+
   return {
+    eventTimeUpdate,
     // Basic fields
     title,
     setTitle,
