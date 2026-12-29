@@ -8,13 +8,13 @@ afterEach(() => {
 it("uses the host implementation without loading the polyfill", async () => {
   const native = {};
   vi.stubGlobal("Temporal", native);
-  vi.doMock("@js-temporal/polyfill", () => {
+  vi.doMock("temporal-polyfill", () => {
     throw new Error("Unexpected polyfill import");
   });
   try {
     expect((await import("../temporal")).Temporal).toBe(native);
   } finally {
-    vi.doUnmock("@js-temporal/polyfill");
+    vi.doUnmock("temporal-polyfill");
   }
 });
 
