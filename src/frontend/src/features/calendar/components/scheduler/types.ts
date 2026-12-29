@@ -11,6 +11,7 @@ import type {
   IcsEventStatusType,
   IcsTimeTransparentType,
 } from "ts-ics";
+import type { TimeEdit } from "@/model/time";
 import type { CalDavCalendar } from "../../services/dav/types/caldav-service";
 import type { EventCalendarAdapter } from "../../services/dav/EventCalendarAdapter";
 
@@ -34,7 +35,12 @@ export interface EventModalProps {
   calendarUrl: string;
   calendars: CalDavCalendar[];
   adapter: EventCalendarAdapter;
-  onSave: (event: IcsEvent, calendarUrl: string, option?: RecurringEditOption) => Promise<void>;
+  onSave: (
+    event: IcsEvent,
+    calendarUrl: string,
+    option: RecurringEditOption | undefined,
+    timeEdit: TimeEdit,
+  ) => Promise<void>;
   onDelete?: (
     event: IcsEvent,
     calendarUrl: string,

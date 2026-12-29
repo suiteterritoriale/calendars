@@ -1,0 +1,147 @@
+import { act } from "react";
+import { CalDavService } from "../../../../services/dav/CalDavService";
+import { EventCalendarAdapter } from "../../../../services/dav/EventCalendarAdapter";
+import { parseIcs } from "../../../../services/dav/helpers/ics";
+import { renderHook } from "../../../calendar-list/hooks/__tests__/render-hook";
+import { useEventForm } from "../useEventForm";
+import { useSchedulerHandlers } from "../useSchedulerHandlers";
+
+vi.mock("@/features/auth/Auth", () => ({ useAuth: () => ({ user: null }) }));
+vi.mock("@/features/ui/components/toaster/Toaster", () => ({
+  addErrorToast: vi.fn(),
+  addSuccessToast: vi.fn(),
+}));
+
+const calendarUrl = "http://srv/cal/A/";
+const eventUrl = calendarUrl + "team.ics";
+afterEach(() => vi.unstubAllGlobals());
+
+/** Exercise the form, scheduler and DAV service. Check the request sent to a stub HTTP server. */
+function open(times: readonly string[], recurring = true) {
+  const file = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//test//EN",
+    "BEGIN:VEVENT",
+    "UID:team",
+    "DTSTAMP:20261001T000000Z",
+    ...times,
+    ...(recurring ? ["RRULE:FREQ=DAILY"] : []),
+    "SUMMARY:Meeting",
+    "ORGANIZER:mailto:org@x.test",
+    "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@x.test",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+  const [stored] = parseIcs(file).events!;
+  // The grid supplies the clock readings of the selected occurrence.
+  const event = structuredClone(stored);
+  if (event.start.local) event.start.date = event.start.local.date;
+  if (event.end?.local) event.end.date = event.end.local.date;
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    if (init.method === "PUT") writes.push(String(init.body));
+    return new Response(init.method === "GET" ? file : null, { headers: { etag: '"version"' } });
+  });
+  const adapter = new EventCalendarAdapter();
+  const caldavService = new CalDavService();
+  caldavService["_calendars"].set(calendarUrl, {
+    url: calendarUrl,
+    displayName: "Calendar",
+    includeInAvailability: true,
+  });
+  const form = renderHook(() =>
+    useEventForm({
+      event,
+      adapter,
+      calendarUrl,
+      mode: "edit",
+      organizer: stored.organizer,
+    }),
+  );
+  const handlers = renderHook(() =>
+    useSchedulerHandlers({
+      adapter,
+      caldavService,
+      calendarUrl,
+      calendarRef: { current: null },
+      setModalState: vi.fn(),
+      modalState: { isOpen: true, mode: "edit", event, calendarUrl, eventUrl, etag: '"version"' },
+    }),
+  );
+  const save = async () => {
+    await act(() =>
+      handlers.current.handleModalSave(
+        form.current.toIcsEvent(),
+        calendarUrl,
+        recurring ? "all" : undefined,
+        form.current.timeEdit,
+      ),
+    );
+    expect(writes).toHaveLength(1);
+    return parseIcs(writes[0]).events![0];
+  };
+  return { form, stored, save, writes };
+}
+
+const paris = [
+  "DTSTART;TZID=Europe/Paris:20261207T003000",
+  "DTEND;TZID=Europe/Paris:20261207T010000",
+];
+describe("saving a title without rescheduling (#259)", () => {
+  it.each([
+    ["Paris after midnight", paris, true],
+    [
+      "New York in the evening",
+      [
+        "DTSTART;TZID=America/New_York:20261207T200000",
+        "DTEND;TZID=America/New_York:20261207T210000",
+      ],
+      true,
+    ],
+    [
+      "a single meeting in another zone",
+      ["DTSTART;TZID=Asia/Tokyo:20261207T080000", "DTEND;TZID=Asia/Tokyo:20261207T090000"],
+      false,
+    ],
+    ["an all-day event", ["DTSTART;VALUE=DATE:20261207", "DTEND;VALUE=DATE:20261209"], false],
+    ["a UTC series", ["DTSTART:20261025T013000Z", "DTEND:20261025T023000Z"], true],
+    [
+      "a meeting with a duration",
+      ["DTSTART;TZID=Europe/Paris:20261207T003000", "DURATION:PT30M"],
+      true,
+    ],
+  ] as const)("preserves the schedule and reply for %s", async (_name, times, recurring) => {
+    const { form, stored, save } = open(times, recurring);
+    act(() => form.current.setTitle("New title"));
+    const saved = await save();
+    expect(saved.summary).toBe("New title");
+    expect(saved.start).toEqual(stored.start);
+    expect(saved.end).toEqual(stored.end);
+    expect(saved.duration).toEqual(stored.duration);
+    expect(saved.attendees?.[0].partstat).toBe("ACCEPTED");
+  });
+
+  it("does not substitute the displayed time when the stored schedule is unavailable", async () => {
+    const { form, save, writes } = open(paris);
+    act(() => form.current.setTitle("New title"));
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      if (init.method === "PUT") writes.push(String(init.body));
+      return new Response(null, { status: 404 });
+    });
+    await expect(save()).rejects.toThrow();
+    expect(writes).toHaveLength(0);
+  });
+
+  it("applies a real time change and resets the guest response", async () => {
+    const { form, save } = open(paris, false);
+    act(() => {
+      form.current.setStartDateTime("2026-12-07T10:00");
+      form.current.setEndDateTime("2026-12-07T10:30");
+    });
+    const saved = await save();
+    expect(saved.start.local?.date.getUTCHours()).toBe(10);
+    expect(saved.attendees?.[0].partstat).toBe("NEEDS-ACTION");
+  });
+});
