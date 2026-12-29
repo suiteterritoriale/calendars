@@ -13,7 +13,7 @@ USER_ID="$(id -u):1000"
 
 # node_modules comes from the image. Build the image again if it was made from
 # another lockfile, for example the one of another branch.
-if ! docker run --rm --entrypoint cat calendars:frontend-development \
+if ! docker run --rm --pull=never --entrypoint cat calendars:frontend-development \
     /home/frontend/package-lock.json 2>/dev/null |
     cmp -s - "${REPO_DIR}/src/frontend/package-lock.json"; then
     _docker_compose build frontend-dev
