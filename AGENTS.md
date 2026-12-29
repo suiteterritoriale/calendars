@@ -36,7 +36,7 @@ make test-back -- path/to/test.py::TestClass::test_method   # from src/backend/
 make lint-back                            # ruff format, ruff --fix, pylint
 make test-front -- path/to/file.test.ts   # from src/frontend/
 make lint-front                           # oxfmt, tsc, oxlint
-bin/front npx tsc --noEmit                # any other frontend command
+bin/front npm run ts:check                # any other frontend command
 make test-e2e -- --project chromium       # stops the running services first
 ```
 

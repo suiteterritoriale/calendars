@@ -110,8 +110,8 @@ $ make help
 ```
 
 The `frontend-dev` container runs Vite with hot reload. To run another frontend
-command, use `bin/front`. It keeps the npm packages away from the files and keys
-of your computer:
+command, use `bin/front`. The npm packages then see only `src/frontend/` and the
+environment of the container, not the other files and keys of your computer:
 
 ```bash
 $ bin/front npx vitest run src/path/to/file.test.ts
