@@ -1,4 +1,4 @@
-import { Temporal } from "@/model/temporal";
+import { Temporal } from "@/temporal";
 import { moveThisAndFuture } from "@/model/series";
 import { parseIcs } from "../helpers/ics";
 import { readMonthlySeries } from "../helpers/readMonthlySeries";

@@ -1,4 +1,4 @@
-import { Temporal } from "@/model/temporal";
+import { Temporal } from "@/temporal";
 import { expectTypeOf } from "vitest";
 import { moveToDate } from "../time";
 
