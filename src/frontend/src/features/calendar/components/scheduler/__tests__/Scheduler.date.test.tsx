@@ -112,6 +112,16 @@ describe("Scheduler date", () => {
     },
   );
 
+  it("keeps the date of the user after a navigation before the calendars load", async () => {
+    await renderInView("timeGridWeek");
+    await act(async () => calendarRef.current!.next());
+    await act(async () => loadCalendars());
+
+    expect(calendarRef.current!.getView().currentStart).toEqual(new Date(2027, 0, 4));
+    expect(calendarRef.current!.getEvents().map((event) => event.id)).toEqual(["meeting"]);
+    expect(await openDayView()).toEqual(new Date(2027, 0, 5));
+  });
+
   it("keeps the date of the user when the locale changes", async () => {
     await renderInView("timeGridWeek");
     await act(async () => loadCalendars());
