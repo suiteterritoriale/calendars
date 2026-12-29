@@ -11,7 +11,8 @@ La Suite Calendars has three parts, and an end-to-end test suite:
 
 Events do not go through the REST API. The frontend reads and writes them with
 CalDAV (`src/frontend/src/features/calendar/services/dav/`), through the Django
-proxy.
+proxy. The exception is the ICS import: the frontend sends the file to the REST
+API, and a worker task imports it.
 
 ## Rules
 
@@ -24,8 +25,9 @@ proxy.
 
 ## Commands
 
-The commands run in Docker. `make help` lists them all, and `README.md` has the
-setup and the test users.
+The commands run in Docker, except Playwright in `make test-e2e`: it runs on the
+host and needs `npm install` in `src/e2e/`. `make help` lists them all, and
+`README.md` has the setup and the test users.
 
 ```bash
 make start                                # all services, http://localhost:8930
