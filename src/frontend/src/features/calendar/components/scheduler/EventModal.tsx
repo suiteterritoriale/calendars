@@ -268,7 +268,7 @@ export const EventModal = ({
     if (!canSave) return;
     setIsLoading(true);
     try {
-      await onSave(toSavedEvent(option), form.selectedCalendarUrl, option);
+      await onSave(toSavedEvent(option), form.selectedCalendarUrl, option, form.eventTimeUpdate);
       onClose();
     } catch (error) {
       console.error("Failed to save event:", error);
