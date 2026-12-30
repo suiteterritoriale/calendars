@@ -125,7 +125,7 @@ volumes:
 
 ```caddyfile
 calendars.example.org {
-	@backend path /api/* /external_api/* /caldav /caldav/* /.well-known/caldav /ical/* /rsvp/* /admin /admin/* /static/*
+	@backend path /api/* /external_api/* /caldav /caldav/* /.well-known/caldav /ical/* /rsvp/* /admin /admin/* /static/* /__heartbeat__/*
 	handle @backend {
 		reverse_proxy backend:8000
 	}
@@ -245,6 +245,10 @@ There is no official Helm chart. The images run on Kubernetes with the same
 settings as above. Run the two database commands as a job before each
 rollout, and do not expose the CalDAV server outside the cluster.
 
+The backend and the CalDAV server talk over plain HTTP, and their requests
+carry the API keys. Limit this traffic with a network policy. On a cluster with
+several nodes, encrypt it too, with an encrypted pod network or a service mesh.
+
 ## Calendars-Specific Configuration
 
 ### 1. Environment Configuration
@@ -274,6 +278,7 @@ frontend:
 | `/ical/*` | iCal feeds |
 | `/rsvp/*` | Answers from the invitation emails |
 | `/admin`, `/admin/*`, `/static/*` | Django admin |
+| `/__heartbeat__/*` | Health check of the backend and its database |
 
 The proxy must:
 
@@ -403,7 +408,8 @@ migrations of the CalDAV server. It is safe to run again.
 Back up:
 
 - **the PostgreSQL database**, with both schemas:
-  `docker compose exec -T postgresql pg_dump -U calendars calendars > calendars.sql`
+  `(umask 077; docker compose exec -T postgresql pg_dump -U calendars calendars > calendars.sql)`.
+  The `umask` keeps the file private to your user
 - **the environment files**. Without `DJANGO_SECRET_KEY` and `SALT_KEY`, the
   secrets stored in the database cannot be read.
 
@@ -450,8 +456,8 @@ again, and the emails still in the queue are not sent.
 
 1. **Test** with a small group of users: login, invitation, CalDAV client
 2. **Automate the backups**, and test a restore
-3. **Monitor** `/__heartbeat__/` on the backend, which also checks the
-   database, and `/__lbheartbeat__` on the frontend
+3. **Monitor** `/__heartbeat__/`, which checks the backend and its database, and
+   `/__lbheartbeat__` on the frontend
 
 For additional help, join the
 [Matrix community](https://matrix.to/#/#calendars-official:matrix.org)!
