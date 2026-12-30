@@ -134,3 +134,20 @@ export function parseAttendeeList(text: string): ParsedAttendeeList {
 
   return { attendees, invalid };
 }
+
+/**
+ * Counts the valid addresses of `text` that are not attendees or the
+ * organizer yet: the addresses that wait for Enter. A search such as "ali"
+ * is not an address: it does not count.
+ */
+export function countPendingAttendees(
+  text: string,
+  attendees: { email: string }[],
+  organizerEmail?: string,
+): number {
+  const trimmed = text.trim();
+  if (trimmed === "") return 0;
+  const present = new Set(attendees.map((a) => a.email.toLowerCase()));
+  present.add(organizerEmail?.toLowerCase() ?? "");
+  return parseAttendeeList(trimmed).attendees.filter(({ email }) => !present.has(email)).length;
+}

@@ -2,6 +2,8 @@ import {
   useState,
   useCallback,
   useRef,
+  useImperativeHandle,
+  type Ref,
   useEffect,
   useMemo,
   type ClipboardEvent,
@@ -13,22 +15,36 @@ import { useContactSearch } from "@/features/contacts/hooks/useContactSearch";
 import { suggestionKey } from "@/features/contacts/suggestionKey";
 import type { ContactSuggestion } from "@/features/contacts/types";
 import { AttendeeSuggestions } from "./AttendeeSuggestions";
-import { addInvitees, filterSuggestions, isValidEmail, parseAttendeeList } from "./attendees-utils";
+import {
+  addInvitees,
+  countPendingAttendees,
+  filterSuggestions,
+  parseAttendeeList,
+} from "./attendees-utils";
 import type { GroupAttendees } from "./hooks/useGroupAttendees";
 import { getBadgeType, getPartstatIcon } from "./partstatBadge";
 import { CircleCheck, Enter, Retry, Warning, XMark } from "@gouvfr-lasuite/ui-components/icons";
 
 import type { IcsAttendee, IcsOrganizer } from "ts-ics";
 
+export interface AttendeesInputHandle {
+  reportValidity(): boolean;
+}
+
 interface AttendeesInputProps {
+  ref?: Ref<AttendeesInputHandle>;
   attendees: IcsAttendee[];
   onChange: (attendees: IcsAttendee[]) => void;
   organizerEmail?: string;
   organizer?: IcsOrganizer;
   /** Address of an attendee that the user cannot remove. */
   lockedEmail?: string;
-  /** Reports whether the input holds non-empty text that isn't a valid email. */
-  onPendingInvalidChange?: (invalid: boolean) => void;
+  /**
+   * The text of the input. The form keeps it, so that it stays when the
+   * section folds. Without it, the input keeps its own text.
+   */
+  draft?: string;
+  onDraftChange?: (draft: string) => void;
   /** The groups that the user picks, with their pending requests. */
   groups: GroupAttendees;
   /** Show the attendees only: no invite field and no remove button. */
@@ -39,17 +55,21 @@ interface AttendeesInputProps {
 const MIN_NO_RESULTS_LENGTH = 3;
 
 export function AttendeesInput({
+  ref,
   attendees,
   onChange,
   organizerEmail,
   organizer,
   lockedEmail,
-  onPendingInvalidChange,
+  draft,
+  onDraftChange,
   groups,
   readOnly = false,
 }: AttendeesInputProps) {
   const { t } = useTranslation();
-  const [inputValue, setInputValue] = useState("");
+  const [ownDraft, setOwnDraft] = useState("");
+  const inputValue = draft ?? ownDraft;
+  const setInputValue = onDraftChange ?? setOwnDraft;
   const [error, setError] = useState<string | null>(null);
   // The suggestions change while a group is added: the highlight follows a
   // suggestion, not a position, or Enter could pick another one.
@@ -81,14 +101,33 @@ export function AttendeesInput({
     trimmedInput.length >= MIN_NO_RESULTS_LENGTH &&
     suggestions.length === 0 &&
     searchResults !== undefined;
+  const isDropdownOpen = (shouldShowDropdown && suggestions.length > 0) || hasNoResults;
 
-  const pendingCount = useMemo(() => {
-    if (trimmedInput === "") return 0;
-    const present = new Set(attendees.map((a) => a.email.toLowerCase()));
-    present.add(organizerEmail?.toLowerCase() ?? "");
-    return parseAttendeeList(trimmedInput).attendees.filter(({ email }) => !present.has(email))
-      .length;
-  }, [trimmedInput, attendees, organizerEmail]);
+  const pendingCount = useMemo(
+    () => countPendingAttendees(trimmedInput, attendees, organizerEmail),
+    [trimmedInput, attendees, organizerEmail],
+  );
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => ({
+    reportValidity() {
+      if (!trimmedInput) return true;
+      const parsed = parseAttendeeList(trimmedInput);
+      const invalid = parsed.invalid.length > 0 || parsed.attendees.length === 0;
+      if (!invalid && pendingCount === 0) return true;
+
+      setError(
+        invalid
+          ? t("calendar.attendees.invalidEmail")
+          : t("calendar.attendees.pendingAddress", { count: pendingCount }),
+      );
+      // Focusing the field opens suggestions. Close them so Enter adds the draft.
+      inputRef.current?.focus();
+      setShowSuggestions(false);
+      setHighlightedKey(null);
+      return false;
+    },
+  }));
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -100,13 +139,6 @@ export function AttendeesInput({
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
-
-  // Surface unsubmitted-but-invalid input so the parent (event modal) can keep
-  // Save disabled instead of silently dropping a half-typed attendee on save.
-  useEffect(() => {
-    onPendingInvalidChange?.(trimmedInput !== "" && !isValidEmail(trimmedInput));
-    return () => onPendingInvalidChange?.(false);
-  }, [trimmedInput, onPendingInvalidChange]);
 
   const addAttendees = useCallback(
     (text: string, fullName?: string) => {
@@ -182,6 +214,8 @@ export function AttendeesInput({
       if (e.nativeEvent.isComposing) return;
 
       if (e.key === "Escape") {
+        // Escape closes the open suggestions, not the modal around the field.
+        if (isDropdownOpen) e.stopPropagation();
         setShowSuggestions(false);
         setHighlightedKey(null);
         return;
@@ -213,7 +247,15 @@ export function AttendeesInput({
         }
       }
     },
-    [shouldShowDropdown, suggestions, highlightedIndex, selectSuggestion, addAttendees, inputValue],
+    [
+      isDropdownOpen,
+      shouldShowDropdown,
+      suggestions,
+      highlightedIndex,
+      selectSuggestion,
+      addAttendees,
+      inputValue,
+    ],
   );
 
   const shownError =
@@ -225,6 +267,9 @@ export function AttendeesInput({
       {!readOnly && (
         <div className="attendees-input__field">
           <Input
+            ref={inputRef}
+            aria-invalid={!!shownError}
+            aria-description={shownError || undefined}
             label={t("calendar.attendees.label")}
             hideLabel
             placeholder={t("calendar.attendees.placeholder")}
@@ -239,7 +284,7 @@ export function AttendeesInput({
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            onFocus={() => setShowSuggestions(true)}
+            onFocus={() => setShowSuggestions(!error)}
             state={shownError ? "error" : "default"}
             text={shownError || undefined}
             rightIcon={
@@ -257,7 +302,7 @@ export function AttendeesInput({
             }
           />
 
-          {(shouldShowDropdown && suggestions.length > 0) || hasNoResults ? (
+          {isDropdownOpen ? (
             <AttendeeSuggestions
               suggestions={suggestions}
               highlightedIndex={highlightedIndex}

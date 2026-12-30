@@ -23,6 +23,7 @@ const contact = {
 } as CalDavCalendar;
 
 let modalProps: EventModalProps | null = null;
+let visibleCalendarUrls: Set<string>;
 
 vi.mock("../../scheduler/EventModal", () => ({
   EventModal: (props: EventModalProps) => {
@@ -40,7 +41,7 @@ vi.mock("../../../contexts", () => ({
     selectedDate: new Date(),
     setSelectedDate: vi.fn(),
     orderedCalendars: [readOnly, own, contact],
-    visibleCalendarUrls: new Set([readOnly.url, contact.url]),
+    visibleCalendarUrls,
     caldavService: {},
     adapter: { getTimezoneOffset: () => 0 },
     calendarRef: { current: null },
@@ -63,6 +64,7 @@ let container: HTMLElement;
 
 beforeEach(() => {
   modalProps = null;
+  visibleCalendarUrls = new Set([readOnly.url, contact.url]);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -73,24 +75,44 @@ afterEach(() => {
   container.remove();
 });
 
+const renderPanel = async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: "en", resources: {} });
+  await act(async () =>
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <CunninghamProvider>
+          <LeftPanel />
+        </CunninghamProvider>
+      </I18nextProvider>,
+    ),
+  );
+};
+
+const openNewEvent = async () => {
+  const button = container.querySelector<HTMLElement>(".calendar-left-panel__create button");
+  await act(async () => button?.click());
+};
+
 describe("LeftPanel", () => {
   it("opens a new event in the first visible calendar that the user can write to", async () => {
-    const i18n = createInstance();
-    await i18n.init({ lng: "en", resources: {} });
-    await act(async () =>
-      root.render(
-        <I18nextProvider i18n={i18n}>
-          <CunninghamProvider>
-            <LeftPanel />
-          </CunninghamProvider>
-        </I18nextProvider>,
-      ),
-    );
-
-    const button = container.querySelector<HTMLElement>(".calendar-left-panel__create button");
-    await act(async () => button?.click());
+    await renderPanel();
+    await openNewEvent();
 
     expect(modalProps?.isOpen).toBe(true);
+    expect(modalProps?.calendarUrl).toBe(contact.url);
+  });
+
+  it("keeps the calendar of an open event form when the default calendar changes", async () => {
+    await renderPanel();
+    await openNewEvent();
+
+    visibleCalendarUrls = new Set([own.url]);
+    await renderPanel();
+    expect(modalProps?.calendarUrl).toBe(contact.url);
+
+    // A second tap returns to the open form.
+    await openNewEvent();
     expect(modalProps?.calendarUrl).toBe(contact.url);
   });
 });

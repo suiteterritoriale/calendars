@@ -47,14 +47,14 @@ mkdir -p "$DEB_DIR" "$PHP_PREFIX"
 # Source: https://launchpad.net/ubuntu/resolute/amd64/php8.5-cli
 # Format: "package_name archive_path sha256"
 PHP_DEBS=(
-  "php8.5-cli pool/main/p/php8.5/php8.5-cli_8.5.4-0ubuntu1.8_amd64.deb 0d6f08ea6484ef4bf0e0b47cb7d3193738444423fa3adab3389923e079a01f50"
-  "php8.5-fpm pool/universe/p/php8.5/php8.5-fpm_8.5.4-0ubuntu1.8_amd64.deb 9af4115f8a74658597e6c6b6ddbabe4cf372c36dcd2f80e7945cfa93a51287bc"
-  "php8.5-common pool/main/p/php8.5/php8.5-common_8.5.4-0ubuntu1.8_amd64.deb d8e3366fde5b0fff202f266f11f741798d3c3b662d87bac7ab9be6f01c8a0971"
-  "php8.5-readline pool/main/p/php8.5/php8.5-readline_8.5.4-0ubuntu1.8_amd64.deb b89fb35ae4f4abe14d32d7d7a4e3b2b02f78e8ed66daa18a6b40bf4372a92553"
-  "php8.5-pgsql pool/main/p/php8.5/php8.5-pgsql_8.5.4-0ubuntu1.8_amd64.deb 100410c58f2e5ff10d9b2ab6233bdd560c432769c88f58f92e55bc90a5b0681d"
-  "php8.5-xml pool/main/p/php8.5/php8.5-xml_8.5.4-0ubuntu1.8_amd64.deb b4fc3cf22a2504b952d4a9a772a7acd07cf4936a8aecc92ade4e0e215c4bd1b9"
-  "php8.5-mbstring pool/main/p/php8.5/php8.5-mbstring_8.5.4-0ubuntu1.8_amd64.deb b368a7fd8719e358e8fa930072a0d1048b4a63eabbec062441e62b9e116f60c7"
-  "php8.5-curl pool/main/p/php8.5/php8.5-curl_8.5.4-0ubuntu1.8_amd64.deb 0ac5c4d3092dae99b5fbd37d4d247a8a2ef389a6be7aad106ec3a2a0f5d88bc1"
+  "php8.5-cli pool/main/p/php8.5/php8.5-cli_8.5.4-0ubuntu1.9_amd64.deb 54e76ddde902ab8813250aeca599e2b757abee94d9a6d3e3805490e103137e2a"
+  "php8.5-fpm pool/universe/p/php8.5/php8.5-fpm_8.5.4-0ubuntu1.9_amd64.deb b345be6da85818d60cfaee38d37e537585df4ad3859d2b1c6d09f6c96addea53"
+  "php8.5-common pool/main/p/php8.5/php8.5-common_8.5.4-0ubuntu1.9_amd64.deb aefea40879fa140cb111a4bf30eac9aa150f29de011ce6b4b051170a35cfa0c1"
+  "php8.5-readline pool/main/p/php8.5/php8.5-readline_8.5.4-0ubuntu1.9_amd64.deb de8ee98e20f56b8ec67b76b78eb12faada9eedde2bbb0ba31607b3d1d65404f6"
+  "php8.5-pgsql pool/main/p/php8.5/php8.5-pgsql_8.5.4-0ubuntu1.9_amd64.deb ee7f383b7e26ecff259e31e87e32a3982c900c4dc74627c18a67aaec05089e8d"
+  "php8.5-xml pool/main/p/php8.5/php8.5-xml_8.5.4-0ubuntu1.9_amd64.deb 85a0eecc1167eba2a3859eb093e9b0dd5fa64b426e89b20887696a33c147d386"
+  "php8.5-mbstring pool/main/p/php8.5/php8.5-mbstring_8.5.4-0ubuntu1.9_amd64.deb 28acbca13f7e6d5465e9fc16d03858affe818753edf3abe8128808910b94ede7"
+  "php8.5-curl pool/main/p/php8.5/php8.5-curl_8.5.4-0ubuntu1.9_amd64.deb d9556b0e16e7bffe002c3fbb55f634f37b25f7085fe71532fcccfd17316aca6d"
   "php-common pool/main/p/php-defaults/php-common_99ubuntu1_all.deb 2d6417a2f74686b9b23f48126131c6fc1a142d6746e5547d85353d8190aa8f8e"
 )
 

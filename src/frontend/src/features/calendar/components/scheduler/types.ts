@@ -12,6 +12,7 @@ import type {
   IcsTimeTransparentType,
 } from "ts-ics";
 import type { CalDavCalendar } from "../../services/dav/types/caldav-service";
+import type { FormTimes } from "./utils/dateFormatters";
 import type { EventCalendarAdapter } from "../../services/dav/EventCalendarAdapter";
 
 /**
@@ -34,7 +35,12 @@ export interface EventModalProps {
   calendarUrl: string;
   calendars: CalDavCalendar[];
   adapter: EventCalendarAdapter;
-  onSave: (event: IcsEvent, calendarUrl: string, option?: RecurringEditOption) => Promise<void>;
+  onSave: (
+    event: IcsEvent,
+    calendarUrl: string,
+    option: RecurringEditOption | undefined,
+    shownTimes: FormTimes,
+  ) => Promise<void>;
   onDelete?: (
     event: IcsEvent,
     calendarUrl: string,
@@ -56,6 +62,15 @@ export interface DeleteEventModalProps {
   isOpen: boolean;
   isRecurring: boolean;
   onConfirm: (option?: RecurringDeleteOption) => void;
+  onCancel: () => void;
+}
+
+/**
+ * Props for the DiscardChangesModal component.
+ */
+export interface DiscardChangesModalProps {
+  isOpen: boolean;
+  onConfirm: () => void;
   onCancel: () => void;
 }
 

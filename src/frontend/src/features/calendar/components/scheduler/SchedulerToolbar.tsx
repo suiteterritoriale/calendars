@@ -6,6 +6,7 @@
 import { useMemo, useState, useCallback } from "react";
 import { Button, DropdownMenu, type DropdownMenuOption } from "@gouvfr-lasuite/ui-components";
 import { ChevronDown, ChevronLeft, ChevronRight } from "@gouvfr-lasuite/ui-components/icons";
+import { isWeekend, nextMonday } from "date-fns";
 import { useTranslation } from "react-i18next";
 
 import type { SchedulerToolbarProps } from "./types";
@@ -73,7 +74,15 @@ export const SchedulerToolbar = ({
   }, [calendarRef]);
 
   const handleNext = useCallback(() => {
-    calendarRef.current?.next();
+    const calendar = calendarRef.current;
+    if (!calendar) return;
+    const date = calendar.getOption("date") as Date;
+    // From a hidden weekend day, next() goes one week too far.
+    if (calendar.getView().type === "timeGridWorkWeek" && isWeekend(date)) {
+      calendar.setOption("date", nextMonday(date));
+      return;
+    }
+    calendar.next();
   }, [calendarRef]);
 
   return (

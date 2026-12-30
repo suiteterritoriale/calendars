@@ -1,3 +1,5 @@
+import type { IcsDateObject, IcsEvent } from "ts-ics";
+
 /**
  * Date formatting utilities for the Scheduler components.
  * Handles conversion between Date objects and HTML input formats.
@@ -71,3 +73,24 @@ export const parseDateLocal = (value: string): Date => {
   const [year, month, day] = value.split("-").map(Number);
   return new Date(year, month - 1, day);
 };
+
+/** The times of a form, as wall-clock times in UTC fields ("fake UTC"). */
+export interface FormTimes {
+  start: IcsDateObject;
+  end?: IcsEvent["end"] | null;
+}
+
+/** Convert the input values of the form. */
+export const toFormTimes = (start: string, end: string, allDay: boolean): FormTimes => {
+  const type = allDay ? "DATE" : "DATE-TIME";
+  const toDate = (value: string) => new Date(allDay ? value : `${value}Z`);
+  const endDate = toDate(end);
+  // The form shows the last day of an all-day event. DTEND is the day after.
+  if (allDay) endDate.setUTCDate(endDate.getUTCDate() + 1);
+  return { start: { type, date: toDate(start) }, end: { type, date: endDate } };
+};
+
+export const sameTimes = (a: FormTimes, b: FormTimes): boolean =>
+  a.start.type === b.start.type &&
+  a.start.date.getTime() === b.start.date.getTime() &&
+  a.end?.date.getTime() === b.end?.date.getTime();

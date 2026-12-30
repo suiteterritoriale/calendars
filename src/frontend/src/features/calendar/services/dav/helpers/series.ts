@@ -93,6 +93,25 @@ export const withSeriesChange = (
   ...inheritedDetails(override, oldMaster, newMaster),
 });
 
+/**
+ * Find the stored override of the occurrence that `event` shows. Give
+ * undefined when the offset does not fit the timezone, or when more than one
+ * override has this date.
+ */
+export const findOverride = (events: IcsEvent[], event: IcsEvent): IcsEvent | undefined => {
+  const value = event.recurrenceId?.value;
+  if (!value) return undefined;
+  const instant = toOccurrenceInstant(value);
+  const { local } = value;
+  if (local && toWallClock(instant, local.timezone).getTime() !== local.date.getTime()) {
+    return undefined;
+  }
+  const matches = events.filter(
+    (e) => e.uid === event.uid && e.recurrenceId?.value.date.getTime() === instant.getTime(),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+};
+
 /** The VEVENTs of a new series: the master and its overrides. */
 export interface SplitSeries {
   master: IcsEvent;

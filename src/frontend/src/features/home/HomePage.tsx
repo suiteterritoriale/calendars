@@ -42,16 +42,18 @@ export const HomePage = () => {
                 </Button>
               </div>
 
-              <div>
-                <Button
-                  variant="bordered"
-                  fullWidth
-                  href={config?.FRONTEND_MORE_LINK}
-                  target="_blank"
-                >
-                  {t("home.more")}
-                </Button>
-              </div>
+              {config.FRONTEND_MORE_LINK && (
+                <div>
+                  <Button
+                    variant="bordered"
+                    fullWidth
+                    href={config.FRONTEND_MORE_LINK}
+                    target="_blank"
+                  >
+                    {t("home.more")}
+                  </Button>
+                </div>
+              )}
             </div>
           }
         />

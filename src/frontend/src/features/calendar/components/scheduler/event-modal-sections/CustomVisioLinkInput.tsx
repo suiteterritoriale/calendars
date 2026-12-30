@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Input } from "@gouvfr-lasuite/ui-components";
 import { XMark } from "@gouvfr-lasuite/ui-components/icons";
-import { normalizeVisioUrl } from "./normalizeVisioUrl";
+import { normalizeVisioUrl } from "../utils/visio";
 
 interface CustomVisioLinkInputProps {
   initialValue?: string;

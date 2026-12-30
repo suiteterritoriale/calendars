@@ -117,7 +117,7 @@ describe("useSchedulerHandlers and the hidden guest list", () => {
     const hook = render(svc, { event: events[0] });
 
     await act(() =>
-      hook.current.handleModalSave(withHiddenAttendees(events[0], true), CAL_B, "all"),
+      hook.current.handleModalSave(withHiddenAttendees(events[0], true), CAL_B, "all", events[0]),
     );
 
     expect(calls.filter((c) => !c.startsWith("fetchEvent"))).toEqual([
@@ -135,7 +135,7 @@ describe("useSchedulerHandlers and the hidden guest list", () => {
     const { svc } = service(events);
     const hook = render(svc, { event: events[0] });
 
-    await act(() => hook.current.handleModalSave(events[0], CAL_B, "all"));
+    await act(() => hook.current.handleModalSave(events[0], CAL_B, "all", events[0]));
 
     expect(svc.setMeetingHidesAttendees).not.toHaveBeenCalled();
     expect(svc.moveEvent.mock.calls[0][0]).toMatchObject({ sourceEtag: '"stored"' });
@@ -147,7 +147,9 @@ describe("useSchedulerHandlers and the hidden guest list", () => {
     const { svc } = service(stored([], true));
     const hook = render(svc, { event: opened });
 
-    await act(() => hook.current.handleModalSave({ ...opened, summary: "Renamed" }, CAL_A, "all"));
+    await act(() =>
+      hook.current.handleModalSave({ ...opened, summary: "Renamed" }, CAL_A, "all", opened),
+    );
 
     expect(writtenHides(svc.updateEvent)).toBe(true);
   });
@@ -157,7 +159,9 @@ describe("useSchedulerHandlers and the hidden guest list", () => {
     const { svc } = service(stored([], true));
     const hook = render(svc, { event: opened });
 
-    await act(() => hook.current.handleModalSave(withHiddenAttendees(opened, false), CAL_A, "all"));
+    await act(() =>
+      hook.current.handleModalSave(withHiddenAttendees(opened, false), CAL_A, "all", opened),
+    );
 
     expect(writtenHides(svc.updateEvent)).toBe(false);
   });
@@ -167,7 +171,7 @@ describe("useSchedulerHandlers and the hidden guest list", () => {
     const { svc } = service(stored(DAILY, true));
     const hook = render(svc, { event: opened });
 
-    await act(() => hook.current.handleModalSave(opened, CAL_A, "future"));
+    await act(() => hook.current.handleModalSave(opened, CAL_A, "future", opened));
 
     expect(svc.truncateRecurringSeries).toHaveBeenCalledOnce();
     expect(writtenHides(svc.createEvent)).toBe(true);

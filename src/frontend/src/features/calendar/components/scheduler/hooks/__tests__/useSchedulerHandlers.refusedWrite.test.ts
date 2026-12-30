@@ -73,7 +73,9 @@ describe("useSchedulerHandlers and a refused write", () => {
   it("keeps the status of a refused save", async () => {
     const hook = render(service(refused));
 
-    const error = await hook.current.handleModalSave(event, CAL, "all").catch((e: unknown) => e);
+    const error = await hook.current
+      .handleModalSave(event, CAL, "all", event)
+      .catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(DavCallError);
     expect(error).toMatchObject({ status: 403 });

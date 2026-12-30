@@ -159,7 +159,7 @@ export const describeRepeatedHourSplit = (
       const { hook, putBodies } = render();
 
       await act(() =>
-        hook.current.handleModalSave({ ...opened, summary: "New title" }, CAL, "future"),
+        hook.current.handleModalSave({ ...opened, summary: "New title" }, CAL, "future", opened),
       );
 
       const [oldSeries, newSeries] = putBodies();
@@ -215,7 +215,7 @@ export const describeRepeatedHourSplit = (
       const { hook, putBodies } = render();
 
       await act(() =>
-        hook.current.handleModalSave({ ...opened, summary: "New title" }, CAL, "this"),
+        hook.current.handleModalSave({ ...opened, summary: "New title" }, CAL, "this", opened),
       );
 
       const [body] = putBodies();

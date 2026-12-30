@@ -46,6 +46,7 @@ Calendars empowers teams to manage events and schedules while maintaining full c
 
 ### Self-host
 *  🚀 Easy to install, scalable and secure calendar solution
+*  📖 See the [self-hosting guide](docs/self-hosting.md)
 
 ## Getting started 🔧
 
@@ -109,24 +110,13 @@ You can check all available Make rules using:
 $ make help
 ```
 
-⚠️ For frontend developers, it is often better to run the frontend in development mode locally.
-
-First, install the frontend dependencies:
-
-```bash
-$ make install-front
-```
-
-Then start the backend services:
+The `frontend-dev` container runs Vite with hot reload. To run another frontend
+command, use `bin/front`. The npm packages then see only `src/frontend/`, some
+backend test fixtures (read-only) and the environment of the container. They do
+not see the other files and keys of your computer:
 
 ```bash
-$ make start-back
-```
-
-And run the frontend locally in development mode:
-
-```bash
-$ cd src/frontend && npm run dev
+$ bin/front npx vitest run src/path/to/file.test.ts
 ```
 
 ### Django admin
@@ -140,7 +130,7 @@ You first need to create a superuser account:
 $ make superuser
 ```
 
-You can then login with sub `admin@example.com` and password `admin`.
+You can then log in with email `admin@admin.local` and password `admin`.
 
 
 ## Feedback 🙋‍♂️🙋‍♀️

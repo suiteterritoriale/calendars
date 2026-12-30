@@ -8,9 +8,8 @@
  *
  * The fixtures are file snapshots. To write them again after a change
  * of the output, run:
- *   npx vitest run series-split-fixtures -u
- * The comparison skips when the backend folder is missing, for example
- * in the frontend container.
+ *   make update-fixtures-front
+ * The comparison skips when the backend folder is missing.
  */
 import fs from "node:fs";
 import path from "node:path";

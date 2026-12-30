@@ -314,6 +314,12 @@
   }
 }
 
+// On mobile, the header menu button stays usable while the form is open. Keep
+// the form below the side panel (z-index: 999), so that the panel shows on top.
+.c__modal__backdrop:has(.event-modal__content) {
+  z-index: 998;
+}
+
 // Let our custom event-modal footer span the full width of cunningham's footer
 // slot, and drop the default sticky-footer divider line (the "HR").
 .c__modal__footer:has(.event-modal__footer) {

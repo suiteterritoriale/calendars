@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+
+# Run a command in the frontend container, from src/frontend/.
+#
+# usage: bin/front npx vitest run path/to/file.test.ts
+#
+# It does not publish ports. Use `make start` for the development server.
+
+source "$(dirname "${BASH_SOURCE[0]}")/_config.sh"
+
+# GID 1000 owns node_modules in the image (see frontend-dev in compose.yaml).
+USER_ID="$(id -u):1000"
+
+# node_modules comes from the image. Build the image again if it was made from
+# another lockfile, for example the one of another branch.
+if ! docker run --rm --pull=never --entrypoint cat calendars:frontend-development \
+    /home/frontend/package-lock.json 2>/dev/null |
+    cmp -s - "${REPO_DIR}/src/frontend/package-lock.json"; then
+    _docker_compose build frontend-dev
+fi
+
+_dc_run --no-deps frontend-dev "$@"

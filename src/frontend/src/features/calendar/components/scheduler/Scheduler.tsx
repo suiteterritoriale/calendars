@@ -80,16 +80,9 @@ export const Scheduler = ({ defaultCalendarUrl }: SchedulerProps) => {
   const davCalendarsRef = useRef<CalDavCalendar[]>(davCalendars);
   davCalendarsRef.current = davCalendars;
 
-  // Mirror currentDate into a ref so useSchedulerInit can restore the
-  // viewport on locale/firstDayOfWeek-triggered recreates without
-  // listing currentDate in its dependency array (which would re-create
-  // on every navigation tick).
-  const currentDateRef = useRef<Date>(currentDate);
-  currentDateRef.current = currentDate;
-
   const preferredCalendarUrl = getDefaultCalendar(orderedCalendars, visibleCalendarUrls)?.url;
 
-  // Initialize calendar URL from context
+  // Keep the first default as a fallback for mobile events without a calendar URL.
   useEffect(() => {
     if (preferredCalendarUrl && !calendarUrl) {
       setCalendarUrl(defaultCalendarUrl || preferredCalendarUrl);
@@ -97,8 +90,7 @@ export const Scheduler = ({ defaultCalendarUrl }: SchedulerProps) => {
   }, [preferredCalendarUrl, defaultCalendarUrl, calendarUrl]);
 
   // A new event goes to the default calendar. This changes when the user
-  // shows or hides a calendar. Do not use `calendarUrl` here: it keeps its
-  // first value, because a change rebuilds the calendar grid.
+  // shows or hides a calendar.
   const newEventCalendarUrl = defaultCalendarUrl || preferredCalendarUrl || "";
 
   // Check scheduling capabilities on mount
@@ -165,14 +157,12 @@ export const Scheduler = ({ defaultCalendarUrl }: SchedulerProps) => {
     containerRef,
     calendarRef,
     isConnected,
-    calendarUrl,
     caldavService,
     adapter,
     visibleCalendarUrlsRef,
     davCalendarsRef,
     // Keep the current view when a locale change creates the calendar again.
     initialView: currentView,
-    currentDateRef,
     setCurrentDate: handleDatesSet,
     handleEventClick: handleEventClick as (info: unknown) => void,
     handleEventDrop: handleEventDrop as unknown as (info: unknown) => void,
