@@ -75,8 +75,11 @@ describe("CalDavService.updateEvent for one occurrence of an invitation", () => 
     expect(recurrenceIds).toHaveLength(3);
   });
 
-  it("writes nothing when the file does not have the occurrence", async () => {
-    const { result, writes } = await save(fileOf(first, later), second);
+  it.each([
+    ["does not have the occurrence", fileOf(first, later)],
+    ["has the date twice", fileOf(second, occurrence("20261025T013000Z", "Copy"))],
+  ])("writes nothing when the file %s", async (_name, file) => {
+    const { result, writes } = await save(file, second);
     expect(result.success).toBe(false);
     expect(writes).toHaveLength(0);
   });

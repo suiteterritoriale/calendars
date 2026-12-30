@@ -1059,14 +1059,14 @@ export class CalDavService {
 
       const { uid, recurrenceId } = params.event;
       const occurrence = recurrenceId && toOccurrenceInstant(recurrenceId.value).getTime();
-      const existingIndex =
-        icsCalendar.events?.findIndex(
-          (e) => e.uid === uid && e.recurrenceId?.value.date.getTime() === occurrence,
-        ) ?? -1;
-      // A write without a match would remove the other events of the file.
-      if (existingIndex < 0 && icsCalendar.events?.length) {
+      const isStored = (e: IcsEvent): boolean =>
+        e.uid === uid && e.recurrenceId?.value.date.getTime() === occurrence;
+      const stored = icsCalendar.events ?? [];
+      // Without exactly one match, a write could change or remove another event.
+      if (stored.length > 0 && stored.filter(isStored).length !== 1) {
         throw new Error("Source event not found");
       }
+      const existingIndex = stored.findIndex(isStored);
       if (existingIndex >= 0 && icsCalendar.events) {
         const oldEvent = icsCalendar.events[existingIndex];
         const updatedEvent = { ...params.event, recurrenceId: oldEvent.recurrenceId };
