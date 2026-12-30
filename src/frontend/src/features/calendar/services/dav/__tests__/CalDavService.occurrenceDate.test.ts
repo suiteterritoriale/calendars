@@ -64,7 +64,7 @@ describe("CalDavService, date of one occurrence", () => {
   it.each(cases)("adds the EXDATE of a %s series", async (_, start, instant, expected) => {
     stored = seriesIcs(start);
 
-    await new CalDavService().addExdateToEvent(EVENT_URL, new Date(instant));
+    await new CalDavService().addExdateToEvent(EVENT_URL, new Date(instant), "evt");
 
     expect(line("EXDATE")).toBe(`EXDATE${expected}`);
   });
@@ -96,7 +96,7 @@ describe("CalDavService, last occurrence of a series", () => {
       .spyOn(service, "fetchOccurrenceDates")
       .mockResolvedValue({ success: true, data: dates.map((d) => new Date(d)) });
     const [added, removed] = [
-      await service.addExdateToEvent(EVENT_URL, new Date(occurrence)),
+      await service.addExdateToEvent(EVENT_URL, new Date(occurrence), "evt"),
       await service.deleteOverrideInstance(EVENT_URL, new Date(occurrence), "evt"),
     ];
     expect(added.success).toBe(true);
@@ -120,10 +120,19 @@ describe("CalDavService, last occurrence of a series", () => {
     expect(deletes).toBe(true);
   });
 
-  it("keeps the event when the server gives no date at all", async () => {
-    const { deletes } = await deleteOne(twoDays, MONDAY, []);
+  it("writes nothing when the server gives no date at all", async () => {
+    stored = twoDays;
+    const service = new CalDavService();
+    vi.spyOn(service, "fetchOccurrenceDates").mockResolvedValue({ success: true, data: [] });
+    const date = new Date(MONDAY);
 
-    expect(deletes).toBe(false);
+    const results = [
+      await service.addExdateToEvent(EVENT_URL, date, "evt"),
+      await service.deleteOverrideInstance(EVENT_URL, date, "evt"),
+    ];
+
+    expect(results.map((r) => r.success)).toEqual([false, false]);
+    expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "GET"]);
   });
 
   it("keeps a monthly series that ends after a short month", async () => {
@@ -191,7 +200,7 @@ describe("CalDavService, last occurrence of a series", () => {
       const ics = seriesIcs(":20260131T090000Z", rule);
       stored = ics.replace("SUMMARY", "RDATE:20260401T090000Z\r\nSUMMARY");
 
-      const result = await new CalDavService().addExdateToEvent(EVENT_URL, last);
+      const result = await new CalDavService().addExdateToEvent(EVENT_URL, last, "evt");
 
       expect(result.success).toBe(false);
       expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
@@ -235,7 +244,7 @@ describe("CalDavService, last occurrence of a series", () => {
     const service = new CalDavService();
     vi.spyOn(service, "fetchOccurrenceDates").mockResolvedValue({ success: false, status: 500 });
 
-    const result = await service.addExdateToEvent(EVENT_URL, new Date(MONDAY));
+    const result = await service.addExdateToEvent(EVENT_URL, new Date(MONDAY), "evt");
 
     expect(result.success).toBe(false);
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);

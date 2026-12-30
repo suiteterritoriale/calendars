@@ -512,7 +512,9 @@ export class CalDavService {
   }
 
   /**
-   * Check if excluding an occurrence leaves no other occurrence.
+   * Check if excluding an occurrence leaves no other occurrence. With
+   * `until`, the later occurrences are excluded too, and `sourceEvent`
+   * already has the new end.
    *
    * The server makes a series with no occurrence a single event on its first
    * date, so a deleted date comes back. Thus, the caller deletes the event.
@@ -525,31 +527,35 @@ export class CalDavService {
     events: IcsEvent[],
     sourceEvent: IcsEvent,
     occurrence: Date,
+    until?: Date,
   ): Promise<boolean> {
-    // The expansion does not show an override that moves out of the range.
-    const hasOtherOverride = events.some(
-      (e) =>
-        e.uid === sourceEvent.uid &&
-        e.recurrenceId &&
-        !isOccurrenceAt(sourceEvent, e.recurrenceId.value, occurrence),
+    const overrides = events.flatMap(({ uid, recurrenceId, start }) =>
+      uid === sourceEvent.uid && recurrenceId ? [{ original: recurrenceId.value, start }] : [],
     );
-    if (hasOtherOverride) return false;
+    const cutoff = cutoffOf(sourceEvent, occurrence);
+    // The expansion does not show an override that moves out of the range.
+    const keepsOverride = overrides.some(({ original }) => {
+      const date = wallClock(original, zoneOf(sourceEvent));
+      return until ? date < cutoff : date.getTime() !== cutoff.getTime();
+    });
+    if (keepsOverride) return false;
 
     const end = this.endOfShortSeries(sourceEvent, occurrence);
     if (!end) return false;
     // ts-ics drops an RDATE, so a save can leave no occurrence.
     if (hasRdate(icsText)) throw new Error("Cannot delete the last date of a rule with an RDATE");
-    // The only possible override is the one of this occurrence.
-    const override = events.find((e) => e.uid === sourceEvent.uid && e.recurrenceId);
+    // The range includes the occurrence, also after a move.
+    const override = overrides.find((o) => isOccurrenceAt(sourceEvent, o.original, occurrence));
     const movedTo = (override?.start.date ?? occurrence).getTime();
     const dates = await this.fetchOccurrenceDates(eventUrl, sourceEvent.uid, {
       start: new Date(Math.min(sourceEvent.start.date.getTime(), movedTo) - DAY_MS),
-      end: new Date(Math.max(end.getTime(), movedTo) + DAY_MS),
+      end: new Date(Math.max(end.getTime(), occurrence.getTime(), movedTo) + DAY_MS),
     });
     if (!dates.success || !dates.data) throw davFailure(dates, "Failed to expand event");
-    // An empty answer proves nothing.
-    return (
-      dates.data.length > 0 && dates.data.every((date) => date.getTime() === occurrence.getTime())
+    // An empty answer proves nothing. A write could bring a deleted date back.
+    if (dates.data.length === 0) throw new Error("The server shows no date of the series");
+    return dates.data.every(
+      (date) => date.getTime() === occurrence.getTime() || (!!until && date > until),
     );
   }
 
@@ -592,6 +598,7 @@ export class CalDavService {
   async addExdateToEvent(
     eventUrl: string,
     occurrence: Date,
+    uid: string,
     etag?: string,
   ): Promise<CalDavResponse<{ etag?: string; shouldDeleteEntireEvent?: boolean }>> {
     return asResult(async () => {
@@ -613,9 +620,10 @@ export class CalDavService {
       // Find the source event (with RRULE, without RECURRENCE-ID)
       // to add the EXDATE to. Don't blindly use events[0] as it might
       // be an override VEVENT when the ICS contains multiple VEVENTs.
-      const event = calendar.events?.find((e) => !e.recurrenceId) ?? calendar.events?.[0];
+      // Another client can also replace the event with one that has another UID.
+      const event = calendar.events?.find((e) => e.uid === uid && !e.recurrenceId);
       if (!event) {
-        throw new Error("No event found in ICS data");
+        throw new Error("Source event not found in ICS data");
       }
 
       // If this EXDATE would leave zero valid occurrences, signal the
@@ -751,13 +759,16 @@ export class CalDavService {
    * timezone of the series (UTC with no TZID). Removes the override VEVENTs
    * and the EXDATE entries from the cutoff.
    * Increments the SEQUENCE of the master: the guests get an update.
+   *
+   * When no occurrence remains before the cutoff, writes nothing and returns
+   * `shouldDeleteEntireEvent` (see isLastOccurrence).
    */
   async truncateRecurringSeries(
     eventUrl: string,
     cutoff: Date,
     uid: string,
     etag?: string,
-  ): Promise<CalDavResponse<{ etag?: string }>> {
+  ): Promise<CalDavResponse<{ etag?: string; shouldDeleteEntireEvent?: boolean }>> {
     return asResult(async () => {
       // Fetch the raw ICS
       const fetchResult = await davRequest({
@@ -802,13 +813,30 @@ export class CalDavService {
         count: undefined,
       };
       sourceEvent.sequence = (sourceEvent.sequence ?? 0) + 1;
+      if (sourceEvent.exceptionDates?.length) {
+        sourceEvent.exceptionDates = sourceEvent.exceptionDates.filter((exd) => !isFromCutoff(exd));
+      }
+
+      if (
+        isFromCutoff(sourceEvent.start) ||
+        (await this.isLastOccurrence(
+          eventUrl,
+          icsText,
+          calendar.events ?? [],
+          sourceEvent,
+          cutoff,
+          untilDate,
+        ))
+      ) {
+        return {
+          etag: fetchResult.responseHeaders?.get("etag") ?? undefined,
+          shouldDeleteEntireEvent: true,
+        };
+      }
 
       calendar.events = calendar.events?.filter(
         (e) => e.uid !== uid || !e.recurrenceId || !isFromCutoff(e.recurrenceId.value),
       );
-      if (sourceEvent.exceptionDates?.length) {
-        sourceEvent.exceptionDates = sourceEvent.exceptionDates.filter((exd) => !isFromCutoff(exd));
-      }
       calendar.events = withMeetingHiddenAttendees(calendar.events ?? [], uid, hidden);
 
       this.validateTimezones(calendar);

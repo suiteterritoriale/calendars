@@ -202,6 +202,17 @@ describe("useSchedulerHandlers, a delete and a change at the same time", () => {
     expect(server.stored()).toContain("UNTIL=20261206T235959Z");
   });
 
+  it.each(["this", "future"] as const)(
+    "keeps another event that replaces the series (%s)",
+    async (option) => {
+      const other = SHORT.replace("UID:evt", "UID:other");
+      const server = fakeServer(SHORT, [other]);
+
+      expect(await remove(option)).toBeInstanceOf(Error);
+      expect(server.stored()).toBe(other);
+    },
+  );
+
   it("deletes the whole series on request, also after a change", async () => {
     const server = fakeServer(SHORT, [EXTENDED]);
 

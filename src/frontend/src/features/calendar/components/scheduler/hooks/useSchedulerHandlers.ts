@@ -10,13 +10,10 @@ import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
 import {
-  cutoffOf,
   findOverride,
   splitSeries,
-  wallClock,
   withPartstatsFrom,
   withRealInstants,
-  zoneOf,
 } from "../../../services/dav/helpers/series";
 import { sameTimes, type FormTimes } from "../utils/dateFormatters";
 import {
@@ -496,6 +493,18 @@ export const useSchedulerHandlers = ({
         if (!createResult.success) {
           throw davFailure(createResult, "Failed to create new series");
         }
+
+        // The new series replaces all the occurrences of the old one.
+        if (truncateResult.data?.shouldDeleteEntireEvent) {
+          const deleteResult = await caldavService.deleteEvent(
+            modalState.eventUrl,
+            fetchResult.data.etag,
+            { onlyThisVersion: true },
+          );
+          if (!deleteResult.success) {
+            throw davFailure(deleteResult, "Failed to delete the old series");
+          }
+        }
       } else {
         // 'all' or undefined: update the entire event/series.
         const fetchResult = await caldavService.fetchEvent(modalState.eventUrl);
@@ -645,63 +654,37 @@ export const useSchedulerHandlers = ({
         const instant = toOccurrenceInstant(event.recurrenceId?.value ?? event.start);
         const { eventUrl } = modalState;
 
-        if (option === "this") {
+        const removeDates = (etag: string | undefined) => {
+          if (option === "future") {
+            return caldavService.truncateRecurringSeries(eventUrl, instant, event.uid, etag);
+          }
           // An override also needs the removal of its VEVENT.
-          const removeOccurrence = (etag: string | undefined) =>
-            event.recurrenceId
-              ? caldavService.deleteOverrideInstance(eventUrl, instant, event.uid, etag)
-              : caldavService.addExdateToEvent(eventUrl, instant, etag);
+          return event.recurrenceId
+            ? caldavService.deleteOverrideInstance(eventUrl, instant, event.uid, etag)
+            : caldavService.addExdateToEvent(eventUrl, instant, event.uid, etag);
+        };
 
-          const result = await withEtagRetry<unknown>(
-            caldavService,
-            eventUrl,
-            modalState.etag,
-            async (etag) => {
-              const removed = await removeOccurrence(etag);
-              if (!removed.data?.shouldDeleteEntireEvent) return removed;
-              // The last occurrence: delete the version that shows it. If the
-              // event changes, the retry looks at the new version.
-              return caldavService.deleteEvent(eventUrl, removed.data.etag, {
-                onlyThisVersion: true,
-              });
-            },
-          );
-          if (!result.success) {
-            throw davFailure(result, "Failed to delete occurrence");
-          }
+        const result = await withEtagRetry<unknown>(
+          caldavService,
+          eventUrl,
+          modalState.etag,
+          async (etag) => {
+            const removed = await removeDates(etag);
+            if (!removed.data?.shouldDeleteEntireEvent) return removed;
+            // No occurrence remains: delete the version that shows it. If the
+            // event changes, the retry looks at the new version.
+            return caldavService.deleteEvent(eventUrl, removed.data.etag, {
+              onlyThisVersion: true,
+            });
+          },
+        );
+        if (!result.success) {
+          throw davFailure(result, "Failed to delete occurrences");
+        }
 
-          // Refetch events to update UI
-          if (calendarRef.current) {
-            calendarRef.current.refetchEvents();
-          }
-        } else if (option === "future") {
-          const result = await withEtagRetry<unknown>(
-            caldavService,
-            eventUrl,
-            modalState.etag,
-            async (etag) => {
-              // Fetch source event to check if this is the first occurrence
-              const { data: stored } = await caldavService.fetchEvent(eventUrl);
-              const sourceEvent = stored?.data.events?.find(
-                (e) => e.uid === event.uid && !e.recurrenceId,
-              );
-
-              // If deleting from first occurrence, delete entire series
-              const isFirst =
-                sourceEvent &&
-                cutoffOf(sourceEvent, instant) <= wallClock(sourceEvent.start, zoneOf(sourceEvent));
-              return isFirst
-                ? caldavService.deleteEvent(eventUrl, stored?.etag, { onlyThisVersion: true })
-                : caldavService.truncateRecurringSeries(eventUrl, instant, event.uid, etag);
-            },
-          );
-          if (!result.success) {
-            throw davFailure(result, "Failed to delete this and future occurrences");
-          }
-
-          if (calendarRef.current) {
-            calendarRef.current.refetchEvents();
-          }
+        // Refetch events to update UI
+        if (calendarRef.current) {
+          calendarRef.current.refetchEvents();
         }
       } else {
         // Option 3: Delete all occurrences OR non-recurring event
@@ -971,6 +954,19 @@ export const useSchedulerHandlers = ({
             addErrorToast(t(getDavErrorMessageKey(createResult, "calendar.error.updateEvent")));
             info.revert();
             return;
+          }
+
+          // The new series replaces all the occurrences of the old one.
+          if (truncateResult.data?.shouldDeleteEntireEvent) {
+            const deleteResult = await caldavService.deleteEvent(eventUrl, fetchResult.data.etag, {
+              onlyThisVersion: true,
+            });
+            if (!deleteResult.success) {
+              addErrorToast(t(getDavErrorMessageKey(deleteResult, "calendar.error.updateEvent")));
+              info.revert();
+              calendarRef.current?.refetchEvents();
+              return;
+            }
           }
         } else {
           // 'all': Fetch source event, compute delta, apply to source
