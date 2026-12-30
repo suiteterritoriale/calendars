@@ -15,7 +15,8 @@ interface AttendeesSectionProps {
   alwaysOpen?: boolean;
   isExpanded?: boolean;
   onToggle?: () => void;
-  onPendingInvalidChange?: (invalid: boolean) => void;
+  draft?: string;
+  onDraftChange?: (draft: string) => void;
   groups: GroupAttendees;
   readOnly?: boolean;
 }
@@ -29,7 +30,8 @@ export const AttendeesSection = ({
   alwaysOpen,
   isExpanded,
   onToggle,
-  onPendingInvalidChange,
+  draft,
+  onDraftChange,
   groups,
   readOnly,
 }: AttendeesSectionProps) => {
@@ -51,7 +53,8 @@ export const AttendeesSection = ({
         organizerEmail={organizerEmail}
         organizer={organizer}
         lockedEmail={lockedEmail}
-        onPendingInvalidChange={onPendingInvalidChange}
+        draft={draft}
+        onDraftChange={onDraftChange}
         groups={groups}
         readOnly={readOnly}
       />

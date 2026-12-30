@@ -66,6 +66,15 @@ export interface DeleteEventModalProps {
 }
 
 /**
+ * Props for the DiscardChangesModal component.
+ */
+export interface DiscardChangesModalProps {
+  isOpen: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+/**
  * Props for the RecurringEditModal component.
  */
 export interface RecurringEditModalProps {

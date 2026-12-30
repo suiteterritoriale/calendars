@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cleanEventForDisplay } from "../utils/eventDisplayRules";
+import { formValuesKey, type EventFormValues } from "../utils/formChanges";
 import {
   formatDateTimeLocal,
   formatDateLocal,
@@ -63,10 +64,16 @@ export const useEventForm = ({
   const [availability, setAvailability] = useState<IcsTimeTransparentType>("OPAQUE");
   const [hideAttendees, setHideAttendees] = useState(false);
   const [expandedSections, setExpandedSections] = useState<Set<EventFormSectionId>>(new Set());
+  // The values of the event when the form opened it.
+  const [initialValues, setInitialValues] = useState<EventFormValues | null>(null);
+  // The text of the attendee field, which waits for Enter. It stays when
+  // the section folds.
+  const [attendeeDraft, setAttendeeDraft] = useState("");
 
   // Reset form when event changes
   useEffect(() => {
     setTitle(event?.summary || "");
+    setAttendeeDraft("");
     setSelectedCalendarUrl(calendarUrl);
     setStatus(event?.status || "CONFIRMED");
     setVisibility(event?.class || "PUBLIC");
@@ -169,6 +176,25 @@ export const useEventForm = ({
     if (!eventIsAllDay) {
       savedDateTimesRef.current = { start: initStart, end: initEnd };
     }
+
+    setInitialValues({
+      title: event?.summary || "",
+      description: cleaned.description,
+      location: cleaned.location,
+      startDateTime: initStart,
+      endDateTime: initEnd,
+      isAllDay: eventIsAllDay,
+      calendarUrl,
+      attendees: event?.attendees ?? [],
+      recurrence: event?.recurrenceRule,
+      alarms: event?.alarms || [],
+      videoConferenceUrl: cleaned.url,
+      attachments: [],
+      status: event?.status || "CONFIRMED",
+      visibility: event?.class || "PUBLIC",
+      availability: event?.timeTransparent || "OPAQUE",
+      hideAttendees: hidesAttendees(event),
+    });
   }, [event, calendarUrl, mode, organizer?.email]);
 
   // The attendees that the user edits. The split below reads them.
@@ -176,14 +202,16 @@ export const useEventForm = ({
   useEffect(() => {
     attendeesRef.current = attendees;
   });
-  const splitAttendeesRef = useRef<IcsAttendee[] | null | undefined>(null);
+  const splitEventRef = useRef<Partial<IcsEvent> | null | undefined>(null);
 
   // Set the people and the resources from the attendees of the event, when
-  // these attendees change. When the resources load later, keep the edits
-  // of the user and move only the matching attendees to the resources.
+  // the event changes: each opening gives a new event, even one with no
+  // attendees, and drops the attendees that the user discarded. When the
+  // resources load later, keep the edits of the user and move only the
+  // matching attendees to the resources.
   useEffect(() => {
-    const eventChanged = splitAttendeesRef.current !== event?.attendees;
-    splitAttendeesRef.current = event?.attendees;
+    const eventChanged = splitEventRef.current !== event;
+    splitEventRef.current = event;
     const source = eventChanged ? (event?.attendees ?? []) : attendeesRef.current;
 
     const resourcesByEmail = new Map(
@@ -213,7 +241,7 @@ export const useEventForm = ({
     if (matchedResources.length > 0) {
       setExpandedSections((prev) => new Set([...prev, "resources"]));
     }
-  }, [event?.attendees, availableResources]);
+  }, [event, availableResources]);
 
   const toggleSection = useCallback((sectionId: EventFormSectionId) => {
     setExpandedSections((prev) => {
@@ -285,15 +313,14 @@ export const useEventForm = ({
     [startDateTime, endDateTime],
   );
 
-  const toIcsEvent = useCallback((): IcsEvent => {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { duration: _duration, ...eventWithoutDuration } = event ?? {};
-
-    // Merge resource attendees back into the attendees list
+  // The attendees as a save writes them: the resources go back into the
+  // list and keep the answer that they have in the event. A group can hold
+  // the address of a selected resource: the resource entry wins. The save
+  // and the check of the changes both read this list.
+  const allAttendees = useMemo((): IcsAttendee[] => {
     const resourceAttendees: IcsAttendee[] = resources
       .filter((r) => r.email)
       .map((r) => {
-        // Preserve partstat from the original event if available
         const existing = event?.attendees?.find(
           (a) => a.email.toLowerCase() === r.email!.toLowerCase(),
         );
@@ -306,13 +333,16 @@ export const useEventForm = ({
           cutype: r.resourceType,
         };
       });
-    // A group can hold the address of a selected resource. The resource
-    // entry wins.
     const resourceEmails = new Set(resourceAttendees.map((a) => a.email.toLowerCase()));
-    const allAttendees = [
+    return [
       ...attendees.filter((a) => !resourceEmails.has(a.email.toLowerCase())),
       ...resourceAttendees,
     ];
+  }, [attendees, resources, event?.attendees]);
+
+  const toIcsEvent = useCallback((): IcsEvent => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { duration: _duration, ...eventWithoutDuration } = event ?? {};
 
     if (isAllDay) {
       const startDate = parseDateLocal(startDateTime);
@@ -416,8 +446,7 @@ export const useEventForm = ({
     description,
     location,
     organizer,
-    attendees,
-    resources,
+    allAttendees,
     recurrence,
     alarms,
     videoConferenceUrl,
@@ -427,6 +456,57 @@ export const useEventForm = ({
     hideAttendees,
     adapter,
   ]);
+
+  // A save always writes the resources as NON-PARTICIPANT: their role is
+  // not a change.
+  const resourceEmails = new Set(
+    resources.filter((r) => r.email).map((r) => r.email!.toLowerCase()),
+  );
+
+  // A change that the user undoes is not a change.
+  const isDirty =
+    initialValues !== null &&
+    formValuesKey(
+      {
+        title,
+        description,
+        location,
+        startDateTime,
+        endDateTime,
+        isAllDay,
+        calendarUrl: selectedCalendarUrl,
+        attendees: allAttendees,
+        recurrence,
+        alarms,
+        videoConferenceUrl,
+        attachments,
+        status,
+        visibility,
+        availability,
+        hideAttendees,
+      },
+      resourceEmails,
+    ) !== formValuesKey(initialValues, resourceEmails);
+
+  /**
+   * Sets the answer of an attendee that the server already saved. It is not
+   * a change of the form.
+   */
+  const setSavedPartstat = useCallback((email: string, partstat: IcsAttendee["partstat"]) => {
+    const withAnswer = <T extends { email?: string; partstat?: string }>(list: T[]) =>
+      list.map((a) => (a.email?.toLowerCase() === email.toLowerCase() ? { ...a, partstat } : a));
+    setAttendees((prev) => withAnswer(prev));
+    setInitialValues((prev) => prev && { ...prev, attendees: withAnswer(prev.attendees) });
+  }, []);
+
+  /**
+   * Selects the calendar that the form picks when the caller gave none. The
+   * user did not choose it, so it is not a change of the form.
+   */
+  const setDefaultCalendarUrl = useCallback((url: string) => {
+    setSelectedCalendarUrl(url);
+    setInitialValues((prev) => prev && { ...prev, calendarUrl: url });
+  }, []);
 
   // The times before the edits of the user, in the format of toIcsEvent.
   const shownTimes = useMemo(
@@ -449,9 +529,12 @@ export const useEventForm = ({
     setEndDateTime,
     selectedCalendarUrl,
     setSelectedCalendarUrl,
+    setDefaultCalendarUrl,
     isAllDay,
 
     // Complex fields
+    attendeeDraft,
+    setAttendeeDraft,
     attendees,
     setAttendees,
     resources,
@@ -483,5 +566,9 @@ export const useEventForm = ({
 
     // Conversion
     toIcsEvent,
+
+    /** Whether the user changed the event since the form opened it. */
+    isDirty,
+    setSavedPartstat,
   };
 };

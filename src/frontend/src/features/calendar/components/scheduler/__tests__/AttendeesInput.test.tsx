@@ -112,6 +112,31 @@ describe("AttendeesInput", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("closes the open suggestions on Escape, and keeps the key from the modal", () => {
+    const onModalKeyDown = vi.fn();
+    act(() =>
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <CunninghamProvider>
+            <div onKeyDown={onModalKeyDown}>
+              <AttendeesInput attendees={[]} onChange={vi.fn()} groups={groups} />
+            </div>
+          </CunninghamProvider>
+        </I18nextProvider>,
+      ),
+    );
+    type("al");
+    expect(container.querySelector("[role=listbox]")).not.toBeNull();
+
+    press("Escape");
+    expect(container.querySelector("[role=listbox]")).toBeNull();
+    expect(onModalKeyDown).not.toHaveBeenCalled();
+
+    // With no suggestions open, Escape still reaches the modal.
+    press("Escape");
+    expect(onModalKeyDown).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the groups of a read-only event without their buttons", () => {
     const pendingGroup = { ...allStaff, id: "pending", name: "Pending" };
     const failedGroup = { ...allStaff, id: "failed", name: "Failed" };

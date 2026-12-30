@@ -14,6 +14,7 @@ import { useAuth } from "@/features/auth/Auth";
 import { useCalendarContext } from "@/features/calendar/contexts";
 import { addToast, ToasterItem } from "@/features/ui/components/toaster/Toaster";
 import { DeleteEventModal } from "./DeleteEventModal";
+import { DiscardChangesModal } from "./DiscardChangesModal";
 import { RecurringEditModal } from "./RecurringEditModal";
 import { useEventForm } from "./hooks/useEventForm";
 import { useGroupAttendees } from "./hooks/useGroupAttendees";
@@ -22,6 +23,7 @@ import { RecurrenceSection } from "./event-modal-sections/RecurrenceSection";
 import { LocationSection } from "./event-modal-sections/LocationSection";
 import { VideoConferenceSection } from "./event-modal-sections/VideoConferenceSection";
 import { AttendeesSection } from "./event-modal-sections/AttendeesSection";
+import { countPendingAttendees, isValidEmail } from "./attendees-utils";
 import { GuestListSetting } from "./event-modal-sections/GuestListSetting";
 import { HiddenGuestListNote } from "./event-modal-sections/HiddenGuestListNote";
 import { hidesAttendees } from "@/features/calendar/services/dav/helpers/ics";
@@ -41,7 +43,12 @@ import { Meet, Pin, Calendar, Edit, Lock } from "@gouvfr-lasuite/ui-components/i
 
 import type { IcsAttendee, IcsEvent, IcsOrganizer } from "ts-ics";
 
-import type { EventModalProps, RecurringDeleteOption, RecurringEditOption } from "./types";
+import type {
+  EventFormSectionId,
+  EventModalProps,
+  RecurringDeleteOption,
+  RecurringEditOption,
+} from "./types";
 import { getDefaultCalendar } from "@/features/calendar/utils/calendar-order";
 import {
   changeAttendees,
@@ -72,10 +79,8 @@ export const EventModal = ({
   const isMobile = useIsMobile();
   const [isLoading, setIsLoading] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [showDiscardModal, setShowDiscardModal] = useState(false);
   const [showEditRecurringModal, setShowEditRecurringModal] = useState(false);
-  // True while the attendees field holds half-typed, invalid text — blocks Save
-  // so we never silently drop a would-be attendee.
-  const [attendeesPendingInvalid, setAttendeesPendingInvalid] = useState(false);
   const [pendingRsvpStatus, setPendingRsvpStatus] = useState<
     "ACCEPTED" | "TENTATIVE" | "DECLINED" | null
   >(null);
@@ -193,7 +198,7 @@ export const EventModal = ({
     if (calendarUrl) return;
     const currentIsValid = calendars.some((cal) => cal.url === form.selectedCalendarUrl);
     if (!currentIsValid) {
-      form.setSelectedCalendarUrl(getDefaultCalendar(calendars, visibleCalendarUrls)!.url);
+      form.setDefaultCalendarUrl(getDefaultCalendar(calendars, visibleCalendarUrls)!.url);
     }
     // Depend on the specific form fields used inside this effect rather
     // than the whole ``form`` object — useEventForm returns a new object
@@ -202,7 +207,7 @@ export const EventModal = ({
     // could amplify into a "Maximum update depth" loop together with
     // any sibling effect that also setState's on render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, calendars, calendarUrl, form.selectedCalendarUrl, form.setSelectedCalendarUrl]);
+  }, [isOpen, calendars, calendarUrl, form.selectedCalendarUrl, form.setDefaultCalendarUrl]);
 
   // Check if current user is invited.
   // We deliberately exclude:
@@ -278,6 +283,34 @@ export const EventModal = ({
     }
   };
 
+  // True while the attendee field holds text that is not one valid
+  // address: it blocks Save, so that a save never drops a would-be
+  // attendee. The form keeps that text, so it holds when the section folds.
+  const attendeeDraft = form.attendeeDraft.trim();
+  const attendeesPendingInvalid = attendeeDraft !== "" && !isValidEmail(attendeeDraft);
+  // The section stays open while its field holds text: what blocks Save, or
+  // waits for Enter, stays in sight.
+  const toggleSection = (id: EventFormSectionId) => {
+    if (id === "attendees" && attendeeDraft !== "" && form.isSectionExpanded(id)) return;
+    form.toggleSection(id);
+  };
+
+  // The valid addresses in the attendee field that the user did not add yet.
+  const attendeesPendingCount = countPendingAttendees(
+    form.attendeeDraft,
+    shownAttendees,
+    attendeesOrganizerEmail,
+  );
+
+  // The user closes the form. A save closes it with onClose, without asking.
+  const handleClose = () => {
+    if (!isReadOnly && (form.isDirty || groups.pending.length > 0 || attendeesPendingCount > 0)) {
+      setShowDiscardModal(true);
+      return;
+    }
+    onClose();
+  };
+
   const handleSave = async () => {
     if (isRecurringEvent) {
       setShowEditRecurringModal(true);
@@ -314,13 +347,7 @@ export const EventModal = ({
     setIsLoading(true);
     try {
       if (!(await onRespondToInvitation(event as IcsEvent, status, option))) return;
-      form.setAttendees((prev) =>
-        prev.map((att) =>
-          user?.email && att.email.toLowerCase() === user.email.toLowerCase()
-            ? { ...att, partstat: status }
-            : att,
-        ),
-      );
+      if (user?.email) form.setSavedPartstat(user.email, status);
     } finally {
       setIsLoading(false);
     }
@@ -418,7 +445,7 @@ export const EventModal = ({
     <>
       <Modal
         isOpen={isOpen}
-        onClose={onClose}
+        onClose={handleClose}
         preventClose={isLoading}
         size={isMobile ? ModalSize.FULL : ModalSize.MEDIUM}
         stickyFooter
@@ -438,7 +465,7 @@ export const EventModal = ({
               <SectionPills
                 pills={pills}
                 isSectionExpanded={form.isSectionExpanded}
-                onToggle={form.toggleSection}
+                onToggle={toggleSection}
               />
             )}
             <div className="event-modal__footer-actions">
@@ -450,7 +477,7 @@ export const EventModal = ({
                 <span />
               )}
               <div className="event-modal__footer-actions__right">
-                <Button color="neutral" onClick={onClose} disabled={isLoading}>
+                <Button color="neutral" onClick={handleClose} disabled={isLoading}>
                   {isReadOnly ? t("calendar.event.close") : t("calendar.event.cancel")}
                 </Button>
                 {!isReadOnly && (
@@ -564,7 +591,8 @@ export const EventModal = ({
                 organizerEmail={attendeesOrganizerEmail}
                 organizer={organizer}
                 lockedEmail={previousOrganizer?.email}
-                onPendingInvalidChange={setAttendeesPendingInvalid}
+                draft={form.attendeeDraft}
+                onDraftChange={form.setAttendeeDraft}
                 groups={groups}
                 alwaysOpen
                 readOnly={isReadOnly}
@@ -648,6 +676,15 @@ export const EventModal = ({
           )}
         </fieldset>
       </Modal>
+
+      <DiscardChangesModal
+        isOpen={showDiscardModal}
+        onConfirm={() => {
+          setShowDiscardModal(false);
+          onClose();
+        }}
+        onCancel={() => setShowDiscardModal(false)}
+      />
 
       <DeleteEventModal
         isOpen={showDeleteModal}
