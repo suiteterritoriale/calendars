@@ -1068,7 +1068,7 @@ export class CalDavService {
           const eRecId = e.recurrenceId.value;
           return (
             eRecId.date.getTime() === paramRecId.date.getTime() ||
-            eRecId.local?.date.getTime() === paramRecId.local?.date.getTime()
+            (!!eRecId.local && eRecId.local.date.getTime() === paramRecId.local?.date.getTime())
           );
         }) ?? -1;
       if (existingIndex >= 0 && icsCalendar.events) {
