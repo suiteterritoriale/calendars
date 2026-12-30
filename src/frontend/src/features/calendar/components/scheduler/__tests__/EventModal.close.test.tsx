@@ -284,10 +284,58 @@ describe("EventModal close", () => {
     await toggleAttendees();
 
     expect(attendeesInput().value).toBe("one@example.com, two@example.com");
-    expect(button("calendar.event.save")?.disabled).toBe(true);
+    expect(button("calendar.event.save")?.disabled).toBe(false);
+    await click("calendar.event.save");
+    expect(onSave).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(attendeesInput());
+    expect(document.body.textContent).toContain("calendar.attendees.pendingAddress");
     await click("calendar.event.cancel");
     expect(onClose).not.toHaveBeenCalled();
     expect(discardPrompt()).toBe(true);
+  });
+
+  it("checks a pending address on Enter in the title and saves after confirmation", async () => {
+    await renderModal();
+    type(attendeesInput(), "alice@example.com");
+    expect(button("calendar.event.save")?.disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("calendar.attendees.pendingAddress");
+
+    const enter = () => new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
+    act(() => {
+      titleInput().dispatchEvent(enter());
+    });
+    expect(onSave).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(attendeesInput());
+    expect(document.body.querySelector(".attendees-input__suggestions")).toBeNull();
+    expect(document.body.textContent).toContain("calendar.attendees.pendingAddress");
+
+    act(() => {
+      attendeesInput().dispatchEvent(enter());
+    });
+    expect(document.body.textContent).not.toContain("calendar.attendees.pendingAddress");
+    await click("calendar.event.save");
+    expect(onSave.mock.calls[0][0].attendees).toContainEqual(
+      expect.objectContaining({ email: "alice@example.com" }),
+    );
+  });
+
+  it("focuses an invalid draft on Save and clears the error when edited", async () => {
+    await renderModal();
+    type(attendeesInput(), "ali");
+    expect(document.body.querySelector(".attendees-input__suggestions")).not.toBeNull();
+
+    await click("calendar.event.save");
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(attendeesInput());
+    expect(document.body.querySelector(".attendees-input__suggestions")).toBeNull();
+    expect(document.body.textContent).toContain("calendar.attendees.invalidEmail");
+
+    type(attendeesInput(), "");
+    expect(document.body.textContent).not.toContain("calendar.attendees.invalidEmail");
+    await click("calendar.event.save");
+    expect(onSave).toHaveBeenCalledTimes(1);
   });
 
   it("folds the attendee section once its field is empty", async () => {

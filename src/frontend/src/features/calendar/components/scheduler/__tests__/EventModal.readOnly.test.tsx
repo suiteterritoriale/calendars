@@ -262,35 +262,6 @@ describe("EventModal of a writable calendar", () => {
     expect(toast.props.children).toBe("api.error.forbidden");
   });
 
-  it("requires a typed address to be added before saving", async () => {
-    await renderModal(own.url, organized);
-    const input = document.body.querySelector<HTMLInputElement>(".attendees-input__field input")!;
-    const save = Array.from(document.body.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "calendar.event.save",
-    )!;
-    const enter = () => new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
-    act(() => {
-      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-      setValue.call(input, "alice@example.com");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-
-    expect(save.disabled).toBe(true);
-    act(() => {
-      titleInput()!.dispatchEvent(enter());
-    });
-    expect(onSave).not.toHaveBeenCalled();
-
-    act(() => {
-      input.dispatchEvent(enter());
-    });
-    expect(save.disabled).toBe(false);
-    await act(async () => save.click());
-    expect(onSave.mock.calls[0][0].attendees).toContainEqual(
-      expect.objectContaining({ email: "alice@example.com" }),
-    );
-  });
-
   it("does not save to a calendar that the picker does not offer", async () => {
     await renderModal(shared.url, meeting, [shared], "create");
 

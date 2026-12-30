@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Button,
@@ -23,7 +23,8 @@ import { RecurrenceSection } from "./event-modal-sections/RecurrenceSection";
 import { LocationSection } from "./event-modal-sections/LocationSection";
 import { VideoConferenceSection } from "./event-modal-sections/VideoConferenceSection";
 import { AttendeesSection } from "./event-modal-sections/AttendeesSection";
-import { countPendingAttendees, isValidEmail } from "./attendees-utils";
+import type { AttendeesInputHandle } from "./AttendeesInput";
+import { countPendingAttendees } from "./attendees-utils";
 import { GuestListSetting } from "./event-modal-sections/GuestListSetting";
 import { HiddenGuestListNote } from "./event-modal-sections/HiddenGuestListNote";
 import { hidesAttendees } from "@/features/calendar/services/dav/helpers/ics";
@@ -283,15 +284,11 @@ export const EventModal = ({
     }
   };
 
-  // True while the attendee field holds text that is not one valid
-  // address: it blocks Save, so that a save never drops a would-be
-  // attendee. The form keeps that text, so it holds when the section folds.
-  const attendeeDraft = form.attendeeDraft.trim();
-  const attendeesPendingInvalid = attendeeDraft !== "" && !isValidEmail(attendeeDraft);
-  // The section stays open while its field holds text: what blocks Save, or
-  // waits for Enter, stays in sight.
+  const attendeeInput = useRef<AttendeesInputHandle>(null);
+  // Keep the draft visible so a failed save can focus it.
   const toggleSection = (id: EventFormSectionId) => {
-    if (id === "attendees" && attendeeDraft !== "" && form.isSectionExpanded(id)) return;
+    if (id === "attendees" && form.attendeeDraft.trim() !== "" && form.isSectionExpanded(id))
+      return;
     form.toggleSection(id);
   };
 
@@ -312,6 +309,7 @@ export const EventModal = ({
   };
 
   const handleSave = async () => {
+    if (attendeeInput.current?.reportValidity() === false) return;
     if (isRecurringEvent) {
       setShowEditRecurringModal(true);
       return;
@@ -437,8 +435,6 @@ export const EventModal = ({
     !!form.title.trim() &&
     selectableCalendars.some((c) => c.url === form.selectedCalendarUrl) &&
     !hasInvalidDateRange &&
-    !attendeesPendingInvalid &&
-    attendeesPendingCount === 0 &&
     groups.pending.length === 0 &&
     groups.failed.length === 0;
 
@@ -587,6 +583,7 @@ export const EventModal = ({
           {form.isSectionExpanded("attendees") && (
             <>
               <AttendeesSection
+                ref={attendeeInput}
                 attendees={shownAttendees}
                 onChange={setShownAttendees}
                 organizerEmail={attendeesOrganizerEmail}

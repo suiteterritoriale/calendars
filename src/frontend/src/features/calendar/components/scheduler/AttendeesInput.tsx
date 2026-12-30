@@ -2,6 +2,8 @@ import {
   useState,
   useCallback,
   useRef,
+  useImperativeHandle,
+  type Ref,
   useEffect,
   useMemo,
   type ClipboardEvent,
@@ -25,7 +27,12 @@ import { CircleCheck, Enter, Retry, Warning, XMark } from "@gouvfr-lasuite/ui-co
 
 import type { IcsAttendee, IcsOrganizer } from "ts-ics";
 
+export interface AttendeesInputHandle {
+  reportValidity(): boolean;
+}
+
 interface AttendeesInputProps {
+  ref?: Ref<AttendeesInputHandle>;
   attendees: IcsAttendee[];
   onChange: (attendees: IcsAttendee[]) => void;
   organizerEmail?: string;
@@ -48,6 +55,7 @@ interface AttendeesInputProps {
 const MIN_NO_RESULTS_LENGTH = 3;
 
 export function AttendeesInput({
+  ref,
   attendees,
   onChange,
   organizerEmail,
@@ -99,6 +107,27 @@ export function AttendeesInput({
     () => countPendingAttendees(trimmedInput, attendees, organizerEmail),
     [trimmedInput, attendees, organizerEmail],
   );
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => ({
+    reportValidity() {
+      if (!trimmedInput) return true;
+      const parsed = parseAttendeeList(trimmedInput);
+      const invalid = parsed.invalid.length > 0 || parsed.attendees.length === 0;
+      if (!invalid && pendingCount === 0) return true;
+
+      setError(
+        invalid
+          ? t("calendar.attendees.invalidEmail")
+          : t("calendar.attendees.pendingAddress", { count: pendingCount }),
+      );
+      // Focusing the field opens suggestions. Close them so Enter adds the draft.
+      inputRef.current?.focus();
+      setShowSuggestions(false);
+      setHighlightedKey(null);
+      return false;
+    },
+  }));
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -238,6 +267,9 @@ export function AttendeesInput({
       {!readOnly && (
         <div className="attendees-input__field">
           <Input
+            ref={inputRef}
+            aria-invalid={!!shownError}
+            aria-description={shownError || undefined}
             label={t("calendar.attendees.label")}
             hideLabel
             placeholder={t("calendar.attendees.placeholder")}
@@ -252,7 +284,7 @@ export function AttendeesInput({
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            onFocus={() => setShowSuggestions(true)}
+            onFocus={() => setShowSuggestions(!error)}
             state={shownError ? "error" : "default"}
             text={shownError || undefined}
             rightIcon={

@@ -1,5 +1,6 @@
+import type { Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { AttendeesInput } from "../AttendeesInput";
+import { AttendeesInput, type AttendeesInputHandle } from "../AttendeesInput";
 import type { GroupAttendees } from "../hooks/useGroupAttendees";
 import { SectionRow } from "./SectionRow";
 import { Icon, IconType } from "@gouvfr-lasuite/ui-components";
@@ -7,6 +8,7 @@ import { Icon, IconType } from "@gouvfr-lasuite/ui-components";
 import type { IcsAttendee, IcsOrganizer } from "ts-ics";
 
 interface AttendeesSectionProps {
+  ref?: Ref<AttendeesInputHandle>;
   attendees: IcsAttendee[];
   onChange: (attendees: IcsAttendee[]) => void;
   organizerEmail?: string;
@@ -22,6 +24,7 @@ interface AttendeesSectionProps {
 }
 
 export const AttendeesSection = ({
+  ref,
   attendees,
   onChange,
   organizerEmail,
@@ -48,6 +51,7 @@ export const AttendeesSection = ({
       iconAlign="flex-start"
     >
       <AttendeesInput
+        ref={ref}
         attendees={attendees}
         onChange={onChange}
         organizerEmail={organizerEmail}
