@@ -408,8 +408,16 @@ migrations of the CalDAV server. It is safe to run again.
 Back up:
 
 - **the PostgreSQL database**, with both schemas:
-  `(umask 077; docker compose exec -T postgresql pg_dump -U calendars calendars > calendars.sql)`.
-  The `umask` keeps the file private to your user
+
+  ```bash
+  (
+    umask 077
+    docker compose exec -T postgresql pg_dump -U calendars calendars > calendars.sql.tmp &&
+      mv calendars.sql.tmp calendars.sql
+  )
+  ```
+
+  The file is private to your user, and a failed dump keeps the previous one.
 - **the environment files**. Without `DJANGO_SECRET_KEY` and `SALT_KEY`, the
   secrets stored in the database cannot be read.
 
