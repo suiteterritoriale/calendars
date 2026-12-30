@@ -69,8 +69,9 @@ async function withEtagRetry<T>(
 
 /**
  * Delete a series that a new one replaces. If the server refuses, delete the
- * new one, so that a retry does not add a copy. With no clear answer, the old
- * series can be gone, so keep the new one.
+ * new one, so that a retry does not add a copy. Keep the new one if another
+ * client changed it. With no clear answer, the old series can be gone, so
+ * keep the new one too.
  */
 async function deleteReplacedSeries(
   caldavService: CalDavService,
@@ -81,7 +82,7 @@ async function deleteReplacedSeries(
   const result = await caldavService.deleteEvent(eventUrl, etag, { onlyThisVersion: true });
   const isRefused = !!result.status && result.status >= 400 && result.status < 500;
   if (!result.success && isRefused && replacement) {
-    await caldavService.deleteEvent(replacement.url, replacement.etag);
+    await caldavService.deleteEvent(replacement.url, replacement.etag, { onlyThisVersion: true });
   }
   return result;
 }

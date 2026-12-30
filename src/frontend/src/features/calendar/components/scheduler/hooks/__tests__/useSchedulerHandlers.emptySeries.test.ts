@@ -51,16 +51,20 @@ const open = (
   ics: string,
   opened: string,
   dates: string[],
-  { create = 201, remove = 204 } = {},
+  { create = 201, remove = 204, undo = 204, newEtag = '"n1"' } = {},
 ) => {
   const requests: string[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const method = init!.method!;
     if (method === "GET") return new Response(ics, { headers: { ETag: '"v1"' } });
     const ifMatch = new Headers(init!.headers).get("If-Match");
-    requests.push(`${method} ${String(url) === EVENT_URL ? `old ${ifMatch}` : "new"}`);
-    const isOldDelete = method === "DELETE" && String(url) === EVENT_URL;
-    return new Response(null, { status: method === "PUT" ? create : isOldDelete ? remove : 204 });
+    requests.push(
+      `${method} ${String(url) === EVENT_URL ? `old ${ifMatch}` : method === "PUT" ? "new" : `new ${ifMatch}`}`,
+    );
+    if (method === "PUT") {
+      return new Response(null, { status: create, headers: newEtag ? { ETag: newEtag } : {} });
+    }
+    return new Response(null, { status: String(url) === EVENT_URL ? remove : undo });
   });
   const service = new CalDavService();
   service["_calendars"].set(CAL, { url: CAL, displayName: "A", includeInAvailability: true });
@@ -190,8 +194,8 @@ describe("useSchedulerHandlers, this and future with no earlier occurrence", () 
   );
 
   it.each([
-    ["edit", 412, [...replaced, "DELETE new"]],
-    ["drag", 412, [...replaced, "DELETE new"]],
+    ["edit", 412, [...replaced, 'DELETE new "n1"']],
+    ["drag", 412, [...replaced, 'DELETE new "n1"']],
     // The server can fail after the delete.
     ["edit", 500, replaced],
     ["drag", 500, replaced],
@@ -205,4 +209,29 @@ describe("useSchedulerHandlers, this and future with no earlier occurrence", () 
       expect(requests).toEqual(expected);
     },
   );
+
+  it.each(["edit", "drag"] as const)(
+    "keeps the changes of another client in the new series (%s)",
+    async (name) => {
+      const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], {
+        remove: 412,
+        undo: 412,
+      });
+
+      await actions[name]();
+
+      expect(requests).toEqual([...replaced, 'DELETE new "n1"']);
+    },
+  );
+
+  it("keeps the new series when its version is not known", async () => {
+    const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], {
+      remove: 412,
+      newEtag: "",
+    });
+
+    await actions.edit();
+
+    expect(requests).toEqual(replaced);
+  });
 });
