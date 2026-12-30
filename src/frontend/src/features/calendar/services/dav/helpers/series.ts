@@ -6,7 +6,7 @@ import {
   type IcsRecurrenceRule,
 } from "ts-ics";
 
-import { fromWallClock, toWallClock } from "./timezone";
+import { fromWallClock, instantsAt, toWallClock } from "./timezone";
 
 const emailsOf = (attendees: IcsAttendee[] | undefined): Set<string> =>
   new Set(attendees?.map((a) => a.email.toLowerCase()));
@@ -92,6 +92,19 @@ export const withSeriesChange = (
   ...withSeriesAttendeeChange(override, oldMaster, newMaster),
   ...inheritedDetails(override, oldMaster, newMaster),
 });
+
+/** Find the stored override of the occurrence that `event` shows. */
+export const findOverride = (events: IcsEvent[], event: IcsEvent): IcsEvent | undefined => {
+  const value = event.recurrenceId?.value;
+  if (!value) return undefined;
+  // The event of the form has wall-clock times in its dates.
+  const instants = value.local ? instantsAt(value.date, value.local.timezone) : [value.date];
+  return events.find(
+    (e) =>
+      e.uid === event.uid &&
+      instants.some((instant) => e.recurrenceId?.value.date.getTime() === instant.getTime()),
+  );
+};
 
 /** The VEVENTs of a new series: the master and its overrides. */
 export interface SplitSeries {

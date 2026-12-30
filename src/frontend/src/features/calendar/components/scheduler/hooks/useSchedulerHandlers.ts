@@ -9,10 +9,9 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
-import { splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
+import { findOverride, splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
 import { sameTimes, type FormTimes } from "../../../services/dav/helpers/time-edit";
 import {
-  hidesAttendees,
   meetingHidesAttendees,
   savedHidesAttendees,
   withHiddenAttendees,
@@ -464,73 +463,46 @@ export const useSchedulerHandlers = ({
         }
       } else {
         // 'all' or undefined: update the entire event/series.
-        let eventToUpdate = event;
-        let etag = modalState.etag;
-        let sourceEvents: IcsEvent[] | undefined;
-
-        const isRecurring = !!event.recurrenceRule;
         const fetchResult = await caldavService.fetchEvent(modalState.eventUrl);
-        // Without the stored event, the form can only write its own times. A
-        // series, or an event whose times the user did not change, needs it.
-        const keepsTimes = sameTimes(shownTimes, event);
-        const isSeries = isRecurring || !!originalEvent?.recurrenceRule;
-        if ((isSeries || keepsTimes) && (!fetchResult.success || !fetchResult.data)) {
+        if (!fetchResult.success || !fetchResult.data) {
           throw davFailure(fetchResult, "Failed to fetch source event");
         }
-        if (fetchResult.success && fetchResult.data) {
-          sourceEvents = fetchResult.data.data.events ?? [];
-          const sourceEvent = sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
-          // An invitation to one occurrence has no master.
-          const isStored = isSeries ? !!sourceEvent : sourceEvents.some((e) => e.uid === event.uid);
-          if (!isStored) {
-            throw new Error("Source event not found");
-          }
-          if (sourceEvent) {
-            const { start, end, duration } = sourceEvent;
-            if (isRecurring && keepsTimes) {
-              eventToUpdate = {
-                ...event,
-                start,
-                end,
-                duration,
-                recurrenceId: undefined,
-                exceptionDates: sourceEvent.exceptionDates,
-                attendees: withPartstatsFrom(event.attendees, sourceEvent),
-              } as IcsEvent;
-            } else if (isRecurring) {
-              // Recurring series: keep sourceEvent's date to preserve DTSTART,
-              // but apply user's time changes (hours/minutes) from the form.
-              const mergedStart = mergeSourceDateWithFormTime(sourceEvent.start, event.start);
-              const mergedEnd = event.end
-                ? mergeSourceDateWithFormTime(sourceEvent.end!, event.end)
-                : undefined;
+        let etag = fetchResult.data.etag ?? modalState.etag;
+        const sourceEvents = fetchResult.data.data.events ?? [];
 
-              eventToUpdate = {
-                ...event,
-                start: mergedStart,
-                end: mergedEnd,
-                duration: sourceEvent.duration,
-                recurrenceId: undefined,
-                exceptionDates: sourceEvent.exceptionDates,
-                attendees: withPartstatsFrom(event.attendees, sourceEvent),
-              } as IcsEvent;
-            } else if (keepsTimes && !sourceEvent.recurrenceRule) {
-              eventToUpdate = { ...event, start, end, duration } as IcsEvent;
-            } else {
-              // Non-recurring: use form dates directly (user can change date)
-              eventToUpdate = {
-                ...event,
-                duration: sourceEvent.duration,
-              } as IcsEvent;
-            }
-          }
-          etag = fetchResult.data.etag;
+        const isRecurring = !!event.recurrenceRule;
+        const isSeries = isRecurring || !!originalEvent?.recurrenceRule;
+        // An invitation to some occurrences has no master.
+        const sourceEvent =
+          event.recurrenceId && !isSeries
+            ? findOverride(sourceEvents, event)
+            : sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
+        if (!sourceEvent) {
+          throw new Error("Source event not found");
         }
-        // Without the stored event, the write uses the ETag of the grid,
-        // which a newer event refuses. Then the form can decide.
-        const hidden = sourceEvents
-          ? savedHidesAttendees(event, originalEvent, sourceEvents)
-          : hidesAttendees(event);
+
+        const { start, end, duration, recurrenceId } = sourceEvent;
+        let eventToUpdate = { ...event, recurrenceId } as IcsEvent;
+        if (isRecurring) {
+          eventToUpdate = {
+            ...eventToUpdate,
+            exceptionDates: sourceEvent.exceptionDates,
+            attendees: withPartstatsFrom(event.attendees, sourceEvent),
+          };
+        }
+        const keepsTimes = sameTimes(shownTimes, event);
+        if (keepsTimes && (isRecurring || !sourceEvent.recurrenceRule)) {
+          eventToUpdate = { ...eventToUpdate, start, end, duration } as IcsEvent;
+        } else if (isRecurring) {
+          // Recurring series: keep sourceEvent's date to preserve DTSTART,
+          // but apply user's time changes (hours/minutes) from the form.
+          eventToUpdate = {
+            ...eventToUpdate,
+            start: mergeSourceDateWithFormTime(start, event.start),
+            end: event.end ? mergeSourceDateWithFormTime(end!, event.end) : undefined,
+          } as IcsEvent;
+        }
+        const hidden = savedHidesAttendees(event, originalEvent, sourceEvents);
         eventToUpdate = withHiddenAttendees(eventToUpdate, hidden);
 
         const sourceCalendarUrl = getCalendarUrlFromEventUrl(modalState.eventUrl);
@@ -585,12 +557,14 @@ export const useSchedulerHandlers = ({
           updateEtag = moved.data.etag;
 
           // The move can raise the SEQUENCE. The PUT must send a higher one.
-          const movedMaster = moved.data.data.events?.find(
-            (e) => e.uid === event.uid && !e.recurrenceId,
+          const movedEvent = moved.data.data.events?.find(
+            (e) =>
+              e.uid === event.uid &&
+              e.recurrenceId?.value.date.getTime() === recurrenceId?.value.date.getTime(),
           );
           eventToUpdate = {
             ...eventToUpdate,
-            sequence: movedMaster?.sequence ?? eventToUpdate.sequence,
+            sequence: movedEvent?.sequence ?? eventToUpdate.sequence,
           };
         }
 

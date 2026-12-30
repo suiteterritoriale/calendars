@@ -124,6 +124,24 @@ export const toWallClock = (date: Date, timezone: string): Date => {
 };
 
 /**
+ * Give the instants that have the wall-clock time `wall` ("fake UTC") in
+ * `timezone`, the first one first. A time in the hour that occurs twice at
+ * the end of daylight saving time has two. In a DST gap, the result is the
+ * instant after the gap.
+ */
+export const instantsAt = (wall: Date, timezone: string): Date[] => {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const time = wall.getTime();
+  const wallAt = (instant: number) => toWallClock(new Date(instant), timezone).getTime();
+  const instants = [time - dayMs, time + dayMs]
+    .map((near) => time - (wallAt(near) - near))
+    .filter((instant, i, all) => wallAt(instant) === time && all.indexOf(instant) === i);
+  return instants.length > 0
+    ? instants.sort((a, b) => a - b).map((instant) => new Date(instant))
+    : [fromWallClock(wall, timezone)];
+};
+
+/**
  * Give the instant that has the wall-clock time `wall` ("fake UTC") in
  * `timezone`. In a DST gap, the result is the instant after the gap.
  */
