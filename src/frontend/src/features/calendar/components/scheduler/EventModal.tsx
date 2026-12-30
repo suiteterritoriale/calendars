@@ -600,7 +600,7 @@ export const EventModal = ({
                   style={{
                     fontSize: "0.75rem",
                     color: "var(--c--contextuals--content--semantic--neutral--tertiary)",
-                    margin: "-8px 0 8px 36px",
+                    margin: "0 0 0.75rem 40px",
                     padding: 0,
                   }}
                 >
