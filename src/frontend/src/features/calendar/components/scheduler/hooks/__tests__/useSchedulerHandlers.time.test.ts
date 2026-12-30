@@ -24,7 +24,11 @@ function open(
   times: readonly string[],
   recurring = true,
   dayOffset = 0,
-  { rule = "FREQ=DAILY", shown }: { rule?: string; shown?: readonly [string, string] } = {},
+  {
+    rule = "FREQ=DAILY",
+    shown,
+    override = [],
+  }: { rule?: string; shown?: readonly [string, string]; override?: readonly string[] } = {},
 ) {
   const file = [
     "BEGIN:VCALENDAR",
@@ -39,6 +43,9 @@ function open(
     "ORGANIZER:mailto:org@x.test",
     "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@x.test",
     "END:VEVENT",
+    ...(override.length > 0
+      ? ["BEGIN:VEVENT", "UID:team", "DTSTAMP:20261001T000000Z", ...override, "END:VEVENT"]
+      : []),
     "END:VCALENDAR",
     "",
   ].join("\r\n");
@@ -160,13 +167,27 @@ describe("saving a title without rescheduling (#259)", () => {
     expect(writes).toHaveLength(0);
   });
 
-  it("stops if the resource no longer contains the selected event", async () => {
-    const { form, save, writes } = open(paris);
+  it.each([
+    ["series", true],
+    ["single event", false],
+  ])("stops if the resource no longer contains the %s", async (_name, recurring) => {
+    const { form, save, writes } = open(paris, recurring);
     act(() => form.current.setTitle("New title"));
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
       if (init.method === "PUT") writes.push(String(init.body));
       return new Response(
-        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nEND:VCALENDAR\r\n",
+        [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//test//EN",
+          "BEGIN:VEVENT",
+          "UID:another",
+          "DTSTAMP:20261001T000000Z",
+          ...paris,
+          "END:VEVENT",
+          "END:VCALENDAR",
+          "",
+        ].join("\r\n"),
       );
     });
     await expect(save()).rejects.toThrow("Source event not found");
@@ -261,6 +282,19 @@ describe("changing the time of a series (#259)", () => {
     expect(saved.end?.date).toEqual(new Date("2026-01-04T23:30:00Z"));
   });
 
+  it("saves the requested time on the day of a DST change", async () => {
+    const { form, save } = open(timed("20260329T003000Z", "20260329T010000Z"), true, 0, {
+      shown: ["2026-03-29T01:30:00Z", "2026-03-29T03:00:00Z"],
+    });
+    act(() => {
+      form.current.setStartDateTime("2026-03-29T03:30");
+      form.current.setEndDateTime("2026-03-29T04:00");
+    });
+    const saved = await save();
+    expect(saved.start.date).toEqual(new Date("2026-03-29T01:30:00Z"));
+    expect(saved.end?.date).toEqual(new Date("2026-03-29T02:00:00Z"));
+  });
+
   describe("with weekdays in another timezone", () => {
     // Sunday in UTC, Monday in Paris.
     const sunday = timed("20261206T233000Z", "20261207T000000Z");
@@ -287,18 +321,45 @@ describe("changing the time of a series (#259)", () => {
       expect(saved.recurrenceRule?.byDay).toEqual([{ day: "MO" }, { day: "TH" }]);
     });
 
-    it("writes nothing when the rule cannot move to the new day", async () => {
-      const { form, save, writes } = open(sunday, true, 0, {
-        rule: "FREQ=MONTHLY;BYDAY=1SU",
+    it.each([
+      ["the end of the last day", "20261220T235959Z", "2026-12-21T00:30:00Z"],
+      ["the last start", "20261220T233000Z", "2026-12-21T00:30:00Z"],
+      ["a later day", "20261223T120000Z", "2026-12-23T12:00:00Z"],
+    ])("keeps the last occurrence when UNTIL is %s", async (_name, until, expected) => {
+      const { form, save } = open(sunday, true, 0, {
+        rule: `FREQ=WEEKLY;BYDAY=SU;UNTIL=${until}`,
         shown,
       });
+      editStart(form);
+      expect((await save()).recurrenceRule?.until?.date).toEqual(new Date(expected));
+    });
+
+    it("keeps UNTIL when the start stays before it on the same day", async () => {
+      const { form, save } = open(sunday, true, 0, {
+        rule: "FREQ=WEEKLY;BYDAY=SU;UNTIL=20261220T235959Z",
+        shown,
+      });
+      act(() => form.current.setStartDateTime("2026-12-07T00:45"));
+      const { until } = (await save()).recurrenceRule!;
+      expect(until?.date).toEqual(new Date("2026-12-20T23:59:59Z"));
+    });
+
+    it.each(["FREQ=MONTHLY;BYDAY=1SU", "FREQ=MONTHLY"])("does not move %s", async (rule) => {
+      const { form, save, writes } = open(sunday, true, 0, { rule, shown });
       editStart(form);
       await expect(save()).rejects.toThrow("Cannot move the recurrence rule");
       expect(writes).toHaveLength(0);
     });
 
-    it("moves the weekday when the series becomes all-day", async () => {
-      const { form, save } = open(sunday, true, 0, { rule: "FREQ=WEEKLY;BYDAY=SU", shown });
+    it("moves the dates of the series when it becomes all-day", async () => {
+      const { form, save, writes } = open([...sunday, "EXDATE:20261213T233000Z"], true, 0, {
+        rule: "FREQ=WEEKLY;BYDAY=SU;UNTIL=20261220T235959Z",
+        shown,
+        override: [
+          "RECURRENCE-ID:20261220T233000Z",
+          ...timed("20261221T090000Z", "20261221T100000Z"),
+        ],
+      });
       act(() =>
         form.current.handleAllDayChange({
           target: { checked: true },
@@ -308,6 +369,32 @@ describe("changing the time of a series (#259)", () => {
       expect(saved.start).toMatchObject({ type: "DATE", date: new Date("2026-12-07T00:00:00Z") });
       expect(saved.end).toMatchObject({ type: "DATE", date: new Date("2026-12-08T00:00:00Z") });
       expect(saved.recurrenceRule?.byDay).toEqual([{ day: "MO" }]);
+      expect(writes[0]).toMatch(/UNTIL=20261221(;|\r)/);
+      expect(writes[0]).toMatch(/EXDATE;VALUE=DATE:20261214\r/);
+      expect(writes[0]).toMatch(/RECURRENCE-ID;VALUE=DATE:20261221\r/);
+    });
+
+    it("moves the dates of an all-day series when it gets a time", async () => {
+      const { form, save, writes } = open(
+        ["DTSTART;VALUE=DATE:20261207", "DTEND;VALUE=DATE:20261208", "EXDATE;VALUE=DATE:20261214"],
+        true,
+        0,
+        { rule: "FREQ=WEEKLY;BYDAY=MO;UNTIL=20261221" },
+      );
+      act(() =>
+        form.current.handleAllDayChange({
+          target: { checked: false },
+        } as React.ChangeEvent<HTMLInputElement>),
+      );
+      act(() => {
+        form.current.setStartDateTime("2026-12-07T10:00");
+        form.current.setEndDateTime("2026-12-07T11:00");
+      });
+      const saved = await save();
+      expect(saved.start.date).toEqual(new Date("2026-12-07T09:00:00Z"));
+      expect(saved.recurrenceRule?.until?.date).toEqual(new Date("2026-12-21T09:00:00Z"));
+      expect(writes[0]).toMatch(/UNTIL=20261221T090000Z/);
+      expect(saved.exceptionDates?.[0].date).toEqual(new Date("2026-12-14T09:00:00Z"));
     });
   });
 

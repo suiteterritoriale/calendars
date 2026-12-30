@@ -103,7 +103,7 @@ export interface SplitSeries {
  * Give the wall-clock time of a date in the timezone ("fake UTC"). A
  * date, or no timezone, keeps the value.
  */
-const wallClock = (value: IcsDateObject, timezone: string | undefined): Date => {
+export const wallClock = (value: IcsDateObject, timezone: string | undefined): Date => {
   if (!timezone || value.type === "DATE") return value.date;
   if (value.local?.timezone === timezone) return value.local.date;
   return toWallClock(value.date, timezone);
@@ -167,7 +167,7 @@ const offsetKeepsPositions = (
 };
 
 /** Give a date at the wall-clock time, in the format of the start of the master. */
-const atWallClock = (master: IcsEvent, wall: Date): IcsDateObject => ({
+export const atWallClock = (master: IcsEvent, wall: Date): IcsDateObject => ({
   date: wall,
   type: master.start.type,
   local: master.start.local && { ...master.start.local, date: wall },

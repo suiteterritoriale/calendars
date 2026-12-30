@@ -445,7 +445,9 @@ export const useSchedulerHandlers = ({
         if (fetchResult.success && fetchResult.data) {
           sourceEvents = fetchResult.data.data.events ?? [];
           const sourceEvent = sourceEvents.find((e) => e.uid === event.uid && !e.recurrenceId);
-          if (!sourceEvent && isSeries) {
+          // An invitation to one occurrence has no master.
+          const isStored = isSeries ? !!sourceEvent : sourceEvents.some((e) => e.uid === event.uid);
+          if (!isStored) {
             throw new Error("Source event not found");
           }
           if (sourceEvent) {
