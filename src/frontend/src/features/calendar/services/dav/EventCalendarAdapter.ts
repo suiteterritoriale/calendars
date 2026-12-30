@@ -30,7 +30,7 @@ import type {
 } from "ts-ics";
 import { DEFAULT_EVENT_COLOR } from "@/features/calendar/constants";
 import type { CalDavCalendar, CalDavEvent } from "./types/caldav-service";
-import { instantsFromGrid, type EventInstants } from "./helpers/grid-dates";
+import { instantsFromGrid, toLocalISOString, type EventInstants } from "./helpers/grid-dates";
 import { TimezoneConverter, type DateComponents } from "./helpers/timezone";
 import { hidesAttendees, meetingHidesAttendees, withHiddenAttendees } from "./helpers/ics";
 import type {
@@ -345,8 +345,8 @@ export class EventCalendarAdapter {
 
     return {
       id,
-      start: allDay ? this.dateToDateOnlyString(start) : this.dateToLocalISOString(start),
-      end: allDay ? this.dateToDateOnlyString(end) : this.dateToLocalISOString(end),
+      start: allDay ? this.dateToDateOnlyString(start) : toLocalISOString(start),
+      end: allDay ? this.dateToDateOnlyString(end) : toLocalISOString(end),
       allDay,
       resourceId: calendarUrl,
       resourceIds: [calendarUrl],
@@ -388,23 +388,6 @@ export class EventCalendarAdapter {
     const month = pad(date.getUTCMonth() + 1);
     const day = pad(date.getUTCDate());
     return `${year}-${month}-${day}`;
-  }
-
-  /**
-   * Convert Date to ISO string preserving local time components
-   * Unlike toISOString() which converts to UTC, this preserves the browser's local time
-   */
-  private dateToLocalISOString(date: Date): string {
-    const pad = (n: number) => n.toString().padStart(2, "0");
-    const year = date.getFullYear();
-    const month = pad(date.getMonth() + 1);
-    const day = pad(date.getDate());
-    const hours = pad(date.getHours());
-    const minutes = pad(date.getMinutes());
-    const seconds = pad(date.getSeconds());
-    const ms = date.getMilliseconds().toString().padStart(3, "0");
-
-    return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}.${ms}`;
   }
 
   /**
@@ -890,7 +873,7 @@ export class EventCalendarAdapter {
    *
    * Previously returned icsDate.local.date ("fake UTC" where UTC components
    * encode local time), which caused a double timezone offset when combined
-   * with getHours() in dateToLocalISOString().
+   * with getHours() in toLocalISOString().
    */
   private icsDateToJsDate(icsDate: IcsDateObject): Date {
     return icsDate.date;

@@ -24,6 +24,7 @@ import {
   savedHidesAttendees,
   withHiddenAttendees,
 } from "../../../services/dav/helpers/ics";
+import { toLocalISOString } from "../../../services/dav/helpers/grid-dates";
 import { toOccurrenceInstant } from "../../../services/dav/helpers/timezone";
 import { RSVP_BLOCKER_MESSAGE_KEYS } from "../utils/rsvp";
 import { getDavErrorMessageKey } from "../utils/errors";
@@ -123,7 +124,16 @@ const savedGridEvent = (event: ECEvent, { start, end }: IcsEvent, etag: string):
     start.type === "DATE" || !end
       ? undefined
       : { start: toOccurrenceInstant(start), end: toOccurrenceInstant(end) };
-  return { ...event, ...instants, extendedProps: { ...event.extendedProps, etag, instants } };
+  const shown = instants ?? {
+    start: new Date(event.start),
+    end: new Date(event.end ?? event.start),
+  };
+  return {
+    ...event,
+    start: toLocalISOString(shown.start),
+    end: toLocalISOString(shown.end),
+    extendedProps: { ...event.extendedProps, etag, instants },
+  };
 };
 
 /** The original time of an occurrence. */

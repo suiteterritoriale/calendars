@@ -19,6 +19,14 @@ const localTime = (date: Date): number =>
   );
 
 /**
+ * Give the local time of a date as an ISO string with no UTC offset. The
+ * grid needs this format: it moves a `Date` by the difference between its
+ * offset and the offset of today.
+ */
+export const toLocalISOString = (date: Date): string =>
+  new Date(localTime(date)).toISOString().slice(0, -1);
+
+/**
  * Give the instants that have the local time of a grid date. An unchanged
  * date keeps its original instant. In the hour that occurs twice, the
  * grid date is the first instant, and the second one is possible too.

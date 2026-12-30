@@ -3,6 +3,7 @@
  * reload. The second one starts from the saved dates of the first one.
  */
 import { act } from "react";
+import { createCalendar, DayGrid, destroyCalendar } from "@event-calendar/core";
 
 import type { CalDavService } from "../../../../services/dav/CalDavService";
 import { EventCalendarAdapter } from "../../../../services/dav/EventCalendarAdapter";
@@ -109,12 +110,45 @@ describe("useSchedulerHandlers, two changes on the grid", () => {
     const saved = await change("handleEventDrop", input, { start: at("03:30"), end: at("03:30") });
 
     expect(savedInstants()).toEqual(instants);
-    expect(saved.end).toEqual(at("04:30"));
+    expect(saved.end).toBe("2026-11-01T04:30:00.000");
     const opened = adapter.toIcsEvent(saved, { defaultTimezone: "America/New_York" });
     expect([opened.start, opened.end!].map((v) => toOccurrenceInstant(v).toISOString())).toEqual(
       instants,
     );
   });
+
+  it.each([
+    ["a timed event", false, at("11:00"), at("12:00")],
+    ["an all-day event", true, new Date(2026, 10, 3), new Date(2026, 10, 4)],
+  ])(
+    "shows the saved dates of %s when today has another offset",
+    async (_name, allDay, start, end) => {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+      vi.useFakeTimers({ now: new Date("2026-07-01T12:00:00Z"), toFake: ["Date"] });
+      const { input, change } = render("150000", "160000");
+      const calendar = createCalendar(document.createElement("div"), [DayGrid], {
+        events: [input as never],
+      });
+
+      const saved = await change("handleEventDrop", { ...input, allDay }, { start, end });
+      calendar.updateEvent(saved as never);
+
+      const shown = (
+        calendar as unknown as { getEvents: () => EventCalendarEvent[] }
+      ).getEvents()[0];
+      expect([shown.start, shown.end]).toEqual([start, end]);
+      await destroyCalendar(calendar);
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    },
+  );
 
   it("reads the events again when the save gives no ETag", async () => {
     const { input, grid, change } = render("150000", "160000", "");
