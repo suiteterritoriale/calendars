@@ -46,6 +46,7 @@ Calendars empowers teams to manage events and schedules while maintaining full c
 
 ### Self-host
 *  🚀 Easy to install, scalable and secure calendar solution
+*  📖 See the [self-hosting guide](docs/self-hosting.md)
 
 ## Getting started 🔧
 
