@@ -10,7 +10,13 @@ import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
 import { findOverride, splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
-import { sameTimes, withTimeEdit, type FormTimes } from "../../../services/dav/helpers/time-edit";
+import {
+  sameTime,
+  sameTimes,
+  withoutDayChange,
+  withTimeEdit,
+  type FormTimes,
+} from "../../../services/dav/helpers/time-edit";
 import {
   meetingHidesAttendees,
   savedHidesAttendees,
@@ -447,20 +453,35 @@ export const useSchedulerHandlers = ({
         }
 
         const { start, end, duration, recurrenceId } = sourceEvent;
-        const keepsTimes = sameTimes(shownTimes, event);
+        // An edit of all the occurrences does not apply a new date.
+        const edited =
+          sourceEvent.recurrenceRule && isRecurring ? withoutDayChange(shownTimes, event) : event;
+        const keepsTimes = sameTimes(shownTimes, edited);
         let eventToUpdate = { ...event, recurrenceId } as IcsEvent;
         let occurrence: CalDavEventUpdate["occurrence"];
         if (isRecurring) {
-          const original = findOverride(sourceEvents, event)?.recurrenceId?.value;
-          if (original && !keepsTimes) {
-            occurrence = { recurrenceId: original.date, start: event.start, end: event.end };
-          }
           eventToUpdate = {
-            ...withTimeEdit(sourceEvent, shownTimes, event, BROWSER_TIMEZONE, original),
-            recurrenceId,
+            ...eventToUpdate,
             exceptionDates: sourceEvent.exceptionDates,
             attendees: withPartstatsFrom(event.attendees, sourceEvent),
           };
+        }
+        if (isRecurring && sourceEvent.recurrenceRule) {
+          const override = findOverride(sourceEvents, event);
+          if (override && !keepsTimes) {
+            occurrence = {
+              recurrenceId: override.recurrenceId!.value.date,
+              start: sameTime(shownTimes.start, edited.start) ? override.start : edited.start,
+              end: edited.end,
+            };
+          }
+          eventToUpdate = withTimeEdit(
+            sourceEvent,
+            shownTimes,
+            { ...eventToUpdate, start: edited.start, end: edited.end } as IcsEvent,
+            BROWSER_TIMEZONE,
+            override,
+          );
         } else if (keepsTimes && !sourceEvent.recurrenceRule) {
           eventToUpdate = { ...eventToUpdate, start, end, duration } as IcsEvent;
         }

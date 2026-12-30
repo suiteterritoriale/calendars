@@ -379,6 +379,89 @@ describe("changing the time of a series (#259)", () => {
     expect(saved.end?.date).toEqual(new Date("2026-03-29T02:00:00Z"));
   });
 
+  describe("in the hour that occurs twice", () => {
+    it.each([
+      // 02:30 in Paris is 00:30Z, then 01:30Z.
+      ["first", timed("20261025T003000Z", "20261025T013000Z"), "02:30", "02:30"],
+      ["second", timed("20261025T013000Z", "20261025T020000Z"), "02:30", "03:00"],
+    ] as const)("sets the end from a start in the %s hour", async (_name, times, start, end) => {
+      const { form, stored, save } = open(times, true, 0, {
+        shown: [`2026-10-25T${start}:00Z`, `2026-10-25T${end}:00Z`],
+      });
+      act(() => form.current.setEndDateTime("2026-10-25T03:30"));
+      const saved = await save();
+      expect(saved.start).toEqual(stored.start);
+      expect(saved.end?.date).toEqual(new Date("2026-10-25T02:30:00Z"));
+    });
+
+    it("keeps the duration of a series in another timezone", async () => {
+      // On 1 November, 01:45 to 02:15 in New York goes over the change.
+      const { form, stored, save } = open(
+        [
+          "DTSTART;TZID=America/New_York:20261031T014500",
+          "DTEND;TZID=America/New_York:20261031T020000",
+        ],
+        true,
+        0,
+        { shown: ["2026-11-01T06:45:00Z", "2026-11-01T07:00:00Z"] },
+      );
+      act(() => form.current.setEndDateTime("2026-11-01T07:15"));
+      const saved = await save();
+      expect(saved.start).toEqual(stored.start);
+      expect(saved.end?.local?.date).toEqual(new Date("2026-10-31T02:15:00Z"));
+    });
+
+    it("does not save an end that the format cannot tell from the start", async () => {
+      const { form, save, writes } = open(
+        ["DTSTART;TZID=Europe/Paris:20261025T013000", "DTEND;TZID=Europe/Paris:20261025T024500"],
+        true,
+        7,
+      );
+      act(() => {
+        form.current.setStartDateTime("2026-11-01T02:00");
+        form.current.setEndDateTime("2026-11-01T03:15");
+      });
+      await expect(save()).rejects.toThrow("Cannot write the times");
+      expect(writes).toHaveLength(0);
+    });
+  });
+
+  it("keeps the duration of a series that starts on the day of a DST change", async () => {
+    // 01:00 to 04:00 on this day lasts two hours.
+    const { form, save } = open(
+      ["DTSTART;TZID=Europe/Paris:20260329T010000", "DTEND;TZID=Europe/Paris:20260329T040000"],
+      true,
+      0,
+      { shown: ["2026-04-06T01:00:00Z", "2026-04-06T03:00:00Z"] },
+    );
+    act(() => {
+      form.current.setStartDateTime("2026-04-06T10:00");
+      form.current.setEndDateTime("2026-04-06T12:00");
+    });
+    const saved = await save();
+    expect(saved.start.local?.date).toEqual(new Date("2026-03-29T10:00:00Z"));
+    expect(saved.end?.local?.date).toEqual(new Date("2026-03-29T12:00:00Z"));
+  });
+
+  it("does not save an end before the start", async () => {
+    const { form, save, writes } = open(paris);
+    act(() => form.current.setEndDateTime("2026-12-07T00:15"));
+    await expect(save()).rejects.toThrow("Cannot write the times");
+    expect(writes).toHaveLength(0);
+  });
+
+  it("keeps the new date of a single event that becomes a series", async () => {
+    const { form, save } = open(paris, false);
+    act(() => {
+      form.current.setStartDateTime("2026-12-09T10:00");
+      form.current.setEndDateTime("2026-12-09T10:30");
+      form.current.setRecurrence({ frequency: "DAILY" });
+    });
+    const saved = await save();
+    expect(saved.start.date).toEqual(new Date("2026-12-09T09:00:00Z"));
+    expect(saved.end?.date).toEqual(new Date("2026-12-09T09:30:00Z"));
+  });
+
   describe("with weekdays in another timezone", () => {
     // Sunday in UTC, Monday in Paris.
     const sunday = timed("20261206T233000Z", "20261207T000000Z");
@@ -540,6 +623,33 @@ describe("changing the time of a series (#259)", () => {
       const override = overrideIn(writes[0]);
       expect(override.start.date).toEqual(new Date("2026-12-08T11:00:00Z"));
       expect(override.end?.date).toEqual(new Date("2026-12-08T12:30:00Z"));
+    });
+
+    it("changes nothing when only the date changes", async () => {
+      const { form, stored, save, writes } = openMoved();
+      act(() => {
+        form.current.setStartDateTime("2026-12-09T12:00");
+        form.current.setEndDateTime("2026-12-09T13:00");
+      });
+      const saved = await save();
+      expect(saved.start).toEqual(stored.start);
+      expect(saved.end).toEqual(stored.end);
+      const override = overrideIn(writes[0]);
+      expect(override.recurrenceId?.value.date).toEqual(new Date("2026-12-08T09:00:00Z"));
+      expect(override.start.date).toEqual(new Date("2026-12-08T11:00:00Z"));
+      expect(override.attendees?.[0].partstat).toBe("ACCEPTED");
+    });
+
+    it("applies only the time when the date changes too", async () => {
+      const { form, save, writes } = openMoved();
+      act(() => {
+        form.current.setStartDateTime("2026-12-09T13:00");
+        form.current.setEndDateTime("2026-12-09T14:00");
+      });
+      expect((await save()).start.date).toEqual(new Date("2026-12-07T12:00:00Z"));
+      const override = overrideIn(writes[0]);
+      expect(override.start.date).toEqual(new Date("2026-12-08T12:00:00Z"));
+      expect(override.end?.date).toEqual(new Date("2026-12-08T13:00:00Z"));
     });
 
     it("keeps both times when only the title changes", async () => {

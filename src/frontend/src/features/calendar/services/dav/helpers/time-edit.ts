@@ -1,7 +1,7 @@
-import type { IcsDateObject, IcsEvent, IcsRecurrenceRule } from "ts-ics";
+import { getEventEnd, type IcsDateObject, type IcsEvent, type IcsRecurrenceRule } from "ts-ics";
 
 import { wallClock } from "./series";
-import { fromWallClock, toWallClock } from "./timezone";
+import { fromWallClock, instantsAt, toWallClock } from "./timezone";
 
 /** The times of a form, as wall-clock times in UTC fields ("fake UTC"). */
 export interface FormTimes {
@@ -16,10 +16,48 @@ const dayOf = (wall: Date): number => Math.floor(wall.getTime() / DAY_MS);
 const timeOfDay = (wall: Date): number => wall.getTime() - dayOf(wall) * DAY_MS;
 const wallOf = (value: IcsDateObject): Date => value.local?.date ?? value.date;
 
+export const sameTime = (a?: IcsDateObject | null, b?: IcsDateObject | null): boolean =>
+  a?.type === b?.type && a?.date.getTime() === b?.date.getTime();
+
 export const sameTimes = (a: FormTimes, b: FormTimes): boolean =>
-  a.start.type === b.start.type &&
-  a.start.date.getTime() === b.start.date.getTime() &&
-  a.end?.date.getTime() === b.end?.date.getTime();
+  sameTime(a.start, b.start) && a.end?.date.getTime() === b.end?.date.getTime();
+
+/** Put the edited times back on the day that the form first showed. */
+export const withoutDayChange = (shown: FormTimes, edited: IcsEvent): IcsEvent => {
+  const ms = (dayOf(shown.start.date) - dayOf(edited.start.date)) * DAY_MS;
+  if (ms === 0) return edited;
+  const move = (value: IcsDateObject): IcsDateObject => {
+    const date = new Date(value.date.getTime() + ms);
+    return { ...value, date, local: value.local && { ...value.local, date } };
+  };
+  return { ...edited, start: move(edited.start), end: edited.end && move(edited.end) } as IcsEvent;
+};
+
+/** Give the instant that a reader finds: the first one in a repeated hour. */
+const readInstant = ({ date, local }: IcsDateObject): number =>
+  (local ? instantsAt(local.date, local.timezone)[0] : date).getTime();
+
+/** Give a value the instant `ms`, in its own format. */
+const atInstant = (value: IcsDateObject, ms: number): IcsDateObject => {
+  const date = new Date(ms);
+  return {
+    ...value,
+    date,
+    local: value.local && { ...value.local, date: toWallClock(date, value.local.timezone) },
+  };
+};
+
+/**
+ * Throw for an end before the start, or for times that do not keep their
+ * duration in the file. A time with a timezone cannot tell the second of
+ * two repeated hours from the first.
+ */
+const checkDuration = (start: IcsDateObject, end: IcsDateObject, duration?: number): void => {
+  const written = readInstant(end) - readInstant(start);
+  if (written < 0 || written !== (duration ?? written)) {
+    throw new Error("Cannot write the times of the series");
+  }
+};
 
 /** Move a date by wall-clock time, in its own timezone. */
 const moveBy = (value: IcsDateObject, ms: number): IcsDateObject => {
@@ -91,15 +129,18 @@ const moveUntil = (
  * change of the time of day and of the duration, not the date. It keeps its
  * own timezone, so that its rule keeps its meaning.
  *
- * `recurrenceId` is the original date of an occurrence that has its own
- * times. A new start then applies from this date, not from the time shown.
+ * `override` is the stored event of an occurrence that has its own times. A
+ * new start then applies from its original date, not from the time shown.
+ *
+ * A duration is the time between two instants, as in RFC 5545. Thus, it
+ * stays correct when an occurrence goes over a DST change.
  */
 export const withTimeEdit = (
   master: IcsEvent,
   shown: FormTimes,
   edited: IcsEvent,
   timezone: string,
-  recurrenceId?: IcsDateObject,
+  override?: IcsEvent,
 ): IcsEvent => {
   const { start, end, duration } = master;
   if (sameTimes(shown, edited)) return { ...edited, start, end, duration } as IcsEvent;
@@ -110,23 +151,41 @@ export const withTimeEdit = (
 
   // The offset between the two timezones can change during the day of the
   // occurrence. Thus, compare the times in the timezone of the series.
-  const inSeries = ({ type, date }: IcsDateObject): Date =>
-    type === "DATE"
-      ? date
-      : toWallClock(fromWallClock(date, timezone), start.local?.timezone ?? "UTC");
-  const durationOf = (times: FormTimes): number | undefined =>
-    times.end ? inSeries(times.end).getTime() - inSeries(times.start).getTime() : undefined;
+  const inSeries = (instant: Date, { type }: IcsDateObject): Date =>
+    type === "DATE" ? instant : toWallClock(instant, start.local?.timezone ?? "UTC");
+  const instantsOf = ({ type, date }: IcsDateObject): Date[] =>
+    type === "DATE" ? [date] : instantsAt(date, timezone);
 
   const startWall = wallOf(start);
-  const movesStart =
-    shown.start.type !== edited.start.type ||
-    shown.start.date.getTime() !== edited.start.date.getTime();
-  const origin: IcsDateObject =
-    recurrenceId && movesStart
-      ? { type: recurrenceId.type, date: wallClock(recurrenceId, timezone) }
-      : shown.start;
-  const originWall = inSeries(origin);
-  const originDay = dayOf(origin.date);
+  const movesStart = !sameTime(shown.start, edited.start);
+
+  // The form does not tell which of two repeated hours it shows. The stored
+  // times do.
+  const isStoredStart = (instant: Date): boolean =>
+    override
+      ? instant.getTime() === override.start.date.getTime()
+      : timeOfDay(inSeries(instant, shown.start)) === timeOfDay(startWall);
+  const shownStarts = instantsOf(shown.start);
+  const shownStart = shownStarts.find(isStoredStart) ?? shownStarts[0];
+  const editedStart = movesStart ? instantsOf(edited.start)[0] : shownStart;
+
+  const durationFrom = (from: Date, to: FormTimes["end"], usual?: number): number | undefined => {
+    const durations = to && instantsOf(to).map((instant) => instant.getTime() - from.getTime());
+    return (
+      durations?.find((ms) => ms === usual) ?? durations?.find((ms) => ms > 0) ?? durations?.[0]
+    );
+  };
+  const stored = override ?? master;
+  const storedDuration =
+    stored.end || stored.duration
+      ? getEventEnd(stored).getTime() - stored.start.date.getTime()
+      : undefined;
+  const shownDuration = durationFrom(shownStart, shown.end, storedDuration);
+  const editedDuration = durationFrom(editedStart, edited.end, shownDuration);
+
+  const original = movesStart ? override?.recurrenceId?.value : undefined;
+  const originWall = inSeries(original?.date ?? shownStart, original ?? shown.start);
+  const originDay = dayOf(original ? wallClock(original, timezone) : shown.start.date);
 
   const withStart = (
     newStart: IcsDateObject,
@@ -162,23 +221,24 @@ export const withTimeEdit = (
       const date = new Date(value.date.getTime() + shift);
       return { ...value, date, local: value.local && { ...value.local, date } };
     };
-    return withStart(
-      place(edited.start),
-      { end: edited.end && place(edited.end), duration: undefined },
-      days,
-    );
+    const newStart = place(edited.start);
+    const newEnd = edited.end && place(edited.end);
+    if (newEnd) checkDuration(newStart, newEnd);
+    return withStart(newStart, { end: newEnd, duration: undefined }, days);
   }
 
-  const newTime = new Date(originDay * DAY_MS + timeOfDay(edited.start.date));
-  const shift = inSeries({ ...edited.start, date: newTime }).getTime() - originWall.getTime();
-  const newStart = moveBy(start, shift);
-  const newDuration = durationOf(edited);
-  const keepsDuration = newDuration === undefined || newDuration === durationOf(shown);
-  return withStart(
-    newStart,
-    keepsDuration
-      ? { end: end && moveBy(end, shift), duration }
-      : { end: moveBy(newStart, newDuration), duration: undefined },
-    dayOf(wallOf(newStart)) - dayOf(startWall),
-  );
+  const newTime = {
+    ...edited.start,
+    date: new Date(originDay * DAY_MS + timeOfDay(edited.start.date)),
+  };
+  const shift = inSeries(instantsOf(newTime)[0], newTime).getTime() - originWall.getTime();
+  const newStart = movesStart ? moveBy(start, shift) : start;
+  const days = dayOf(wallOf(newStart)) - dayOf(startWall);
+
+  const keepsDuration = editedDuration === undefined || editedDuration === shownDuration;
+  if (keepsDuration && !end) return withStart(newStart, { end, duration }, days);
+  const newDuration = keepsDuration ? readInstant(end!) - readInstant(start) : editedDuration;
+  const newEnd = atInstant(keepsDuration ? end! : newStart, readInstant(newStart) + newDuration);
+  checkDuration(newStart, newEnd, newDuration);
+  return withStart(newStart, { end: newEnd, duration: keepsDuration ? duration : undefined }, days);
 };
