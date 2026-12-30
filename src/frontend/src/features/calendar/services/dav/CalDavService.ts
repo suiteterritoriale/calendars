@@ -540,52 +540,53 @@ export class CalDavService {
     });
     if (keepsOverride) return false;
 
-    const end = this.endOfShortSeries(sourceEvent, occurrence);
+    const end = this.endToExpand(sourceEvent, occurrence);
     if (!end) return false;
     // ts-ics drops an RDATE, so a save can leave no occurrence.
     if (hasRdate(icsText)) throw new Error("Cannot delete the last date of a rule with an RDATE");
     // The range includes the occurrence, also after a move.
     const override = overrides.find((o) => isOccurrenceAt(sourceEvent, o.original, occurrence));
     const movedTo = (override?.start.date ?? occurrence).getTime();
-    const dates = await this.fetchOccurrenceDates(eventUrl, sourceEvent.uid, {
-      start: new Date(Math.min(sourceEvent.start.date.getTime(), movedTo) - DAY_MS),
-      end: new Date(Math.max(end.getTime(), occurrence.getTime(), movedTo) + DAY_MS),
-    });
-    if (!dates.success || !dates.data) throw davFailure(dates, "Failed to expand event");
+    const datesUntil = async (rangeEnd: number): Promise<Date[]> => {
+      const dates = await this.fetchOccurrenceDates(eventUrl, sourceEvent.uid, {
+        start: new Date(Math.min(sourceEvent.start.date.getTime(), movedTo) - DAY_MS),
+        end: new Date(rangeEnd),
+      });
+      if (!dates.success || !dates.data) throw davFailure(dates, "Failed to expand event");
+      return dates.data;
+    };
+    const isRemoved = (date: Date): boolean =>
+      date.getTime() === occurrence.getTime() || (!!until && date > until);
+    const rangeEnd = Math.max(end.getTime(), occurrence.getTime(), movedTo) + DAY_MS;
+
+    // Most series have a date that remains near the start. Look there first,
+    // to not expand a long series.
+    const nearEnd = sourceEvent.start.date.getTime() + 100 * DAY_MS;
+    if (nearEnd < rangeEnd && !(await datesUntil(nearEnd)).every(isRemoved)) return false;
+
+    const dates = await datesUntil(rangeEnd);
     // An empty answer proves nothing. A write could bring a deleted date back.
-    if (dates.data.length === 0) throw new Error("The server shows no date of the series");
-    return dates.data.every(
-      (date) => date.getTime() === occurrence.getTime() || (!!until && date > until),
-    );
+    if (dates.length === 0) throw new Error("The server shows no date of the series");
+    return dates.every(isRemoved);
   }
 
   /**
-   * Give a date after all the occurrences of a series, if `occurrence` can be
-   * the last one that remains. This is an estimate, to not expand a long
-   * series.
+   * Give a date after all the occurrences of a series, or undefined when an
+   * occurrence other than `occurrence` remains for sure. A rule can skip
+   * months or years, so the time between two dates is not known here.
    */
-  private endOfShortSeries(sourceEvent: IcsEvent, occurrence: Date): Date | undefined {
+  private endToExpand(sourceEvent: IcsEvent, occurrence: Date): Date | undefined {
     const { recurrenceRule: rule, start, exceptionDates = [] } = sourceEvent;
     if (!rule) return undefined;
-    const isExcluded =
+    const isStartExcluded =
       isOccurrenceAt(sourceEvent, start, occurrence) ||
       exceptionDates.some((date) => isSameTime(date, start));
-    if (!isExcluded) return undefined;
-
-    const excluded = exceptionDates.length + 1;
-    if (rule.count) {
-      // The rule can skip years, but it has few dates to expand.
-      const farEnd = new Date(start.date);
-      farEnd.setUTCFullYear(farEnd.getUTCFullYear() + 100);
-      return rule.count <= excluded ? farEnd : undefined;
-    }
-    if (!rule.until) return undefined;
-    // A monthly rule on day 31 skips the short months.
-    const maxDays: Record<string, number> = { WEEKLY: 7, MONTHLY: 62, YEARLY: 366 };
-    // One more day covers the DST changes.
-    const days = (maxDays[rule.frequency] ?? 1) * (rule.interval ?? 1) + 1;
-    const { date } = rule.until;
-    return date.getTime() < start.date.getTime() + excluded * days * DAY_MS ? date : undefined;
+    if (!isStartExcluded) return undefined;
+    if (!rule.count) return rule.until?.date;
+    if (rule.count > exceptionDates.length + 1) return undefined;
+    const farEnd = new Date(start.date);
+    farEnd.setUTCFullYear(farEnd.getUTCFullYear() + 100);
+    return farEnd;
   }
 
   /**

@@ -230,13 +230,69 @@ describe("CalDavService, last occurrence of a series", () => {
     expect(expand).not.toHaveBeenCalled();
   });
 
-  it("does not expand a long series", async () => {
+  it("expands only the start of a long series", async () => {
     const long = seriesIcs(":20261207T053000Z", "FREQ=DAILY;UNTIL=20281207T053000Z");
 
-    const { deletes, expand } = await deleteOne(long, MONDAY, []);
+    const { deletes, expand } = await deleteOne(long, MONDAY, [MONDAY, "2026-12-08T05:30:00Z"]);
 
     expect(deletes).toBe(false);
-    expect(expand).not.toHaveBeenCalled();
+    const ends = expand.mock.calls.map(([, , range]) => range.end.toISOString().slice(0, 4));
+    expect(new Set(ends)).toEqual(new Set(["2027"]));
+  });
+
+  describe("a meeting on each 29 February, with the first one deleted", () => {
+    const [second, third] = ["2028", "2032"].map((y) => `${y}-02-29T09:00:00Z`);
+    const leap = seriesIcs(":20240229T090000Z", "FREQ=YEARLY;UNTIL=20330101T000000Z").replace(
+      "SUMMARY",
+      "EXDATE:20240229T090000Z\r\nSUMMARY",
+    );
+    /** Expand like the server: give the dates in the range. */
+    const serviceWith = (...dates: string[]) => {
+      stored = leap;
+      const service = new CalDavService();
+      vi.spyOn(service, "fetchOccurrenceDates").mockImplementation(async (_url, _uid, range) => ({
+        success: true,
+        data: dates.map((d) => new Date(d)).filter((d) => d >= range.start && d < range.end),
+      }));
+      return service;
+    };
+    const methods = () => fetchMock.mock.calls.map(([, init]) => init.method);
+
+    it("deletes the event for this and future from the second one", async () => {
+      const result = await serviceWith(second, third).truncateRecurringSeries(
+        EVENT_URL,
+        new Date(second),
+        "evt",
+      );
+
+      expect(result.data?.shouldDeleteEntireEvent).toBe(true);
+      expect(methods()).toEqual(["GET"]);
+    });
+
+    it("ends the series for this and future from the third one", async () => {
+      const result = await serviceWith(second, third).truncateRecurringSeries(
+        EVENT_URL,
+        new Date(third),
+        "evt",
+      );
+
+      expect(result.success).toBe(true);
+      expect(methods()).toEqual(["GET", "PUT"]);
+    });
+
+    it.each([
+      ["deletes the event", [second], true],
+      ["keeps the event", [second, third], false],
+    ])("%s for the second one only", async (_, dates, expected) => {
+      const result = await serviceWith(...dates).addExdateToEvent(
+        EVENT_URL,
+        new Date(second),
+        "evt",
+      );
+
+      expect(result.success).toBe(true);
+      expect(!!result.data?.shouldDeleteEntireEvent).toBe(expected);
+    });
   });
 
   it("writes nothing when the server cannot expand the series", async () => {
