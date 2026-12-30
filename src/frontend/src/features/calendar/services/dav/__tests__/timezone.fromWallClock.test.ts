@@ -1,4 +1,4 @@
-import { fromWallClock, instantsAt } from "../helpers/timezone";
+import { fromWallClock } from "../helpers/timezone";
 
 const wall = (iso: string) => new Date(`${iso}Z`);
 
@@ -27,17 +27,5 @@ describe("fromWallClock", () => {
     ["America/New_York", "2026-03-08T02:30:00.500", "2026-03-08T07:30:00.500Z"],
   ])("gives the instant after a DST gap in %s", (zone, time, expected) => {
     expect(fromWallClock(wall(time), zone).toISOString()).toBe(expected);
-  });
-});
-
-describe("instantsAt", () => {
-  it.each([
-    ["Europe/Paris", "2026-10-25T02:30:00", ["2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z"]],
-    ["America/New_York", "2026-11-01T01:30:00", ["2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z"]],
-    ["Europe/Paris", "2026-10-25T03:00:00", ["2026-10-25T02:00:00Z"]],
-    ["Europe/Paris", "2026-03-29T02:30:00", ["2026-03-29T01:30:00Z"]],
-    ["UTC", "2026-10-25T02:30:00", ["2026-10-25T02:30:00Z"]],
-  ])("gives the instants in %s of %s", (zone, time, expected) => {
-    expect(instantsAt(wall(time), zone)).toEqual(expected.map((iso) => new Date(iso)));
   });
 });

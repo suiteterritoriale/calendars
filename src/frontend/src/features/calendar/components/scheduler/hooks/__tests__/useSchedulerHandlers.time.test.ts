@@ -213,14 +213,18 @@ describe("saving a title without rescheduling (#259)", () => {
 
   describe("in an invitation to some occurrences only", () => {
     const times = ["DTSTART:20261207T090000Z", "DURATION:PT30M"];
-    const openOccurrence = (inForm: string, inFile = "RECURRENCE-ID:20261207T080000Z") => {
+    const openOccurrence = (
+      inForm: string,
+      inFile = "RECURRENCE-ID:20261207T080000Z",
+      tzoffset = "+0100",
+    ) => {
       const opened = open([inFile, ...times], false);
       const date = new Date(inForm);
       opened.event.recurrenceId = {
         value: {
           type: "DATE-TIME",
           date,
-          local: { date, timezone: "Europe/Paris", tzoffset: "+0100" },
+          local: { date, timezone: "Europe/Paris", tzoffset },
         },
       };
       return opened;
@@ -238,13 +242,82 @@ describe("saving a title without rescheduling (#259)", () => {
       expect(saved.attendees?.[0].partstat).toBe("ACCEPTED");
     });
 
-    it("finds an occurrence in the first of two repeated hours", async () => {
-      const { form, stored, save } = openOccurrence(
-        "2026-10-25T02:30:00Z",
-        "RECURRENCE-ID:20261025T003000Z",
+    describe("in the hour that occurs twice", () => {
+      // 02:30 in Paris is 00:30Z at +0200, then 01:30Z at +0100.
+      const first = "RECURRENCE-ID:20261025T003000Z";
+      const second = "RECURRENCE-ID:20261025T013000Z";
+      const withOther = (other: string, last: string) =>
+        [
+          other,
+          ...times,
+          "SUMMARY:Other",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:team",
+          "DTSTAMP:20261001T000000Z",
+          last,
+        ].join("\r\n");
+      const summaries = (body: string) =>
+        parseIcs(body).events!.map((e) => [e.recurrenceId?.value.date.toISOString(), e.summary]);
+
+      it.each([
+        ["first", "+0200", "2026-10-25T00:30:00.000Z"],
+        ["second", "+0100", "2026-10-25T01:30:00.000Z"],
+      ])("changes only the %s one, in any file order", async (_name, offset, selected) => {
+        for (const file of [withOther(first, second), withOther(second, first)]) {
+          const { form, save, writes } = openOccurrence("2026-10-25T02:30:00Z", file, offset);
+          act(() => form.current.setTitle("New title"));
+          await save();
+          const saved = summaries(writes[0]);
+          expect(saved).toHaveLength(2);
+          expect(saved.filter(([, summary]) => summary === "New title")).toEqual([
+            [selected, "New title"],
+          ]);
+          expect(new Set(saved.map(([date]) => date)).size).toBe(2);
+        }
+      });
+
+      it.each([
+        ["the first one is missing", second, "+0200"],
+        ["the second one is missing", first, "+0100"],
+        ["the offset does not fit the timezone", first, "+0000"],
+        ["the file has the date twice", withOther(first, first), "+0200"],
+      ])("stops if %s", async (_name, file, offset) => {
+        const { form, save, writes } = openOccurrence("2026-10-25T02:30:00Z", file, offset);
+        act(() => form.current.setTitle("New title"));
+        await expect(save()).rejects.toThrow("Source event not found");
+        expect(writes).toHaveLength(0);
+      });
+    });
+
+    it("stops if a wrong offset gives the date of another occurrence", async () => {
+      const { form, save, writes } = openOccurrence(
+        "2026-12-07T09:00:00Z",
+        "RECURRENCE-ID:20261207T090000Z",
+        "+0000",
       );
       act(() => form.current.setTitle("New title"));
-      expect((await save()).recurrenceId).toEqual(stored.recurrenceId);
+      await expect(save()).rejects.toThrow("Source event not found");
+      expect(writes).toHaveLength(0);
+    });
+
+    it("does not confuse the same local time in two timezones", async () => {
+      const { form, save, writes } = openOccurrence(
+        "2026-12-07T09:00:00Z",
+        [
+          "RECURRENCE-ID;TZID=America/New_York:20261207T090000",
+          ...times,
+          "SUMMARY:Other",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:team",
+          "DTSTAMP:20261001T000000Z",
+          "RECURRENCE-ID;TZID=Europe/Paris:20261207T090000",
+        ].join("\r\n"),
+      );
+      act(() => form.current.setTitle("New title"));
+      await save();
+      expect(parseIcs(writes[0]).events!.map((e) => e.summary)).toEqual(["Other", "New title"]);
     });
 
     it("keeps the other occurrences of the file", async () => {

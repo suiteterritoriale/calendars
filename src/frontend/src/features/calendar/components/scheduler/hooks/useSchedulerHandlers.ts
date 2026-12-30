@@ -16,7 +16,8 @@ import {
   savedHidesAttendees,
   withHiddenAttendees,
 } from "../../../services/dav/helpers/ics";
-import { RSVP_BLOCKER_MESSAGE_KEYS, toOccurrenceInstant } from "../utils/rsvp";
+import { toOccurrenceInstant } from "../../../services/dav/helpers/timezone";
+import { RSVP_BLOCKER_MESSAGE_KEYS } from "../utils/rsvp";
 import { getDavErrorMessageKey } from "../utils/errors";
 
 import type {

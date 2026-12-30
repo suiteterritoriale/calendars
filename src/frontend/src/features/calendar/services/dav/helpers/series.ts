@@ -6,7 +6,7 @@ import {
   type IcsRecurrenceRule,
 } from "ts-ics";
 
-import { fromWallClock, instantsAt, toWallClock } from "./timezone";
+import { fromWallClock, toOccurrenceInstant, toWallClock } from "./timezone";
 
 const emailsOf = (attendees: IcsAttendee[] | undefined): Set<string> =>
   new Set(attendees?.map((a) => a.email.toLowerCase()));
@@ -93,17 +93,23 @@ export const withSeriesChange = (
   ...inheritedDetails(override, oldMaster, newMaster),
 });
 
-/** Find the stored override of the occurrence that `event` shows. */
+/**
+ * Find the stored override of the occurrence that `event` shows. Give
+ * undefined when the offset does not fit the timezone, or when more than one
+ * override has this date.
+ */
 export const findOverride = (events: IcsEvent[], event: IcsEvent): IcsEvent | undefined => {
   const value = event.recurrenceId?.value;
   if (!value) return undefined;
-  // The event of the form has wall-clock times in its dates.
-  const instants = value.local ? instantsAt(value.date, value.local.timezone) : [value.date];
-  return events.find(
-    (e) =>
-      e.uid === event.uid &&
-      instants.some((instant) => e.recurrenceId?.value.date.getTime() === instant.getTime()),
+  const instant = toOccurrenceInstant(value);
+  const { local } = value;
+  if (local && toWallClock(instant, local.timezone).getTime() !== local.date.getTime()) {
+    return undefined;
+  }
+  const matches = events.filter(
+    (e) => e.uid === event.uid && e.recurrenceId?.value.date.getTime() === instant.getTime(),
   );
+  return matches.length === 1 ? matches[0] : undefined;
 };
 
 /** The VEVENTs of a new series: the master and its overrides. */
