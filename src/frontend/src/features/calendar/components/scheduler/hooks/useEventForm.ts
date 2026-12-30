@@ -17,7 +17,7 @@ import type {
   IcsTimeTransparentType,
   IcsOrganizer,
 } from "ts-ics";
-import type { FormTimes } from "../../../services/dav/helpers/time-edit";
+import type { FormTimes } from "../utils/timeEdit";
 import type { EventCalendarAdapter } from "../../../services/dav/EventCalendarAdapter";
 import { hidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
