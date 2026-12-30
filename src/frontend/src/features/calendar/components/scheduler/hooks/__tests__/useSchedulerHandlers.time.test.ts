@@ -436,6 +436,58 @@ describe("changing the time of a series (#259)", () => {
       expect(saved.end?.local?.date).toEqual(new Date("2026-10-31T02:15:00Z"));
     });
 
+    describe("from an occurrence that has its own time", () => {
+      const openOverride = (times: readonly string[], shown: readonly [string, string]) =>
+        open(timed("20261024T080000Z", "20261024T090000Z"), true, 0, {
+          shown,
+          occurrence: "2026-10-25T09:00:00Z",
+          override: ["RECURRENCE-ID:20261025T080000Z", ...times],
+        });
+      const timesIn = (body: string) => {
+        const { start, end } = parseIcs(body).events!.find((e) => e.recurrenceId)!;
+        return [start.date, end?.date];
+      };
+      const second = timed("20261025T013000Z", "20261025T020000Z");
+      const shown = ["2026-10-25T02:30:00Z", "2026-10-25T03:00:00Z"] as const;
+
+      it("sets a new end after a start in the second hour", async () => {
+        const { form, save, writes } = openOverride(second, shown);
+        act(() => form.current.setEndDateTime("2026-10-25T02:45"));
+        const saved = await save();
+        expect(saved.end?.date).toEqual(new Date("2026-10-24T08:15:00Z"));
+        // The parser would hide a local end, which means the first 02:45.
+        expect(writes[0]).toMatch(/DTSTART[^:]*:20261025T013000Z\r/);
+        expect(writes[0]).toMatch(/DTEND[^:]*:20261025T014500Z\r/);
+      });
+
+      it("sets a new start and keeps the duration", async () => {
+        const { form, save, writes } = openOverride(second, shown);
+        act(() => {
+          form.current.setStartDateTime("2026-10-25T10:00");
+          form.current.setEndDateTime("2026-10-25T10:30");
+        });
+        await save();
+        expect(timesIn(writes[0])).toEqual([
+          new Date("2026-10-25T09:00:00Z"),
+          new Date("2026-10-25T09:30:00Z"),
+        ]);
+      });
+
+      it("does not save an end that the timezone of the occurrence cannot tell", async () => {
+        // The new end is the second 02:15, after a start at the first 02:45.
+        const { form, save, writes } = openOverride(
+          ["DTSTART;TZID=Europe/Paris:20261025T014500", "DTEND;TZID=Europe/Paris:20261025T030000"],
+          ["2026-10-25T01:45:00Z", "2026-10-25T03:00:00Z"],
+        );
+        act(() => {
+          form.current.setStartDateTime("2026-10-25T02:45");
+          form.current.setEndDateTime("2026-10-25T02:15");
+        });
+        await expect(save()).rejects.toThrow("Cannot write the times");
+        expect(writes).toHaveLength(0);
+      });
+    });
+
     it("does not save an end that the format cannot tell from the start", async () => {
       const { form, save, writes } = open(
         ["DTSTART;TZID=Europe/Paris:20261025T013000", "DTEND;TZID=Europe/Paris:20261025T024500"],

@@ -11,7 +11,7 @@ import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster
 import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
 import { findOverride, splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
 import {
-  sameTime,
+  editedOccurrence,
   sameTimes,
   withoutDayChange,
   withTimeEdit,
@@ -471,8 +471,7 @@ export const useSchedulerHandlers = ({
           if (override && !keepsTimes) {
             occurrence = {
               recurrenceId: override.recurrenceId!.value.date,
-              start: sameTime(shownTimes.start, edited.start) ? override.start : edited.start,
-              end: edited.end,
+              ...editedOccurrence(override, shownTimes, edited, BROWSER_TIMEZONE),
             };
           }
           eventToUpdate = withTimeEdit(
