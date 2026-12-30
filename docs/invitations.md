@@ -20,7 +20,9 @@ Frontend (EventModal)
 
 ## Creating an event with attendees
 
-1. User adds attendees via `AttendeesSection` in EventModal
+1. The user picks a suggestion or presses Enter to add typed addresses in
+   `AttendeesSection`. Save stays disabled until the user adds or clears
+   the text in the field.
 2. `useEventForm.toIcsEvent()` serializes the event with `ATTENDEE`
    and `ORGANIZER` properties
 3. `CalDavService.createEvent()` sends a PUT to CalDAV through the

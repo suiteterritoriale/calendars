@@ -438,6 +438,7 @@ export const EventModal = ({
     selectableCalendars.some((c) => c.url === form.selectedCalendarUrl) &&
     !hasInvalidDateRange &&
     !attendeesPendingInvalid &&
+    attendeesPendingCount === 0 &&
     groups.pending.length === 0 &&
     groups.failed.length === 0;
 
