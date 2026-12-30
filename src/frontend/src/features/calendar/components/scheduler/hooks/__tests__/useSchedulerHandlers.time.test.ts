@@ -113,7 +113,7 @@ function open(
     expect(writes).toHaveLength(1);
     return parseIcs(writes[0]).events![0];
   };
-  return { form, stored, save, writes };
+  return { event, form, stored, save, writes };
 }
 
 const paris = [
@@ -216,6 +216,85 @@ describe("saving a title without rescheduling (#259)", () => {
     const saved = await save();
     expect(saved.start.local?.date.getUTCHours()).toBe(10);
     expect(saved.attendees?.[0].partstat).toBe("NEEDS-ACTION");
+  });
+
+  it("writes nothing when a single event with new times cannot be read", async () => {
+    const { form, save, writes } = open(paris, false);
+    act(() => form.current.setEndDateTime("2026-12-07T01:30"));
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      if (init.method === "PUT") writes.push(String(init.body));
+      return new Response(null, { status: init.method === "GET" ? 503 : 204 });
+    });
+    await expect(save()).rejects.toThrow();
+    expect(writes).toHaveLength(0);
+  });
+
+  it("replaces the duration of a single event with a new end", async () => {
+    const { form, save } = open(["DTSTART:20261207T090000Z", "DURATION:PT30M"], false);
+    act(() => form.current.setEndDateTime("2026-12-07T11:30"));
+    const saved = await save();
+    expect(saved.end?.date).toEqual(new Date("2026-12-07T10:30:00Z"));
+    expect(saved.duration).toBeUndefined();
+  });
+
+  describe("in an invitation to some occurrences only", () => {
+    const times = ["DTSTART:20261207T090000Z", "DURATION:PT30M"];
+    const openOccurrence = (inForm: string, inFile = "RECURRENCE-ID:20261207T080000Z") => {
+      const opened = open([inFile, ...times], false);
+      const date = new Date(inForm);
+      opened.event.recurrenceId = {
+        value: {
+          type: "DATE-TIME",
+          date,
+          local: { date, timezone: "Europe/Paris", tzoffset: "+0100" },
+        },
+      };
+      return opened;
+    };
+
+    it("keeps the stored times and date of the occurrence", async () => {
+      const { form, stored, save } = openOccurrence("2026-12-07T09:00:00Z");
+      act(() => form.current.setTitle("New title"));
+      const saved = await save();
+      expect(saved.summary).toBe("New title");
+      expect(saved.start).toEqual(stored.start);
+      expect(saved.end).toBeUndefined();
+      expect(saved.duration).toEqual(stored.duration);
+      expect(saved.recurrenceId).toEqual(stored.recurrenceId);
+      expect(saved.attendees?.[0].partstat).toBe("ACCEPTED");
+    });
+
+    it("finds an occurrence in the first of two repeated hours", async () => {
+      const { form, stored, save } = openOccurrence(
+        "2026-10-25T02:30:00Z",
+        "RECURRENCE-ID:20261025T003000Z",
+      );
+      act(() => form.current.setTitle("New title"));
+      expect((await save()).recurrenceId).toEqual(stored.recurrenceId);
+    });
+
+    it("stops if the file has only another occurrence", async () => {
+      const { form, save, writes } = openOccurrence("2026-12-14T09:00:00Z");
+      act(() => form.current.setTitle("New title"));
+      await expect(save()).rejects.toThrow("Source event not found");
+      expect(writes).toHaveLength(0);
+    });
+  });
+
+  it("writes a single event when a later occurrence stops the series", async () => {
+    const { event, form, save } = open(paris, true, 7);
+    const date = new Date("2026-12-14T00:30:00Z");
+    event.recurrenceId = {
+      value: {
+        type: "DATE-TIME",
+        date,
+        local: { date, timezone: "Europe/Paris", tzoffset: "+0100" },
+      },
+    };
+    act(() => form.current.setRecurrence(undefined));
+    const saved = await save();
+    expect(saved.recurrenceId).toBeUndefined();
+    expect(saved.start.local?.date).toEqual(date);
   });
 });
 

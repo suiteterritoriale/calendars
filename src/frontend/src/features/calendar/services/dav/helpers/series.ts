@@ -6,7 +6,7 @@ import {
   type IcsRecurrenceRule,
 } from "ts-ics";
 
-import { fromWallClock, toWallClock } from "./timezone";
+import { fromWallClock, instantsAt, toWallClock } from "./timezone";
 
 const emailsOf = (attendees: IcsAttendee[] | undefined): Set<string> =>
   new Set(attendees?.map((a) => a.email.toLowerCase()));
@@ -98,9 +98,11 @@ export const findOverride = (events: IcsEvent[], event: IcsEvent): IcsEvent | un
   const value = event.recurrenceId?.value;
   if (!value) return undefined;
   // The event of the form has wall-clock times in its dates.
-  const instant = value.local ? fromWallClock(value.date, value.local.timezone) : value.date;
+  const instants = value.local ? instantsAt(value.date, value.local.timezone) : [value.date];
   return events.find(
-    (e) => e.uid === event.uid && e.recurrenceId?.value.date.getTime() === instant.getTime(),
+    (e) =>
+      e.uid === event.uid &&
+      instants.some((instant) => e.recurrenceId?.value.date.getTime() === instant.getTime()),
   );
 };
 
