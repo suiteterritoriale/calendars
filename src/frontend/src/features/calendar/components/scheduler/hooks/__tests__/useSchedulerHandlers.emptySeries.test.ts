@@ -47,14 +47,20 @@ const toDate = (value: string) =>
   new Date(value.replace(/^(....)(..)(..)T(..)(..)(..)Z$/, "$1-$2-$3T$4:$5:$6Z"));
 
 /** Open the occurrence at `opened`. The server expands the series to `dates`. */
-const open = (ics: string, opened: string, dates: string[], createStatus = 201) => {
+const open = (
+  ics: string,
+  opened: string,
+  dates: string[],
+  { create = 201, remove = 204 } = {},
+) => {
   const requests: string[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const method = init!.method!;
     if (method === "GET") return new Response(ics, { headers: { ETag: '"v1"' } });
     const ifMatch = new Headers(init!.headers).get("If-Match");
     requests.push(`${method} ${String(url) === EVENT_URL ? `old ${ifMatch}` : "new"}`);
-    return new Response(null, { status: method === "PUT" ? createStatus : 204 });
+    const isOldDelete = method === "DELETE" && String(url) === EVENT_URL;
+    return new Response(null, { status: method === "PUT" ? create : isOldDelete ? remove : 204 });
   });
   const service = new CalDavService();
   service["_calendars"].set(CAL, { url: CAL, displayName: "A", includeInAvailability: true });
@@ -175,11 +181,28 @@ describe("useSchedulerHandlers, this and future with no earlier occurrence", () 
   it.each(["edit", "drag"] as const)(
     "keeps the old series when the new one fails (%s)",
     async (name) => {
-      const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], 500);
+      const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], { create: 500 });
 
       await actions[name]();
 
       expect(requests).toEqual(["PUT new"]);
+    },
+  );
+
+  it.each([
+    ["edit", 412, [...replaced, "DELETE new"]],
+    ["drag", 412, [...replaced, "DELETE new"]],
+    // The server can fail after the delete.
+    ["edit", 500, replaced],
+    ["drag", 500, replaced],
+  ] as const)(
+    "does not leave a copy or lose the series (%s, %i)",
+    async (name, remove, expected) => {
+      const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], { remove });
+
+      await actions[name]();
+
+      expect(requests).toEqual(expected);
     },
   );
 });

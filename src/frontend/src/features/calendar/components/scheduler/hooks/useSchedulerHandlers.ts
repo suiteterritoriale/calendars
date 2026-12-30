@@ -40,7 +40,7 @@ import type {
 } from "../../../services/dav/EventCalendarAdapter";
 import type { CalDavService } from "../../../services/dav/CalDavService";
 
-import type { CalDavResponse } from "../../../services/dav/types/caldav-service";
+import type { CalDavEvent, CalDavResponse } from "../../../services/dav/types/caldav-service";
 import type { EventModalState, RecurringDeleteOption, RecurringEditOption } from "../types";
 
 // Get browser timezone
@@ -65,6 +65,25 @@ async function withEtagRetry<T>(
   if (!refresh.success) return { success: false, error: refresh.error, status: refresh.status };
   if (!refresh.data?.etag) return first;
   return attempt(refresh.data.etag);
+}
+
+/**
+ * Delete a series that a new one replaces. If the server refuses, delete the
+ * new one, so that a retry does not add a copy. With no clear answer, the old
+ * series can be gone, so keep the new one.
+ */
+async function deleteReplacedSeries(
+  caldavService: CalDavService,
+  eventUrl: string,
+  etag: string | undefined,
+  replacement: CalDavEvent | undefined,
+): Promise<CalDavResponse> {
+  const result = await caldavService.deleteEvent(eventUrl, etag, { onlyThisVersion: true });
+  const isRefused = !!result.status && result.status >= 400 && result.status < 500;
+  if (!result.success && isRefused && replacement) {
+    await caldavService.deleteEvent(replacement.url, replacement.etag);
+  }
+  return result;
 }
 
 /**
@@ -496,10 +515,11 @@ export const useSchedulerHandlers = ({
 
         // The new series replaces all the occurrences of the old one.
         if (truncateResult.data?.shouldDeleteEntireEvent) {
-          const deleteResult = await caldavService.deleteEvent(
+          const deleteResult = await deleteReplacedSeries(
+            caldavService,
             modalState.eventUrl,
             fetchResult.data.etag,
-            { onlyThisVersion: true },
+            createResult.data,
           );
           if (!deleteResult.success) {
             throw davFailure(deleteResult, "Failed to delete the old series");
@@ -958,9 +978,12 @@ export const useSchedulerHandlers = ({
 
           // The new series replaces all the occurrences of the old one.
           if (truncateResult.data?.shouldDeleteEntireEvent) {
-            const deleteResult = await caldavService.deleteEvent(eventUrl, fetchResult.data.etag, {
-              onlyThisVersion: true,
-            });
+            const deleteResult = await deleteReplacedSeries(
+              caldavService,
+              eventUrl,
+              fetchResult.data.etag,
+              createResult.data,
+            );
             if (!deleteResult.success) {
               addErrorToast(t(getDavErrorMessageKey(deleteResult, "calendar.error.updateEvent")));
               info.revert();
