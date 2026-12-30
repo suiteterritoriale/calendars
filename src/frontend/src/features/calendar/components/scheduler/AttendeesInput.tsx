@@ -229,8 +229,6 @@ export function AttendeesInput({
     ],
   );
 
-  const addHint =
-    pendingCount > 0 ? t("calendar.attendees.pressEnter", { count: pendingCount }) : undefined;
   const shownError =
     error ??
     (groups.failed.map(({ group, error: key }) => t(key, { name: group.name })).join(" ") || null);
@@ -256,15 +254,15 @@ export function AttendeesInput({
             onPaste={handlePaste}
             onFocus={() => setShowSuggestions(true)}
             state={shownError ? "error" : "default"}
-            text={shownError || addHint}
+            text={shownError || undefined}
             rightIcon={
-              addHint ? (
+              pendingCount > 0 ? (
                 <button
                   type="button"
                   className="attendees-input__enter"
                   onClick={() => addAttendees(inputValue)}
-                  aria-label={addHint}
-                  title={addHint}
+                  aria-label={t("calendar.attendees.pressEnter", { count: pendingCount })}
+                  title={t("calendar.attendees.pressEnter", { count: pendingCount })}
                 >
                   <Enter />
                 </button>
