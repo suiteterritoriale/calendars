@@ -12,7 +12,7 @@ import type {
   IcsTimeTransparentType,
 } from "ts-ics";
 import type { CalDavCalendar } from "../../services/dav/types/caldav-service";
-import type { FormTimes } from "./utils/timeEdit";
+import type { FormTimes } from "./utils/dateFormatters";
 import type { EventCalendarAdapter } from "../../services/dav/EventCalendarAdapter";
 
 /**

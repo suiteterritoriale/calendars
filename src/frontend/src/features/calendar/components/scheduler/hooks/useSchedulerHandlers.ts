@@ -10,7 +10,7 @@ import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
 import { findOverride, splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
-import { sameTimes, type FormTimes } from "../utils/timeEdit";
+import { sameTimes, type FormTimes } from "../utils/dateFormatters";
 import {
   meetingHidesAttendees,
   savedHidesAttendees,

@@ -5,6 +5,7 @@ import {
   formatDateLocal,
   parseDateTimeLocal,
   parseDateLocal,
+  toFormTimes,
 } from "../utils/dateFormatters";
 
 import type {
@@ -17,22 +18,12 @@ import type {
   IcsTimeTransparentType,
   IcsOrganizer,
 } from "ts-ics";
-import type { FormTimes } from "../utils/timeEdit";
 import type { EventCalendarAdapter } from "../../../services/dav/EventCalendarAdapter";
 import { hidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
 import type { AttachmentMeta, EventFormSectionId } from "../types";
 
 const BROWSER_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-const toFormTimes = (start: string, end: string, allDay: boolean): FormTimes => {
-  const type = allDay ? "DATE" : "DATE-TIME";
-  const toDate = (value: string) => new Date(allDay ? value : `${value}Z`);
-  const endDate = toDate(end);
-  // The form shows the last day of an all-day event. DTEND is the day after.
-  if (allDay) endDate.setUTCDate(endDate.getUTCDate() + 1);
-  return { start: { type, date: toDate(start) }, end: { type, date: endDate } };
-};
 
 interface UseEventFormParams {
   event: Partial<IcsEvent> | null;
