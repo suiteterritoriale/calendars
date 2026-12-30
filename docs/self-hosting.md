@@ -411,9 +411,10 @@ Back up:
 
   ```bash
   (
-    umask 077
-    docker compose exec -T postgresql pg_dump -U calendars calendars > calendars.sql.tmp &&
-      mv calendars.sql.tmp calendars.sql
+    tmp=$(mktemp ./calendars.sql.XXXXXX) || exit 1
+    trap 'rm -f "$tmp"' EXIT
+    docker compose exec -T postgresql pg_dump -U calendars calendars > "$tmp" &&
+      mv "$tmp" calendars.sql
   )
   ```
 
