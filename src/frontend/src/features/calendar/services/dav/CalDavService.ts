@@ -68,7 +68,7 @@ import {
   toSeriesWallClock,
   withPartstat,
 } from "./helpers/rsvp";
-import { withSeriesChange } from "./helpers/series";
+import { atWallClock, wallClock, withSeriesChange } from "./helpers/series";
 import { isKnownTimezone, toWallClock } from "./helpers/timezone";
 import { buildFreeBusyRequestIcs } from "./helpers/freebusy-builder";
 
@@ -122,6 +122,17 @@ function isSignificantReschedule(oldEvent: IcsEvent, newEvent: IcsEvent): boolea
   if (canonical(oldEvent.recurrenceRule) !== canonical(newEvent.recurrenceRule)) return true;
   return false;
 }
+
+/** Ask the attendees to reply again, except the organizer. */
+const withoutReplies = (event: IcsEvent): IcsEvent => {
+  const organizer = event.organizer?.email?.toLowerCase();
+  return {
+    ...event,
+    attendees: event.attendees?.map((att) =>
+      att.email.toLowerCase() === organizer ? att : { ...att, partstat: "NEEDS-ACTION" },
+    ),
+  };
+};
 
 export class CalDavService {
   private _account: CalDavAccount | null = null;
@@ -1073,7 +1084,7 @@ export class CalDavService {
         }) ?? -1;
       if (existingIndex >= 0 && icsCalendar.events) {
         const oldEvent = icsCalendar.events[existingIndex];
-        const updatedEvent = { ...params.event };
+        let updatedEvent = { ...params.event };
         updatedEvent.sequence = (updatedEvent.sequence ?? 0) + 1;
 
         // On a reschedule (time/RRULE change), clear every attendee's
@@ -1081,11 +1092,8 @@ export class CalDavService {
         // SabreDAV won't do this to the organizer's stored copy, so without
         // it the organizer keeps seeing stale "Accepted" after moving an
         // event. Non-timing edits (title/description) preserve responses.
-        if (updatedEvent.attendees?.length && isSignificantReschedule(oldEvent, updatedEvent)) {
-          const organizerEmail = updatedEvent.organizer?.email?.toLowerCase();
-          updatedEvent.attendees = updatedEvent.attendees.map((att) =>
-            att.email.toLowerCase() === organizerEmail ? att : { ...att, partstat: "NEEDS-ACTION" },
-          );
+        if (isSignificantReschedule(oldEvent, updatedEvent)) {
+          updatedEvent = withoutReplies(updatedEvent);
         }
 
         icsCalendar.events = [...icsCalendar.events];
@@ -1118,52 +1126,44 @@ export class CalDavService {
           );
         }
 
-        // When updating the source of a recurring series with a time change,
-        // shift EXDATE entries and override RECURRENCE-IDs to match the new occurrence times.
+        const { occurrence } = params;
+        if (occurrence) {
+          const { recurrenceId, start, end } = occurrence;
+          icsCalendar.events = icsCalendar.events.map((e) =>
+            e.uid === updatedEvent.uid &&
+            e.recurrenceId?.value.date.getTime() === recurrenceId.getTime()
+              ? withoutReplies({
+                  ...e,
+                  start,
+                  end,
+                  duration: undefined,
+                  sequence: (e.sequence ?? 0) + 1,
+                } as IcsEvent)
+              : e,
+          );
+        }
+
+        // The EXDATEs and the RECURRENCE-IDs move with the start of the
+        // series, and take its format: a date or a time, and the timezone.
         if (updatedEvent.recurrenceRule && !updatedEvent.recurrenceId) {
-          const oldStartMs = (oldEvent.start.local?.date ?? oldEvent.start.date).getTime();
-          const newStartMs = (updatedEvent.start.local?.date ?? updatedEvent.start.date).getTime();
+          const oldStart = oldEvent.start.local?.date ?? oldEvent.start.date;
+          const newStart = updatedEvent.start.local?.date ?? updatedEvent.start.date;
+          const deltaMs = newStart.getTime() - oldStart.getTime();
 
-          if (oldStartMs !== newStartMs) {
-            const deltaMs = newStartMs - oldStartMs;
+          if (deltaMs !== 0 || oldEvent.start.type !== updatedEvent.start.type) {
+            const zone = oldEvent.start.local?.timezone;
+            const move = (value: IcsDateObject): IcsDateObject =>
+              atWallClock(updatedEvent, new Date(wallClock(value, zone).getTime() + deltaMs));
 
-            // Shift EXDATE entries on the updated source event
-            if (updatedEvent.exceptionDates?.length) {
-              updatedEvent.exceptionDates = updatedEvent.exceptionDates.map((exd) => ({
-                ...exd,
-                date: new Date(exd.date.getTime() + deltaMs),
-                local: exd.local
-                  ? {
-                      ...exd.local,
-                      date: new Date(exd.local.date.getTime() + deltaMs),
-                    }
-                  : undefined,
-              }));
-              icsCalendar.events[existingIndex] = updatedEvent;
-            }
-
-            // Shift override RECURRENCE-IDs
-            for (let i = 0; i < icsCalendar.events.length; i++) {
-              const evt = icsCalendar.events[i];
-              if (evt.uid === params.event.uid && evt.recurrenceId) {
-                icsCalendar.events[i] = {
-                  ...evt,
-                  recurrenceId: {
-                    ...evt.recurrenceId,
-                    value: {
-                      ...evt.recurrenceId.value,
-                      date: new Date(evt.recurrenceId.value.date.getTime() + deltaMs),
-                      local: evt.recurrenceId.value.local
-                        ? {
-                            ...evt.recurrenceId.value.local,
-                            date: new Date(evt.recurrenceId.value.local.date.getTime() + deltaMs),
-                          }
-                        : undefined,
-                    },
-                  },
-                };
-              }
-            }
+            icsCalendar.events[existingIndex] = {
+              ...updatedEvent,
+              exceptionDates: updatedEvent.exceptionDates?.map(move),
+            };
+            icsCalendar.events = icsCalendar.events.map((e) =>
+              e.uid === updatedEvent.uid && e.recurrenceId
+                ? { ...e, recurrenceId: { ...e.recurrenceId, value: move(e.recurrenceId.value) } }
+                : e,
+            );
           }
         }
       } else {

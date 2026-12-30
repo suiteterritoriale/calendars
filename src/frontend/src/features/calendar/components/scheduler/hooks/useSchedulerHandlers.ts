@@ -4,13 +4,13 @@
  */
 
 import { useCallback, useState, MutableRefObject } from "react";
-import { IcsEvent, IcsDateObject } from "ts-ics";
+import { IcsEvent } from "ts-ics";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/features/auth/Auth";
 import { addErrorToast, addSuccessToast } from "@/features/ui/components/toaster/Toaster";
 import { davFailure, getCalendarUrlFromEventUrl } from "../../../services/dav/caldav-helpers";
-import { splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
-import { sameTimes, type FormTimes } from "../../../services/dav/helpers/time-edit";
+import { findOverride, splitSeries, withPartstatsFrom } from "../../../services/dav/helpers/series";
+import { sameTimes, withTimeEdit, type FormTimes } from "../../../services/dav/helpers/time-edit";
 import {
   hidesAttendees,
   meetingHidesAttendees,
@@ -34,7 +34,7 @@ import type {
 } from "../../../services/dav/EventCalendarAdapter";
 import type { CalDavService } from "../../../services/dav/CalDavService";
 
-import type { CalDavResponse } from "../../../services/dav/types/caldav-service";
+import type { CalDavEventUpdate, CalDavResponse } from "../../../services/dav/types/caldav-service";
 import type { EventModalState, RecurringDeleteOption, RecurringEditOption } from "../types";
 
 // Get browser timezone
@@ -59,41 +59,6 @@ async function withEtagRetry<T>(
   if (!refresh.success) return { success: false, error: refresh.error, status: refresh.status };
   if (!refresh.data?.etag) return first;
   return attempt(refresh.data.etag);
-}
-
-/**
- * Merge source event's date (year/month/day) with form event's time
- * (hours/minutes/seconds). Both use the "fake UTC" pattern where
- * UTC components represent local timezone values.
- */
-function mergeSourceDateWithFormTime(
-  sourceDate: IcsDateObject,
-  formDate: IcsDateObject,
-): IcsDateObject {
-  const src = sourceDate.date;
-  const frm = formDate.date;
-
-  const merged = new Date(
-    Date.UTC(
-      src.getUTCFullYear(),
-      src.getUTCMonth(),
-      src.getUTCDate(),
-      frm.getUTCHours(),
-      frm.getUTCMinutes(),
-      frm.getUTCSeconds(),
-    ),
-  );
-
-  return {
-    ...formDate,
-    date: merged,
-    local: formDate.local
-      ? {
-          ...formDate.local,
-          date: merged,
-        }
-      : undefined,
-  };
 }
 
 type ECEvent = EventCalendarEvent;
@@ -467,6 +432,7 @@ export const useSchedulerHandlers = ({
         let eventToUpdate = event;
         let etag = modalState.etag;
         let sourceEvents: IcsEvent[] | undefined;
+        let occurrence: CalDavEventUpdate["occurrence"];
 
         const isRecurring = !!event.recurrenceRule;
         const fetchResult = await caldavService.fetchEvent(modalState.eventUrl);
@@ -486,42 +452,21 @@ export const useSchedulerHandlers = ({
             throw new Error("Source event not found");
           }
           if (sourceEvent) {
-            const { start, end, duration } = sourceEvent;
-            if (isRecurring && keepsTimes) {
+            if (isRecurring) {
+              const recurrenceId = findOverride(sourceEvents, event)?.recurrenceId?.value;
+              if (recurrenceId && !keepsTimes) {
+                const { start, end } = event;
+                occurrence = { recurrenceId: recurrenceId.date, start, end };
+              }
               eventToUpdate = {
-                ...event,
-                start,
-                end,
-                duration,
+                ...withTimeEdit(sourceEvent, shownTimes, event, BROWSER_TIMEZONE, recurrenceId),
                 recurrenceId: undefined,
                 exceptionDates: sourceEvent.exceptionDates,
                 attendees: withPartstatsFrom(event.attendees, sourceEvent),
-              } as IcsEvent;
-            } else if (isRecurring) {
-              // Recurring series: keep sourceEvent's date to preserve DTSTART,
-              // but apply user's time changes (hours/minutes) from the form.
-              const mergedStart = mergeSourceDateWithFormTime(sourceEvent.start, event.start);
-              const mergedEnd = event.end
-                ? mergeSourceDateWithFormTime(sourceEvent.end!, event.end)
-                : undefined;
-
-              eventToUpdate = {
-                ...event,
-                start: mergedStart,
-                end: mergedEnd,
-                duration: sourceEvent.duration,
-                recurrenceId: undefined,
-                exceptionDates: sourceEvent.exceptionDates,
-                attendees: withPartstatsFrom(event.attendees, sourceEvent),
-              } as IcsEvent;
+              };
             } else if (keepsTimes && !sourceEvent.recurrenceRule) {
+              const { start, end, duration } = sourceEvent;
               eventToUpdate = { ...event, start, end, duration } as IcsEvent;
-            } else {
-              // Non-recurring: use form dates directly (user can change date)
-              eventToUpdate = {
-                ...event,
-                duration: sourceEvent.duration,
-              } as IcsEvent;
             }
           }
           etag = fetchResult.data.etag;
@@ -598,6 +543,7 @@ export const useSchedulerHandlers = ({
           eventUrl: updateUrl,
           event: eventToUpdate,
           etag: updateEtag,
+          occurrence,
         });
 
         if (!result.success) {

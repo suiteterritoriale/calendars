@@ -128,6 +128,8 @@ export type CalDavEventUpdate = {
   eventUrl: string;
   event: IcsEvent;
   etag?: string;
+  /** New times of one occurrence that has its own times in the series. */
+  occurrence?: { recurrenceId: Date } & Pick<IcsEvent, "start" | "end">;
 };
 
 export type CalDavEventMove = {

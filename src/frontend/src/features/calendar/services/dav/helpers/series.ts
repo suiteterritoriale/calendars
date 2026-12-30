@@ -93,6 +93,17 @@ export const withSeriesChange = (
   ...inheritedDetails(override, oldMaster, newMaster),
 });
 
+/** Find the stored override of the occurrence that `event` shows. */
+export const findOverride = (events: IcsEvent[], event: IcsEvent): IcsEvent | undefined => {
+  const value = event.recurrenceId?.value;
+  if (!value) return undefined;
+  // The event of the form has wall-clock times in its dates.
+  const instant = value.local ? fromWallClock(value.date, value.local.timezone) : value.date;
+  return events.find(
+    (e) => e.uid === event.uid && e.recurrenceId?.value.date.getTime() === instant.getTime(),
+  );
+};
+
 /** The VEVENTs of a new series: the master and its overrides. */
 export interface SplitSeries {
   master: IcsEvent;
@@ -103,7 +114,7 @@ export interface SplitSeries {
  * Give the wall-clock time of a date in the timezone ("fake UTC"). A
  * date, or no timezone, keeps the value.
  */
-const wallClock = (value: IcsDateObject, timezone: string | undefined): Date => {
+export const wallClock = (value: IcsDateObject, timezone: string | undefined): Date => {
   if (!timezone || value.type === "DATE") return value.date;
   if (value.local?.timezone === timezone) return value.local.date;
   return toWallClock(value.date, timezone);
@@ -167,7 +178,7 @@ const offsetKeepsPositions = (
 };
 
 /** Give a date at the wall-clock time, in the format of the start of the master. */
-const atWallClock = (master: IcsEvent, wall: Date): IcsDateObject => ({
+export const atWallClock = (master: IcsEvent, wall: Date): IcsDateObject => ({
   date: wall,
   type: master.start.type,
   local: master.start.local && { ...master.start.local, date: wall },
