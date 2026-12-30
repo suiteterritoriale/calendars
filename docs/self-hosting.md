@@ -38,7 +38,7 @@ instead.
 `compose.yaml`:
 
 ```yaml
-name: calendars
+name: calendars-production
 
 services:
   caddy:
@@ -97,9 +97,10 @@ services:
     restart: unless-stopped
     env_file: postgresql.env
     volumes:
+      - ./create-app-database.sh:/docker-entrypoint-initdb.d/create-app-database.sh:ro
       - postgresql-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "pg_isready -h localhost -U calendars -d calendars"]
       interval: 5s
       timeout: 5s
 
@@ -134,12 +135,24 @@ calendars.example.org {
 }
 ```
 
-`postgresql.env`:
+`postgresql.env`. `POSTGRES_PASSWORD` is for the `postgres` superuser, which
+the app does not use:
 
 ```bash
-POSTGRES_DB=calendars
-POSTGRES_USER=calendars
-POSTGRES_PASSWORD=<database password>
+POSTGRES_PASSWORD=<superuser password>
+APP_DB_PASSWORD=<database password>
+```
+
+`create-app-database.sh`. PostgreSQL runs it once, when its volume is empty. It
+creates the database and its owner, which is not a superuser:
+
+```bash
+#!/bin/sh
+set -e
+psql -v ON_ERROR_STOP=1 -v password="$APP_DB_PASSWORD" -U postgres <<'EOSQL'
+CREATE USER calendars PASSWORD :'password';
+CREATE DATABASE calendars OWNER calendars;
+EOSQL
 ```
 
 `backend.env`, read by the backend and the worker:
@@ -168,6 +181,7 @@ CALDAV_INBOUND_API_KEY=<inbound key>
 CALDAV_OUTBOUND_API_KEY=<outbound key>
 CALDAV_INTERNAL_API_KEY=<internal key>
 
+OIDC_FALLBACK_TO_EMAIL_FOR_IDENTIFICATION=False
 OIDC_RP_CLIENT_ID=calendars
 OIDC_RP_CLIENT_SECRET=<client secret>
 OIDC_OP_JWKS_ENDPOINT=https://auth.example.org/realms/main/protocol/openid-connect/certs
@@ -291,8 +305,9 @@ schema.
 
 ### 4. Identity Management
 
-Users log in with OpenID Connect (OIDC). Any compliant provider works. In the
-provider, create a confidential client with:
+Users log in with OpenID Connect (OIDC). The provider must be compliant and
+return [trusted email addresses](#trusted-email-addresses). In the provider,
+create a confidential client with:
 
 - the redirect URI `https://calendars.example.org/api/v1.0/callback/`
 - the post-logout redirect URI
@@ -307,6 +322,25 @@ set `OIDC_USERINFO_ORGANIZATION_CLAIM`. See
 
 `ORG_DEFAULT_SHARING_LEVEL` sets what the members of an organization see of
 each other's calendars: `none`, `freebusy` (default), `read` or `write`.
+
+#### Trusted email addresses
+
+OIDC does not guarantee that an email address is verified or unique, and
+Calendars does not check the `email_verified` claim. A user who can choose
+their address at the provider could take the identity or the organization of
+someone else.
+
+The email address identifies the owner of the calendars. By default, its
+domain also gives the organization.
+Use a provider that verifies the addresses, gives each one to a single user,
+and does not let users change theirs without a new verification.
+
+`OIDC_FALLBACK_TO_EMAIL_FOR_IDENTIFICATION` is `True` by default: a login with
+an unknown `sub` opens the existing account that has the same email address.
+The example sets it to `False`, so that this login is refused. Keep
+`OIDC_ALLOW_DUPLICATE_EMAILS` at `False` too. If the `sub` of your users
+changes, for example with a new provider, they can no longer log in: turn the
+fallback on only for this migration, with a provider that you trust.
 
 ### 5. Access and Administrators
 
@@ -378,6 +412,8 @@ again, and the emails still in the queue are not sent.
 
 ## Security Considerations
 
+- **Email addresses**: only use an identity provider that verifies them. See
+  [Trusted email addresses](#trusted-email-addresses).
 - **Secrets**: never commit them. Set `SALT_KEY`: its default value is public.
 - **CalDAV server, PostgreSQL and Redis**: keep them on a private network.
 - **Django admin**: limit `/admin/` to your own network in the proxy.
