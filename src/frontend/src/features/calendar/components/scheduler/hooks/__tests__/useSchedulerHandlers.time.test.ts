@@ -273,6 +273,31 @@ describe("saving a title without rescheduling (#259)", () => {
       expect((await save()).recurrenceId).toEqual(stored.recurrenceId);
     });
 
+    it("keeps the other occurrences of the file", async () => {
+      const { form, save, writes } = openOccurrence(
+        "2026-12-07T09:00:00Z",
+        [
+          "RECURRENCE-ID:20261206T080000Z",
+          "DTSTART:20261206T080000Z",
+          "DURATION:PT30M",
+          "SUMMARY:Other",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:team",
+          "DTSTAMP:20261001T000000Z",
+          "RECURRENCE-ID:20261207T080000Z",
+        ].join("\r\n"),
+      );
+      act(() => form.current.setTitle("New title"));
+      await save();
+      expect(
+        parseIcs(writes[0]).events!.map((e) => [e.recurrenceId?.value.date, e.summary]),
+      ).toEqual([
+        [new Date("2026-12-06T08:00:00Z"), "Other"],
+        [new Date("2026-12-07T08:00:00Z"), "New title"],
+      ]);
+    });
+
     it("stops if the file has only another occurrence", async () => {
       const { form, save, writes } = openOccurrence("2026-12-14T09:00:00Z");
       act(() => form.current.setTitle("New title"));
