@@ -74,6 +74,8 @@ services:
     restart: unless-stopped
     user: "10000:0"
     command: ["python", "worker.py"]
+    # Let the running tasks end: the worker waits up to 10 minutes for them.
+    stop_grace_period: 11m
     env_file: backend.env
     # The healthcheck of the image probes the web server.
     healthcheck:
@@ -402,6 +404,9 @@ docker compose run --rm caldav /usr/local/bin/init-database.sh
 docker compose up -d
 ```
 
+The last command can take a few minutes when an import runs: the old worker ends
+it first.
+
 `init-database.sh` creates the tables on the first run, then applies the
 migrations of the CalDAV server. It is safe to run again.
 
@@ -419,7 +424,8 @@ Back up:
   ```
 
   The file is private to your user, and a failed dump keeps the previous one.
-- **the environment files**. Without `DJANGO_SECRET_KEY` and `SALT_KEY`, the
+- **the environment files, and the files that the `_FILE` variables name**. Keep
+  them private, and apart from the database dumps. Without `DJANGO_SECRET_KEY` and `SALT_KEY`, the
   secrets stored in the database cannot be read.
 
 Redis holds the sessions and the pending tasks. If you lose it, users log in
