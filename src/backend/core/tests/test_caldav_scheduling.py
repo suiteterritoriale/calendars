@@ -689,6 +689,68 @@ END:VCALENDAR"""
             server.shutdown()
             server.server_close()
 
+    def test_scheduling_callback_for_one_cancelled_occurrence(self):
+        """A guest of the series gets an update. A guest of only the
+        cancelled occurrence gets a cancellation.
+        """
+        organizer = factories.UserFactory(email="one-cancelled@example.com")
+        service = CalendarService()
+        path = service.create_calendar(organizer, name="Test")
+        calendar = service._get_client(organizer).calendar(  # pylint: disable=protected-access
+            url=service._calendar_url(path)  # pylint: disable=protected-access
+        )
+        start = datetime.now(dt_tz.utc) + timedelta(days=2)
+
+        def event(start, guests, *lines):
+            return "\r\n".join(
+                [
+                    "BEGIN:VEVENT",
+                    "UID:one-cancelled",
+                    "DTSTAMP:20260101T000000Z",
+                    f"DTSTART:{start:%Y%m%dT%H%M%SZ}",
+                    "DURATION:PT1H",
+                    "SUMMARY:Weekly",
+                    f"ORGANIZER:mailto:{organizer.email}",
+                    *(f"ATTENDEE:mailto:{guest}@external.test" for guest in guests),
+                    *lines,
+                    "END:VEVENT\r\n",
+                ]
+            )
+
+        def series(*status):
+            second = start + timedelta(weeks=1)
+            return (
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n"
+                + event(start, ["series"], "RRULE:FREQ=WEEKLY;COUNT=4")
+                + event(
+                    second,
+                    ["series", "once"],
+                    f"RECURRENCE-ID:{second:%Y%m%dT%H%M%SZ}",
+                    *status,
+                )
+                + "END:VCALENDAR\r\n"
+            )
+
+        saved = calendar.save_event(series())
+
+        server, _, callback_data = create_test_server()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            saved.data = series("STATUS:CANCELLED")
+            saved.save()
+            _wait_for_callbacks(callback_data, expected_count=2)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        assert {
+            r["headers"]["X-LS-Recipient"]: r["headers"]["X-LS-Method"]
+            for r in callback_data["requests"]
+        } == {
+            "mailto:series@external.test": "REQUEST",
+            "mailto:once@external.test": "CANCEL",
+        }
+
     def test_scheduling_callback_fires_cancel_when_deleting_event_with_attendee(  # pylint: disable=too-many-locals,too-many-statements
         self,
     ):
