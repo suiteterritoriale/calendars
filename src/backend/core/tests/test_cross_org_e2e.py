@@ -1947,8 +1947,17 @@ class TestResourceAutoSchedule:
         """
         book, read = self._room("res-double")
         # The room checks one year of the series, so it accepts both.
-        meeting = book("res-double-meeting", days_ahead=2 + 7 * 60)
-        book("res-double-series", "RRULE:FREQ=WEEKLY")
+        first = date.today() + timedelta(days=2)
+        later = first + timedelta(weeks=60)
+        meeting = book(
+            "res-double-meeting",
+            times=(f"{later:%Y%m%d}T100000", f"{later:%Y%m%d}T110000"),
+        )
+        book(
+            "res-double-series",
+            "RRULE:FREQ=WEEKLY",
+            times=(f"{first:%Y%m%d}T100000", f"{first:%Y%m%d}T110000"),
+        )
         assert "UID:res-double-series" in read()
 
         calendar = icalendar.Calendar.from_ical(meeting.data)
