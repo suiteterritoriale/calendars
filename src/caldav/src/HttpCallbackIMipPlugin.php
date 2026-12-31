@@ -542,6 +542,12 @@ class HttpCallbackIMipPlugin extends IMipPlugin
             return;
         }
 
+        // The address of a room is not a mailbox. The status of the local
+        // delivery stays.
+        if ($this->isResource($this->normalizeEmail($iTipMessage->recipient))) {
+            return;
+        }
+
         // Serialize the iCalendar message
         $vcalendar = $iTipMessage->message ? $iTipMessage->message->serialize() : '';
         
@@ -650,6 +656,27 @@ class HttpCallbackIMipPlugin extends IMipPlugin
             $s = substr($s, 0, 1024);
         }
         return preg_replace('/[^\x20-\x7E]/', '_', $s) ?? '';
+    }
+
+    /**
+     * Tell if an email belongs to a room or to other equipment.
+     *
+     * If the lookup fails, the answer is no. A useless email to a room is
+     * better than a lost invitation to a person.
+     */
+    private function isResource(string $email): bool
+    {
+        try {
+            $stmt = $this->pdo->prepare(
+                'SELECT 1 FROM principals'
+                . ' WHERE lower(email) = lower(?) AND calendar_user_type IN (\'ROOM\', \'RESOURCE\')'
+            );
+            $stmt->execute([$email]);
+            return (bool) $stmt->fetchColumn();
+        } catch (\Exception $e) {
+            error_log("[HttpCallbackIMipPlugin] Failed to check for a resource: " . $e->getMessage());
+            return false;
+        }
     }
 
     /** @var array Per-request cache for mailbox checks */
