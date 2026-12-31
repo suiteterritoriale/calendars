@@ -12,6 +12,7 @@
 namespace Calendars\SabreDav;
 
 use Sabre\DAVACL\PrincipalBackend\PDO as BasePDO;
+use Sabre\Uri;
 
 class PrincipalBackend extends BasePDO
 {
@@ -120,7 +121,11 @@ class PrincipalBackend extends BasePDO
         if (!str_starts_with($uri, 'mailto:')) {
             return null;
         }
-        $email = substr($uri, 7);
+        // As in the parent: a query after the address is not a part of the email.
+        $email = Uri\parse($uri)['path'] ?? '';
+        if ($email === '') {
+            return null;
+        }
 
         // Before falling through to auto-create, check whether this
         // email already belongs to a principal in ANY collection. If

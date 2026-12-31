@@ -209,11 +209,6 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
      */
     public function autoSchedule(Message $message)
     {
-        // Only handle REQUEST method (new invitations and updates)
-        if ($message->method !== 'REQUEST') {
-            return null;
-        }
-
         // Only handle messages to resource principals
         $recipientPrincipal = $this->resolveRecipientPrincipal($message->recipient);
         if (!$recipientPrincipal) {
@@ -222,6 +217,19 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
         $cutype = $recipientPrincipal['calendar_user_type'] ?? 'INDIVIDUAL';
         if (!in_array($cutype, ['ROOM', 'RESOURCE'], true)) {
+            return null;
+        }
+
+        // Only the organizer of a booking can change it.
+        $schedule = $this->server->getPlugin('caldav-schedule');
+        $booking = $schedule->storedEvent($message);
+        if ($booking && !$schedule->isFromOrganizer($message, $booking)) {
+            $this->declineInvitation($message, 'The event has another organizer');
+            return false;
+        }
+
+        // Only a REQUEST (new invitation or update) needs an answer
+        if ($message->method !== 'REQUEST') {
             return null;
         }
 
@@ -260,7 +268,6 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 $isOffline = 'decline-always' === $mode;
                 try {
                     $calendarId = $this->getResourceCalendarId($recipientPrincipal['uri']);
-                    $booking = $calendarId ? $this->storedBooking($calendarId, $message) : null;
                     $newTimes = $calendarId ? $this->newTimes($message->message, $booking) : [];
                     $isBusy = !$isOffline && $newTimes && $this->isBusyAt($calendarId, $newTimes, $message->uid);
                 } catch (\Exception $e) {
@@ -282,43 +289,32 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Resolve the recipient email to a principal record.
+     * Resolve the recipient to a principal record.
      *
-     * @param string $recipient mailto: URI
+     * The delivery accepts more addresses than the plain email, so find the
+     * principal as the delivery does.
+     *
+     * @param string $recipient mailto: URI or principal URI
      * @return array|null Principal row or null
      */
     private function resolveRecipientPrincipal($recipient)
     {
-        $email = $this->extractEmail($recipient);
-        if (!$email) {
+        $uri = $this->server->getPlugin('acl')?->getPrincipalByUri($recipient);
+        if (!$uri) {
             return null;
         }
 
         try {
             $stmt = $this->pdo->prepare(
                 'SELECT id, uri, email, calendar_user_type, org_id'
-                . ' FROM principals WHERE email = ?'
+                . ' FROM principals WHERE uri = ?'
             );
-            $stmt->execute([strtolower($email)]);
+            $stmt->execute([$uri]);
             return $stmt->fetch(\PDO::FETCH_ASSOC) ?: null;
         } catch (\Exception $e) {
             error_log("[ResourceAutoSchedulePlugin] DB error: " . $e->getMessage());
             return null;
         }
-    }
-
-    /**
-     * Extract email from a mailto: URI.
-     *
-     * @param string $uri
-     * @return string|null
-     */
-    private function extractEmail($uri)
-    {
-        if (stripos($uri, 'mailto:') === 0) {
-            return strtolower(substr($uri, 7));
-        }
-        return null;
     }
 
     /**
@@ -366,37 +362,6 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
         } catch (\Exception $e) {
             error_log("[ResourceAutoSchedulePlugin] Failed to cancel the booking: " . $e->getMessage());
         }
-    }
-
-    /**
-     * Read the event of the message in the calendar of the resource.
-     *
-     * Another user can send an event with the same UID. So the result is null
-     * when the stored event has another organizer.
-     *
-     * @param array|int $calendarId [calendarId, instanceId] or calendarId
-     */
-    private function storedBooking($calendarId, Message $message): ?VCalendar
-    {
-        $stmt = $this->pdo->prepare('SELECT calendardata FROM calendarobjects WHERE calendarid = ? AND uid = ?');
-        $stmt->execute([is_array($calendarId) ? $calendarId[0] : $calendarId, $message->uid]);
-        $data = $stmt->fetchColumn();
-        if ($data === false) {
-            return null;
-        }
-        $booking = Reader::read($data);
-        return $this->organizer($booking) === strtolower($message->sender) ? $booking : null;
-    }
-
-    /** The master can be absent or come last, so read all the events. */
-    private function organizer(VCalendar $vcalendar): ?string
-    {
-        foreach ($vcalendar->select('VEVENT') as $vevent) {
-            if (isset($vevent->ORGANIZER)) {
-                return strtolower($vevent->ORGANIZER->getNormalizedValue());
-            }
-        }
-        return null;
     }
 
     /**
@@ -673,18 +638,12 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
             return;
         }
 
-        $recipientEmail = $this->extractEmail($message->recipient);
-        if (!$recipientEmail) {
-            return;
-        }
-
         foreach ($message->message->VEVENT as $vevent) {
             if (!isset($vevent->ATTENDEE)) {
                 continue;
             }
             foreach ($vevent->ATTENDEE as $attendee) {
-                $email = $this->extractEmail((string)$attendee);
-                if ($email === $recipientEmail) {
+                if ($attendee->getNormalizedValue() === $message->recipient) {
                     $attendee['PARTSTAT'] = $partstat;
                 }
             }

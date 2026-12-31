@@ -1991,7 +1991,9 @@ class TestResourceAutoSchedule:
     def test_resource_keeps_a_booking_when_it_refuses_another_organizer(
         self, same_org: bool
     ) -> None:
-        """Another user cannot free a booking with an event of the same UID."""
+        """Another user cannot free, replace or cancel a booking with an event
+        of the same UID.
+        """
         book, read = self._room("res-same-uid")
         book("res-same-uid-meeting")
         book("res-same-uid-busy", days_ahead=3)
@@ -2003,7 +2005,11 @@ class TestResourceAutoSchedule:
             else factories.OrganizationFactory(external_id="res-same-uid-other")
         )
         other, _, _ = _create_user_with_calendar(org, "other-res-same-uid")
-        book("res-same-uid-meeting", days_ahead=3, organizer=other)
+        event = book("res-same-uid-meeting", days_ahead=3, organizer=other)
+        assert read() == before
+        self._move(event, 1)
+        assert read() == before
+        event.delete()
         assert read() == before
 
     def test_cross_org_user_cannot_read_resource_calendar(self):
