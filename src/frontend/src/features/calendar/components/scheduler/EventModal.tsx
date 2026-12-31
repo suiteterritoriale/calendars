@@ -652,7 +652,8 @@ export const EventModal = ({
               resources={form.resources}
               onChange={form.setResources}
               availableResources={availableResources}
-              eventAttendees={form.attendees}
+              // A guest copy can have an old answer of the room.
+              eventAttendees={isOrganizer ? event?.attendees : undefined}
               alwaysOpen
               readOnly={isReadOnly}
             />

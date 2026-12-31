@@ -7,6 +7,7 @@ import { I18nextProvider } from "react-i18next";
 import type { IcsEvent } from "ts-ics";
 import type { CalDavCalendar } from "@/features/calendar/services/dav/types/caldav-service";
 import type { EventCalendarAdapter } from "@/features/calendar/services/event-calendar/EventCalendarAdapter";
+import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
 import { addToast } from "@/features/ui/components/toaster/Toaster";
 import { DavCallError } from "@/features/calendar/services/dav/caldav-helpers";
 import { EventModal } from "../EventModal";
@@ -26,7 +27,7 @@ const own = {
 const stable = vi.hoisted(() => ({
   auth: { user: { email: "guest@example.com", full_name: "Guest" } },
   context: { hiddenCalendars: [], visibleCalendarUrls: new Set<string>() },
-  resources: { resources: [] },
+  resources: { resources: [] as ResourcePrincipal[] },
   search: { data: [], isLoading: false, isStale: false },
   config: { config: {} },
 }));
@@ -312,6 +313,39 @@ describe("EventModal of a writable calendar", () => {
     expect(visioLink()).not.toBeNull();
     expect(button("calendar.event.sections.editVisio")).not.toBeNull();
     expect(button("calendar.event.sections.removeVisio")).not.toBeNull();
+  });
+
+  it("shows the answer of each room to the organizer only", async () => {
+    stable.resources.resources = ["ACCEPTED", "DECLINED"].map((name) => ({
+      id: name,
+      name,
+      email: `${name.toLowerCase()}@resource.invalid`,
+      resourceType: "ROOM",
+    }));
+    const attendees: IcsEvent["attendees"] = [
+      { email: "accepted@resource.invalid", partstat: "ACCEPTED" },
+      { email: "declined@resource.invalid", partstat: "DECLINED" },
+    ];
+    const pills = () =>
+      Array.from(document.body.querySelectorAll(".attendees-input__pill"))
+        .filter((pill) => !pill.textContent?.includes("@"))
+        .map((pill) => [pill.textContent, pill.className]);
+
+    await renderModal(own.url, { ...organized, attendees });
+    expect(pills()).toEqual([
+      ["ACCEPTED", expect.stringContaining("success")],
+      ["DECLINED", expect.stringContaining("danger")],
+    ]);
+
+    await renderModal(own.url, {
+      ...meeting,
+      attendees: [...meeting.attendees!, ...attendees],
+    });
+    expect(pills()).toEqual([
+      ["ACCEPTED", expect.stringContaining("neutral")],
+      ["DECLINED", expect.stringContaining("neutral")],
+    ]);
+    stable.resources.resources = [];
   });
 
   it("shows the guest list setting to the organizer", async () => {

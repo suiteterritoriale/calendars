@@ -19,6 +19,7 @@ from xml.etree import ElementTree as ET
 
 import icalendar
 import pytest
+from psycopg import Connection
 from rest_framework.status import (
     HTTP_201_CREATED,
     HTTP_204_NO_CONTENT,
@@ -34,6 +35,7 @@ from core.models import Organization, User
 from core.services.caldav_service import CalDAVHTTPClient, CalendarService
 from core.services.resource_service import ResourceProvisioningError, ResourceService
 from core.tests.test_caldav_scheduling import create_test_server
+from core.tests.test_caldav_scheduling_identity import _add_mailbox_calendar, _move
 
 pytestmark = [
     pytest.mark.django_db,
@@ -1364,7 +1366,7 @@ class TestResourceMkCalendarBlock:
 # ===================================================================
 
 
-class TestResourceAutoSchedule:
+class TestResourceAutoSchedule:  # pylint: disable=too-many-public-methods
     """ResourceAutoSchedulePlugin handles automatic accept/decline for resources.
 
     Resources should auto-accept non-conflicting bookings and auto-decline
@@ -1836,6 +1838,7 @@ class TestResourceAutoSchedule:
             calendar.add_component(self._occurrence(master, week))
         del master["ATTENDEE"]
         self._put(series, calendar)
+        assert self._answers(series) == ["ACCEPTED", "ACCEPTED"]
 
         for days_ahead, busy in ((2, False), (9, True), (16, True), (23, False)):
             uid = f"res-some-dates-{days_ahead}"
@@ -1937,6 +1940,212 @@ class TestResourceAutoSchedule:
             uid = f"res-extra-{day}"
             book(uid, times=(f"{year}{day}T100000", f"{year}{day}T110000"))
             assert (f"UID:{uid}" in read()) != busy, day
+
+    @staticmethod
+    def _answers(
+        event: CalendarObjectResource, domain: str = "resource.invalid"
+    ) -> list[str | None]:
+        """Read the event of the organizer. Return the PARTSTAT of the attendee
+        of this domain in each VEVENT.
+        """
+        response = event.client.request(str(event.url))
+        assert response.status == 200
+        calendar = icalendar.Calendar.from_ical(response.raw)
+        answers = []
+        for vevent in calendar.walk("VEVENT"):
+            attendees = vevent.get("ATTENDEE", [])
+            for attendee in attendees if isinstance(attendees, list) else [attendees]:
+                if attendee.endswith(f"@{domain}"):
+                    answers.append(attendee.params.get("PARTSTAT"))
+        return answers
+
+    def test_organizer_sees_the_answer_of_the_room(self) -> None:
+        """Each save gives the answer of the room to the organizer. An old
+        PARTSTAT from the client does not replace it.
+        """
+        book, _ = self._room("res-answer")
+        first = book("res-answer-first")
+        assert self._answers(first) == ["ACCEPTED"]
+
+        guest = "ATTENDEE;PARTSTAT=TENTATIVE:mailto:guest@guest.invalid"
+        second = book("res-answer-second", guest, weekly=True)
+        calendar = icalendar.Calendar.from_ical(second.data)
+        [master] = calendar.walk("VEVENT")
+        calendar.add_component(self._occurrence(master, 1))
+        self._put(second, calendar)
+        assert self._answers(second) == ["DECLINED", "DECLINED"]
+        assert self._answers(second, "guest.invalid") == ["TENTATIVE", "TENTATIVE"]
+
+        first.delete()
+        response = second.client.put(
+            str(second.url), second.client.request(str(second.url)).raw
+        )
+        assert "etag" not in response.headers
+        assert self._answers(second) == ["ACCEPTED", "ACCEPTED"]
+
+    def test_room_keeps_its_answer_without_a_significant_change(
+        self, caldav_db: Connection
+    ) -> None:
+        """A room that accepted keeps its booking after a small change. It
+        answers again after a significant change.
+        """
+        book, _ = self._room("res-answer-kept")
+        event = book("res-answer-kept-event")
+        # The room now refuses each request of the organizer.
+        caldav_db.execute(
+            "UPDATE principals SET org_id = 'other' WHERE uri LIKE 'principals/resources/%'"
+        )
+
+        calendar = icalendar.Calendar.from_ical(event.data)
+        [vevent] = calendar.walk("VEVENT")
+        vevent.add("CATEGORIES", ["Work"])
+        self._put(event, calendar)
+        assert self._answers(event) == ["ACCEPTED"]
+
+        vevent["ATTENDEE"].params["PARTSTAT"] = "ACCEPTED"
+        vevent["SUMMARY"] = "New title"
+        self._put(event, calendar)
+        assert self._answers(event) == ["DECLINED"]
+
+    def test_room_keeps_its_answer_when_another_date_changes(
+        self, caldav_db: Connection
+    ) -> None:
+        """The room is invited to one date. The other dates become transparent."""
+        book, _ = self._room("res-answer-other")
+        series = book("res-answer-other-series", weekly=True)
+        calendar = icalendar.Calendar.from_ical(series.data)
+        [master] = calendar.walk("VEVENT")
+        calendar.add_component(self._occurrence(master, 1))
+        del master["ATTENDEE"]
+        self._put(series, calendar)
+        # The room now refuses each request of the organizer.
+        caldav_db.execute(
+            "UPDATE principals SET org_id = 'other' WHERE uri LIKE 'principals/resources/%'"
+        )
+
+        master.add("TRANSP", "TRANSPARENT")
+        self._put(series, calendar)
+        assert self._answers(series) == ["ACCEPTED"]
+
+    @pytest.mark.parametrize("stored", [None, "NEEDS-ACTION"])
+    def test_room_gives_its_answer_to_an_event_without_one(
+        self, stored: str | None
+    ) -> None:
+        """The organizer sees the refusal after a small change of an old event.
+        A date that has an answer keeps it.
+        """
+        book, _ = self._room("res-answer-old")
+        book("res-answer-old-busy")
+        event = book("res-answer-old-event", weekly=True)
+        calendar = icalendar.Calendar.from_ical(event.data)
+        [master] = calendar.walk("VEVENT")
+        override = self._occurrence(master, 1)
+        override["ATTENDEE"].params["PARTSTAT"] = "ACCEPTED"
+        if stored:
+            master["ATTENDEE"].params["PARTSTAT"] = stored
+        calendar.add_component(override)
+        # Without scheduling, the server stores the event as it is.
+        event.client.put(
+            str(event.url),
+            calendar.to_ical().decode(),
+            {"Content-Type": "text/calendar", "Schedule-Reply": "F"},
+        )
+        assert self._answers(event) == [stored, "ACCEPTED"]
+
+        master.add("CATEGORIES", ["Work"])
+        self._put(event, calendar)
+        assert self._answers(event) == ["DECLINED", "ACCEPTED"]
+
+    @pytest.mark.parametrize("change", ["transparency", "timezone"])
+    def test_room_answers_again_when_the_meeting_needs_another_time(
+        self, change: str
+    ) -> None:
+        """A change of TRANSP or TZID alone is not significant for SabreDAV, but
+        it can move the meeting to a busy time of the room.
+        """
+        book, _ = self._room("res-answer-time")
+        year = date.today().year + 1
+        times = (f"{year}0601T100000", f"{year}0601T110000")
+        book("res-answer-time-busy", times=times)
+        event = book("res-answer-time-event", "TRANSP:TRANSPARENT", times=times)
+        ical = event.data
+        if change == "timezone":
+            ical = ical.replace("Europe/Paris", "Europe/London").replace(
+                "TRANSP:TRANSPARENT", "TRANSP:OPAQUE"
+            )
+            self._put(event, icalendar.Calendar.from_ical(ical))
+        assert self._answers(event) == ["ACCEPTED"]
+
+        ical = ical.replace("Europe/London", "Europe/Paris")
+        ical = ical.replace("TRANSP:TRANSPARENT", "TRANSP:OPAQUE")
+        self._put(event, icalendar.Calendar.from_ical(ical))
+        assert self._answers(event) == ["DECLINED"]
+
+    def test_room_without_a_calendar_does_not_accept(
+        self, caldav_db: Connection
+    ) -> None:
+        """The organizer sees no acceptance when the room cannot get the booking."""
+        book, _ = self._room("res-answer-failed")
+        event = book("res-answer-failed-event")
+        assert self._answers(event) == ["ACCEPTED"]
+        caldav_db.execute(
+            "DELETE FROM calendarinstances WHERE principaluri LIKE 'principals/resources/%'"
+        )
+        self._put(event, icalendar.Calendar.from_ical(event.data))
+        assert self._answers(event) == ["NEEDS-ACTION"]
+
+    def test_reply_of_a_guest_keeps_the_answer_of_the_room(self) -> None:
+        """A guest of another organization declines one date of a series. The
+        room does not refuse the booking for this.
+        """
+        book, _ = self._room("res-answer-reply")
+        org = factories.OrganizationFactory(external_id="res-answer-guest")
+        guest, _, _ = _create_user_with_calendar(org, "guest", "guest-org.com")
+        series = book(
+            "res-answer-reply-series", f"ATTENDEE:mailto:{guest.email}", weekly=True
+        )
+        assert self._answers(series) == ["ACCEPTED"]
+
+        home = CalDAVHTTPClient().get_dav_client(guest).principal().calendars()[0]
+        invitation = home.event_by_uid("res-answer-reply-series")
+        calendar = icalendar.Calendar.from_ical(invitation.data)
+        [master] = calendar.walk("VEVENT")
+        declined = self._occurrence(master, 1)
+        for attendee in declined["ATTENDEE"]:
+            if attendee == f"mailto:{guest.email}":
+                attendee.params["PARTSTAT"] = "DECLINED"
+        calendar.add_component(declined)
+        self._put(invitation, calendar)
+
+        assert "DECLINED" in self._answers(series, "guest-org.com")
+        assert self._answers(series) == ["ACCEPTED", "ACCEPTED"]
+
+    def test_new_organizer_sees_the_answer_of_the_room(self) -> None:
+        """A move to a calendar with another identity asks the room again. The
+        ETag is the one of the event with the new answer.
+        """
+        org = factories.OrganizationFactory(external_id="res-answer-move")
+        user, _, _ = _create_user_with_calendar(org, "user-res-answer-move")
+        room = ResourceService().create_resource(user, "Room", "ROOM")["email"]
+        client = CalDAVHTTPClient().get_dav_client(user)
+        personal = client.principal().calendars()[0]
+        mailbox = "mailbox@plugin-test.com"
+        mailbox_url = _add_mailbox_calendar(user, mailbox)
+
+        first = personal.save_event(
+            self._make_booking_ical("res-answer-first", "First", user.email, room)
+        )
+        event = client.calendar(url=mailbox_url).save_event(
+            self._make_booking_ical("res-answer-move", "Moved", mailbox, room)
+        )
+        assert self._answers(event) == ["DECLINED"]
+
+        first.delete()
+        target, response = _move(client, event, str(personal.url))
+        assert response.status == 201
+        moved = personal.event_by_url(target)
+        assert self._answers(moved) == ["ACCEPTED"]
+        assert response.headers["etag"] == client.request(target).headers["etag"]
 
     def test_cross_org_user_cannot_read_resource_calendar(self):
         """Granting same-org users read access to a resource calendar

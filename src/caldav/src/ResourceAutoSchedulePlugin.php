@@ -21,6 +21,9 @@
  *     propagation, preventing scheduleLocalDelivery from delivering
  *     a declined message at all.
  *
+ * SchedulePlugin calls writeAnswers after the delivery, to show the answer in
+ * the event of the organizer.
+ *
  * $message->scheduleStatus does not prevent an email. HttpCallbackIMipPlugin
  * finds the resource addresses itself, and sends nothing to them.
  */
@@ -32,6 +35,7 @@ use Sabre\DAV\ServerPlugin;
 use Sabre\VObject\Component\VCalendar;
 use Sabre\VObject\Component\VEvent;
 use Sabre\VObject\ITip\Message;
+use Sabre\VObject\Property;
 use Sabre\VObject\Reader;
 use Sabre\VObject\Recur\EventIterator;
 use Sabre\VObject\Recur\NoInstancesException;
@@ -47,6 +51,14 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
     /** @var CalDAVBackend */
     private $caldavBackend;
+
+    /**
+     * PARTSTAT that each resource gave since the last writeAnswers, by address,
+     * and if the change of the event was significant.
+     *
+     * @var array<string, array{string, bool}>
+     */
+    private array $answers = [];
 
     /** Custom namespace for resource properties */
     private const NS = 'urn:lasuite:calendars';
@@ -74,6 +86,9 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
         // For decline, autoSchedule returns false to stop propagation
         // so scheduleLocalDelivery never runs at all.
         $server->on('schedule', [$this, 'autoSchedule'], 90);
+        // Priority 110: runs between the local delivery and HttpCallbackIMipPlugin
+        // (120), which can replace the status of the delivery.
+        $server->on('schedule', [$this, 'checkDelivery'], 110);
         // Priority 200: runs BEFORE Schedule\Plugin's propFindEarly (150)
         // which hardcodes calendar-user-type to 'INDIVIDUAL'. By setting
         // the real value first, the Schedule\Plugin's handle() becomes a no-op.
@@ -255,6 +270,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 // and stop propagation so scheduleLocalDelivery does
                 // not auto-deliver the pending request.
                 $message->scheduleStatus = '1.0;Pending manual approval';
+                $this->recordAnswer($message, 'NEEDS-ACTION');
                 return false;
 
             case 'automatic':
@@ -548,6 +564,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
         // Update PARTSTAT in the delivered calendar object
         $this->updatePartstat($message, 'ACCEPTED');
+        $this->recordAnswer($message, 'ACCEPTED');
     }
 
     /**
@@ -562,6 +579,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
         // Update PARTSTAT in the delivered calendar object
         $this->updatePartstat($message, 'DECLINED');
+        $this->recordAnswer($message, 'DECLINED');
     }
 
     /**
@@ -592,6 +610,111 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 }
             }
         }
+    }
+
+    private function recordAnswer(Message $message, string $partstat): void
+    {
+        $this->answers[$message->recipient] = [$partstat, $message->significantChange];
+    }
+
+    /**
+     * Remove the acceptance of a resource that did not get the booking.
+     */
+    public function checkDelivery(Message $message): void
+    {
+        if (isset($this->answers[$message->recipient]) && !str_starts_with((string) $message->scheduleStatus, '1.2')) {
+            $this->answers[$message->recipient] = ['NEEDS-ACTION', true];
+        }
+    }
+
+    /**
+     * Write the recorded answers in the event of the organizer.
+     *
+     * A resource that does not accept keeps its previous answer when the update
+     * is not significant and needs the same times, because its booking does not
+     * change. The client can send any PARTSTAT, so this answer comes from the
+     * stored event.
+     *
+     * @return bool true if a resource answered
+     */
+    public function writeAnswers(VCalendar $event, ?VCalendar $stored = null): bool
+    {
+        $answers = $this->answers;
+        $this->answers = [];
+        foreach ($answers as $address => [$partstat, $isSignificant]) {
+            $keepsAnswer = 'ACCEPTED' !== $partstat && !$isSignificant
+                && $stored && $this->needsSameTimes($event, $stored, $address);
+            $previous = $keepsAnswer ? $this->attendees($stored, $address) : [];
+            foreach ($this->attendees($event, $address) as $id => $attendee) {
+                $answer = strtoupper((string) ($previous[$id]['PARTSTAT'] ?? ''));
+                // An event from an older version has no answer to keep.
+                $attendee['PARTSTAT'] = in_array($answer, ['', 'NEEDS-ACTION'], true) ? $partstat : $answer;
+            }
+        }
+        return (bool) $answers;
+    }
+
+    /**
+     * Write only the acceptances, after the reply of a guest.
+     *
+     * The request has the organization of the guest, so a resource can refuse
+     * it. The booking does not change.
+     */
+    public function writeAcceptances(VCalendar $event): void
+    {
+        $this->answers = array_filter($this->answers, fn ($answer) => 'ACCEPTED' === $answer[0]);
+        $this->writeAnswers($event);
+    }
+
+    /**
+     * Compare the times of the VEVENTs that invite the resource.
+     *
+     * SabreDAV does not treat a change of TRANSP or TZID as significant, but it
+     * can move the event to a busy time.
+     */
+    private function needsSameTimes(VCalendar $event, VCalendar $stored, string $address): bool
+    {
+        $now = time();
+        try {
+            $times = $this->busyTimes($this->invitations($event, $address), $now);
+            $storedTimes = $this->busyTimes($this->invitations($stored, $address), $now);
+        } catch (\Exception $e) {
+            error_log("[ResourceAutoSchedulePlugin] Time comparison failed: " . $e->getMessage());
+            return false;
+        }
+        sort($times);
+        sort($storedTimes);
+        return $times === $storedTimes;
+    }
+
+    /** Return a copy of the event with only the VEVENTs that invite the address. */
+    private function invitations(VCalendar $event, string $address): VCalendar
+    {
+        $invited = $this->attendees($event, $address);
+        $copy = clone $event;
+        foreach ($copy->select('VEVENT') as $vevent) {
+            if (!isset($invited[(string) ($vevent->{'RECURRENCE-ID'} ?? 'master')])) {
+                $copy->remove($vevent);
+            }
+        }
+        return $copy;
+    }
+
+    /**
+     * @return array<string, Property> the attendee with this address in each
+     *                                 VEVENT, by RECURRENCE-ID or 'master'
+     */
+    private function attendees(VCalendar $event, string $address): array
+    {
+        $attendees = [];
+        foreach ($event->select('VEVENT') as $vevent) {
+            foreach ($vevent->select('ATTENDEE') as $attendee) {
+                if ($attendee->getNormalizedValue() === $address) {
+                    $attendees[(string) ($vevent->{'RECURRENCE-ID'} ?? 'master')] = $attendee;
+                }
+            }
+        }
+        return $attendees;
     }
 
     public function getPluginInfo()
