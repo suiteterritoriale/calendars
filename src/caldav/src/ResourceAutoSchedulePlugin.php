@@ -333,9 +333,9 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     /**
      * Check if the resource is busy on a date of the incoming event.
      *
-     * One busy date is a conflict for the full series. The check starts now,
-     * and covers one year from the first date that needs the resource. When it
-     * fails, the resource counts as busy.
+     * One busy date is a conflict for the full series. The check ignores the
+     * dates that ended. It covers at least one year from the first date that
+     * needs the resource. When it fails, the resource counts as busy.
      *
      * @param array $principal
      * @param Message $message
@@ -363,11 +363,11 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * List the times when an event needs the resource, between two timestamps.
+     * List the times of an event that overlap a period and need the resource.
      *
-     * Each date of a series is one entry. Cancelled and transparent dates do
-     * not need the resource. The default end is one year after the first time
-     * that the method finds.
+     * Cancelled and transparent dates do not need the resource. An override
+     * replaces the date of its RECURRENCE-ID. By default, the period ends one
+     * year after the first time that the method finds.
      *
      * @return list<array{int, int}> start and end timestamps
      */
@@ -389,20 +389,22 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
             $isOverride = isset($vevent->{'RECURRENCE-ID'});
             $duration = $this->duration($vevent);
             foreach ($this->iterators($vevent) as $dates) {
+                $mayBeUnordered = isset($vevent->RDATE) && !$dates->isInfinite();
                 for (; $dates->valid(); $dates->next()) {
-                    $start = $dates->getDtStart()->getTimestamp();
+                    $date = $dates->getDtStart();
+                    $start = $date->getTimestamp();
                     if ($until !== null && $start >= $until) {
-                        // The next RDATE can be earlier than this one.
-                        if (isset($vevent->RDATE) && !$dates->isInfinite()) {
+                        if ($mayBeUnordered) {
                             continue;
                         }
                         break;
                     }
-                    $end = $dates->getDtStart()->add($duration)->getTimestamp();
-                    if ($end > $from && ($isOverride || !isset($overridden[$start]))) {
-                        $times[] = [$start, $end];
-                        $until ??= strtotime('+1 year', max($start, $from));
+                    $end = $date->add($duration)->getTimestamp();
+                    if ($end <= $from || (!$isOverride && isset($overridden[$start]))) {
+                        continue;
                     }
+                    $times[] = [$start, $end];
+                    $until ??= strtotime('+1 year', max($start, $from));
                 }
             }
         }
@@ -410,17 +412,20 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Return the iterators that together give all the dates of an event.
+     * Return the iterators that together give all the dates of one VEVENT.
      *
-     * EventIterator skips the date of a RECURRENCE-ID, and ignores the RRULE of
-     * an event with an RDATE.
+     * EventIterator skips the date of a RECURRENCE-ID, so remove this property
+     * from an override. It ignores the RRULE of an event with an RDATE, so the
+     * rule has its own iterator.
      *
      * @return list<EventIterator>
      */
     private function iterators(VEvent $vevent): array
     {
-        $vevent = clone $vevent;
-        $vevent->remove('RECURRENCE-ID');
+        if (isset($vevent->{'RECURRENCE-ID'})) {
+            $vevent = clone $vevent;
+            $vevent->remove('RECURRENCE-ID');
+        }
         $vevents = [$vevent];
         if (isset($vevent->RRULE, $vevent->RDATE)) {
             $rule = clone $vevent;
@@ -433,7 +438,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
             try {
                 $iterators[] = new EventIterator($source);
             } catch (NoInstancesException) {
-                // All the dates are deleted.
+                // The event has no dates, for example when all are deleted.
             }
         }
         return $iterators;

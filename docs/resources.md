@@ -516,26 +516,12 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
 ### Conflict Detection Algorithm
 
-```
-function hasConflict(resource, newEvent):
-    // Get the resource's calendar
-    calendar = resource.getDefaultCalendar()
+The plugin compares the times of the new event with the times of the events in
+the calendar of the resource:
 
-    // For each instance of the new event (expand recurrence)
-    for instance in expandInstances(newEvent, maxWindow=1year):
-        if instance.transp == TRANSPARENT:
-            continue  // transparent events don't block
-
-        // Query existing events in this time range
-        existing = calendar.getEvents(instance.start, instance.end)
-
-        // Check against max concurrent bookings
-        overlapping = countOverlapping(existing, instance)
-        if overlapping >= resource.multiple_bookings:
-            return true  // conflict
-
-    return false  // no conflict
-```
+1. One query selects the events that can overlap.
+2. The plugin expands the dates of these events.
+3. The first overlap is a conflict.
 
 ### Edge Cases
 

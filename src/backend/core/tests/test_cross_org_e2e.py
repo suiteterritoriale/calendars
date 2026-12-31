@@ -1670,7 +1670,7 @@ class TestResourceAutoSchedule:
     def _occurrence(
         master: icalendar.Event, week: int, *, moved: timedelta = timedelta()
     ) -> icalendar.Event:
-        """Return an override of one week of a weekly series."""
+        """Return an override of one date of a weekly series. It can be moved."""
         override = copy.deepcopy(master)
         del override["RRULE"]
         for name in ("DTSTART", "DTEND"):
@@ -1730,8 +1730,8 @@ class TestResourceAutoSchedule:
         assert "UID:res-partial-other" not in read()
 
     def test_resource_refuses_a_series_with_a_busy_date(self) -> None:
-        """One busy date refuses the full series. The room accepts the series
-        after the organizer cancels this date.
+        """The room refuses the full series when one date is busy. It accepts
+        the series after the organizer cancels this date.
         """
         book, read = self._room("res-busy-date")
         book("res-busy-date-other", days_ahead=9)
@@ -1742,14 +1742,14 @@ class TestResourceAutoSchedule:
         self._cancel_second_week(series)
         assert "UID:res-busy-date-series" in read()
 
-    @pytest.mark.parametrize("count", [4, None])
+    @pytest.mark.parametrize("unbounded", [False, True])
     def test_resource_is_free_between_the_dates_of_a_series(
-        self, count: int | None
+        self, unbounded: bool
     ) -> None:
         """A series, with or without an end, blocks the room only on its dates."""
         book, read = self._room("res-between")
         series = book("res-between-series", weekly=True)
-        if count is None:
+        if unbounded:
             calendar = icalendar.Calendar.from_ical(series.data)
             del calendar.walk("VEVENT")[0]["RRULE"]["COUNT"]
             self._put(series, calendar)
@@ -1761,7 +1761,7 @@ class TestResourceAutoSchedule:
         assert "UID:res-between-busy" not in read()
 
         book("res-between-later", days_ahead=2 + 7 * 40)
-        assert ("UID:res-between-later" in read()) == (count is not None)
+        assert ("UID:res-between-later" in read()) != unbounded
 
     @pytest.mark.parametrize("change", ["delete", "cancel", "move"])
     def test_resource_is_free_on_a_changed_date_of_a_series(self, change: str) -> None:
