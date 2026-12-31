@@ -436,12 +436,8 @@ When a resource is already booked:
 
 ### Recurring Event Booking
 
-For recurring events, the auto-scheduler must check **every instance** within a reasonable window (e.g., 1 year) for conflicts. If any instance conflicts:
-
-- **Option A (strict)**: Decline the entire series
-- **Option B (lenient)**: Accept the series but decline specific instances via `EXDATE`
-
-The recommended approach is **Option A** for simplicity, with the UI helping users find conflict-free times.
+The resource checks each date of the series, for one year. If one date is busy,
+the resource declines the full series.
 
 ---
 
@@ -540,10 +536,6 @@ function hasConflict(resource, newEvent):
 
     return false  // no conflict
 ```
-
-One busy date refuses the full series. The organizer can cancel this date and
-save the series again. The check ignores the dates in the past. It covers one
-year from the first date that needs the room.
 
 ### Edge Cases
 
