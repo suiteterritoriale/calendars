@@ -32,13 +32,22 @@ const at = (time: string, tzoffset: string) => {
   };
 };
 
-const render = (tzoffset: string) => {
+const summerDate = new Date("2027-07-01T10:00:00Z");
+const nextSummer = {
+  type: "DATE-TIME" as const,
+  date: summerDate,
+  local: { date: summerDate, timezone: "America/New_York", tzoffset: "-0400" },
+};
+
+const render = (tzoffset: string) => renderTimes(at("01:30", tzoffset), at("01:45", tzoffset));
+
+const renderTimes = (start: IcsEvent["start"], end: IcsEvent["start"]) => {
   const event = {
     uid: "evt",
     summary: "Meeting",
     stamp: { date: new Date("2026-10-01T00:00:00Z") },
-    start: at("01:30", tzoffset),
-    end: at("01:45", tzoffset),
+    start,
+    end,
   } as IcsEvent;
   const adapter = new EventCalendarAdapter();
   return renderHook(() =>
@@ -75,6 +84,23 @@ describe("useEventForm in the repeated hour", () => {
 
     expect(toOccurrenceInstant(saved.start)).toEqual(new Date(start));
     expect(toOccurrenceInstant(saved.end!)).toEqual(new Date(end));
+  });
+
+  it.each([
+    ["later in the second hour", at("00:00", "-0400"), at("01:30", "-0500"), "06:45"],
+    ["later in the first hour", at("00:00", "-0400"), at("01:30", "-0400"), "05:45"],
+    ["back into the second hour", at("00:00", "-0400"), at("03:00", "-0500"), "06:45"],
+    ["with a start in the second hour", at("01:00", "-0500"), at("01:30", "-0500"), "06:45"],
+    // The end of the original event is in summer time of the next year.
+    ["before the start with its old offset", at("01:00", "-0500"), nextSummer, "06:45"],
+  ])("changes only the end: %s", (_, start, end, expected) => {
+    const hook = renderTimes(start, end);
+
+    act(() => hook.current.setEndDateTime("2026-11-01T01:45"));
+    const saved = hook.current.toIcsEvent();
+
+    expect(toOccurrenceInstant(saved.start)).toEqual(toOccurrenceInstant(start));
+    expect(toOccurrenceInstant(saved.end!)).toEqual(new Date(`2026-11-01T${expected}:00Z`));
   });
 
   it("takes the offset of the new date after a move out of the hour", () => {

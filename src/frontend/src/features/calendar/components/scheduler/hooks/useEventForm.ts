@@ -30,6 +30,9 @@ const BROWSER_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 type LocalTime = NonNullable<IcsDateObject["local"]>;
 
+const instantOf = (local: LocalTime): Date =>
+  toOccurrenceInstant({ type: "DATE-TIME", date: local.date, local });
+
 /**
  * Give a wall-clock time in the browser timezone the UTC offset of the
  * first reference that is correct for it. The form shows no offset, so in
@@ -43,11 +46,7 @@ const withOffsetOf = (
 ): LocalTime => {
   const reference = references.find((local) => {
     if (local?.timezone !== BROWSER_TIMEZONE) return false;
-    const instant = toOccurrenceInstant({
-      type: "DATE-TIME",
-      date: wall,
-      local: { ...local, date: wall },
-    });
+    const instant = instantOf({ ...local, date: wall });
     return toWallClock(instant, BROWSER_TIMEZONE).getTime() === wall.getTime();
   });
   return {
@@ -435,14 +434,17 @@ export const useEventForm = ({
       [event?.start?.local],
       adapter.getTimezoneOffset(startDate, BROWSER_TIMEZONE),
     );
-    // A changed end follows the start, so that it cannot come before it.
+    // When only one of the two times changes, the end keeps its offset. When
+    // both change, or if the end would come before the start, it follows the
+    // start.
     const originalEnd = event?.end?.local;
+    const isSameStart = event?.start?.local?.date.getTime() === fakeUtcStart.getTime();
     const isSameEnd = originalEnd?.date.getTime() === fakeUtcEnd.getTime();
-    const endLocal = withOffsetOf(
-      fakeUtcEnd,
-      isSameEnd ? [originalEnd, startLocal] : [startLocal],
-      adapter.getTimezoneOffset(endDate, BROWSER_TIMEZONE),
-    );
+    const endWith = (references: (LocalTime | undefined)[]): LocalTime =>
+      withOffsetOf(fakeUtcEnd, references, adapter.getTimezoneOffset(endDate, BROWSER_TIMEZONE));
+    const keptEnd = endWith([originalEnd, startLocal]);
+    const isAfterStart = instantOf(keptEnd) > instantOf(startLocal);
+    const endLocal = (isSameStart || isSameEnd) && isAfterStart ? keptEnd : endWith([startLocal]);
 
     return withHiddenAttendees(
       {
