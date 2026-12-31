@@ -20,7 +20,7 @@
  *   - declineInvitation can return false to short-circuit event
  *     propagation, preventing scheduleLocalDelivery from delivering
  *     a declined message at all. When the resource accepted the meeting
- *     before, freeBooking cancels its copy.
+ *     before, cancelBooking cancels its copy.
  *
  * Sets $message->scheduleStatus before HttpCallbackIMipPlugin runs, which
  * prevents email delivery to resource addresses.
@@ -246,11 +246,6 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 $this->acceptInvitation($message);
                 return null;
 
-            case 'decline-always':
-                $this->declineInvitation($message, 'Resource is offline');
-                $this->freeBooking($recipientPrincipal, $message);
-                return false;
-
             case 'manual':
                 // Leave as NEEDS-ACTION for manual approval
                 // But still set scheduleStatus to prevent email delivery
@@ -259,22 +254,30 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 $message->scheduleStatus = '1.0;Pending manual approval';
                 return false;
 
+            case 'decline-always':
             case 'automatic':
             default:
+                $isOffline = 'decline-always' === $mode;
                 try {
-                    $isBusy = $this->hasConflict($recipientPrincipal, $message);
+                    $calendarId = $this->getResourceCalendarId($recipientPrincipal['uri']);
+                    $booking = $calendarId ? $this->storedBooking($calendarId, $message) : null;
+                    $newTimes = $calendarId ? $this->newTimes($message->message, $booking) : [];
+                    $isBusy = !$isOffline && $newTimes && $this->isBusyAt($calendarId, $newTimes, $message->uid);
                 } catch (\Exception $e) {
                     error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
-                    $this->declineInvitation($message, 'Conflict check failed');
+                    $this->declineInvitation($message, $isOffline ? 'Resource is offline' : 'Conflict check failed');
                     return false;
                 }
-                if ($isBusy) {
-                    $this->declineInvitation($message, 'Resource is busy');
-                    $this->freeBooking($recipientPrincipal, $message);
-                    return false;
+                if (!$isOffline && !$isBusy) {
+                    $this->acceptInvitation($message);
+                    return null;
                 }
-                $this->acceptInvitation($message);
-                return null;
+                $this->declineInvitation($message, $isOffline ? 'Resource is offline' : 'Resource is busy');
+                // A change that needs no new time keeps the booking.
+                if ($booking && $newTimes) {
+                    $this->cancelBooking($booking, $message);
+                }
+                return false;
         }
     }
 
@@ -341,60 +344,27 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Check if the resource is busy on a date of the incoming event.
-     *
-     * One busy date is a conflict for the full series. The check ignores the
-     * dates that ended, and the times that the event already has. It covers at
-     * least one year from the first date that needs the resource.
-     *
-     * @param array $principal
-     * @param Message $message
-     * @return bool
-     */
-    private function hasConflict($principal, Message $message)
-    {
-        if (!$message->message) {
-            return false;
-        }
-
-        $calendarId = $this->getResourceCalendarId($principal['uri']);
-        if (!$calendarId) {
-            return false; // No calendar = no conflicts
-        }
-
-        $booking = $this->storedBooking($calendarId, $message);
-        $times = $this->newTimes($message->message, $booking);
-
-        return $times && $this->isBusyAt($calendarId, $times, $message->uid);
-    }
-
-    /**
      * Cancel the stored booking of a meeting that the resource declines.
      *
      * The organizer sees that the resource declined, so the old time must not
-     * stay busy. The booking stays when the meeting needs no new time, when
-     * another organizer sends the message, or when this method fails.
-     *
-     * @param array $principal
+     * stay busy. If this method fails, the booking stays.
      */
-    private function freeBooking(array $principal, Message $message): void
+    private function cancelBooking(VCalendar $booking, Message $declined): void
     {
         try {
-            $calendarId = $this->getResourceCalendarId($principal['uri']);
-            $booking = $calendarId ? $this->storedBooking($calendarId, $message) : null;
-            if (!$booking || !$this->newTimes($message->message, $booking)) {
-                return;
+            $booking->METHOD = 'CANCEL';
+            foreach ($booking->select('VEVENT') as $vevent) {
+                $vevent->SEQUENCE = $declined->sequence;
             }
 
             // A direct delivery sends no email and keeps the declined status
             // of the original message.
-            $cancellation = clone $message;
+            $cancellation = clone $declined;
             $cancellation->method = 'CANCEL';
-            $cancellation->message = clone $message->message;
-            $cancellation->message->METHOD = 'CANCEL';
+            $cancellation->message = $booking;
             $this->server->getPlugin('caldav-schedule')->scheduleLocalDelivery($cancellation);
         } catch (\Exception $e) {
-            error_log("[ResourceAutoSchedulePlugin] Failed to free the booking: " . $e->getMessage());
+            error_log("[ResourceAutoSchedulePlugin] Failed to cancel the booking: " . $e->getMessage());
         }
     }
 
