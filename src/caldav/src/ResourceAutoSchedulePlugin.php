@@ -400,7 +400,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Check for overlapping events in a calendar.
+     * Check for overlapping events in a calendar. Cancelled events do not count.
      *
      * @param array $calendarId [calendarId, instanceId]
      * @param int $startTs Start timestamp
@@ -417,7 +417,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
             // Use calendarobjects table directly for conflict check
             // firstoccurence and lastoccurence are Unix timestamps stored by SabreDAV
-            $sql = 'SELECT COUNT(*) FROM calendarobjects'
+            $sql = 'SELECT calendardata FROM calendarobjects'
                 . ' WHERE calendarid = ?'
                 . ' AND firstoccurence < ? AND lastoccurence > ?';
             $params = [$calId, $endTs, $startTs];
@@ -429,10 +429,41 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
             $stmt = $this->pdo->prepare($sql);
             $stmt->execute($params);
-            return (int)$stmt->fetchColumn() > 0;
+            while (($data = $stmt->fetchColumn()) !== false) {
+                if (!$this->isCancelled($data)) {
+                    return true;
+                }
+            }
+            return false;
         } catch (\Exception $e) {
             error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
             return true; // Fail-closed: reject booking if check fails
+        }
+    }
+
+    /**
+     * Tell if all the components of an event are cancelled.
+     *
+     * A series with only some cancelled occurrences is still active.
+     *
+     * @param string|resource $calendarData
+     * @return bool
+     */
+    private function isCancelled($calendarData)
+    {
+        $vcalendar = Reader::read($calendarData);
+        try {
+            if (!isset($vcalendar->VEVENT)) {
+                return false;
+            }
+            foreach ($vcalendar->VEVENT as $vevent) {
+                if (strtoupper((string)$vevent->STATUS) !== 'CANCELLED') {
+                    return false;
+                }
+            }
+            return true;
+        } finally {
+            $vcalendar->destroy();
         }
     }
 
