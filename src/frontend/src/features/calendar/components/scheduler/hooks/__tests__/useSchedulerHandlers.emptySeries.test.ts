@@ -19,6 +19,7 @@ vi.mock("@/features/ui/components/toaster/Toaster", () => ({
 }));
 
 const CAL = "http://srv/cal/A/";
+const OTHER_CAL = "http://srv/cal/B/";
 const EVENT_URL = `${CAL}evt.ics`;
 const MONDAY = "20261207T090000Z";
 const WEDNESDAY = "20261209T090000Z";
@@ -51,23 +52,23 @@ const open = (
   ics: string,
   opened: string,
   dates: string[],
-  { create = 201, remove = 204, undo = 204, newEtag = '"n1"' } = {},
+  { update = 204, target = CAL } = {},
 ) => {
   const requests: string[] = [];
+  const bodies: string[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const method = init!.method!;
     if (method === "GET") return new Response(ics, { headers: { ETag: '"v1"' } });
     const ifMatch = new Headers(init!.headers).get("If-Match");
-    requests.push(
-      `${method} ${String(url) === EVENT_URL ? `old ${ifMatch}` : method === "PUT" ? "new" : `new ${ifMatch}`}`,
-    );
-    if (method === "PUT") {
-      return new Response(null, { status: create, headers: newEtag ? { ETag: newEtag } : {} });
-    }
-    return new Response(null, { status: String(url) === EVENT_URL ? remove : undo });
+    const known: Record<string, string> = { [EVENT_URL]: "old", [`${OTHER_CAL}evt.ics`]: "moved" };
+    requests.push(`${method} ${known[String(url)] ?? "new"} ${ifMatch}`);
+    if (method === "PUT") bodies.push(init!.body as string);
+    return new Response(null, { status: method === "PUT" ? update : 204 });
   });
   const service = new CalDavService();
-  service["_calendars"].set(CAL, { url: CAL, displayName: "A", includeInAvailability: true });
+  [CAL, OTHER_CAL].forEach((url) =>
+    service["_calendars"].set(url, { url, displayName: "A", includeInAvailability: true }),
+  );
   vi.spyOn(service, "fetchOccurrenceDates").mockResolvedValue({
     success: true,
     data: dates.map(toDate),
@@ -110,7 +111,9 @@ const open = (
   const actions = {
     delete: () => run(() => hook.current.handleModalDelete(event, CAL, "future")),
     edit: () =>
-      run(() => hook.current.handleModalSave({ ...event, summary: "New" }, CAL, "future", event)),
+      run(() =>
+        hook.current.handleModalSave({ ...event, summary: "New" }, target, "future", event),
+      ),
     drag: async () => {
       const later = (value: Date | string) => new Date(new Date(value).getTime() + 3_600_000);
       const info = {
@@ -122,36 +125,33 @@ const open = (
       await run(() => hook.current.handlePendingRecurringConfirm("future"));
     },
   };
-  return { actions, requests };
+  return { actions, requests, bodies };
 };
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const replaced = ["PUT new", 'DELETE old "v1"'];
+const replaced = ['PUT old "v1"'];
 
 describe("useSchedulerHandlers, this and future with no earlier occurrence", () => {
   it.each([
     ["delete", ['DELETE old "v1"']],
     ["edit", replaced],
     ["drag", replaced],
-  ] as const)(
-    "removes the old series when the first date is deleted (%s)",
-    async (name, expected) => {
-      const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY, NEXT_MONDAY]);
+  ] as const)("leaves one series when the first date is deleted (%s)", async (name, expected) => {
+    const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY, NEXT_MONDAY]);
 
-      await actions[name]();
+    await actions[name]();
 
-      expect(requests).toEqual(expected);
-    },
-  );
+    expect(requests).toEqual(expected);
+  });
 
   it.each([
     ["delete", ['DELETE old "v1"']],
     ["edit", replaced],
     ["drag", replaced],
-  ] as const)("removes the old series from its first date (%s)", async (name, expected) => {
+  ] as const)("leaves one series from its first date (%s)", async (name, expected) => {
     const { actions, requests } = open(series(), MONDAY, [MONDAY, WEDNESDAY]);
 
     await actions[name]();
@@ -167,7 +167,7 @@ describe("useSchedulerHandlers, this and future with no earlier occurrence", () 
       await actions[name]();
 
       expect(requests[0]).toBe('PUT old "v1"');
-      expect(requests.some((r) => r.startsWith("DELETE"))).toBe(false);
+      expect(requests.slice(1)).toEqual(name === "delete" ? [] : ["PUT new null"]);
     },
   );
 
@@ -182,55 +182,43 @@ describe("useSchedulerHandlers, this and future with no earlier occurrence", () 
     },
   );
 
-  it.each(["edit", "drag"] as const)(
-    "keeps the old series when the new one fails (%s)",
-    async (name) => {
-      const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], { create: 500 });
-
-      await actions[name]();
-
-      expect(requests).toEqual(["PUT new"]);
-    },
-  );
-
   it.each([
-    ["edit", 412, [...replaced, 'DELETE new "n1"']],
-    ["drag", 412, [...replaced, 'DELETE new "n1"']],
-    // The server can fail after the delete.
-    ["edit", 500, replaced],
-    ["drag", 500, replaced],
-  ] as const)(
-    "does not leave a copy or lose the series (%s, %i)",
-    async (name, remove, expected) => {
-      const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], { remove });
+    ["edit", "2026-12-09T09:00:00Z", "New"],
+    ["drag", "2026-12-09T10:00:00Z", "Meeting"],
+  ] as const)("updates the series with the same UID (%s)", async (name, start, summary) => {
+    // A room refuses a second series while the first one has the reservation.
+    const { actions, bodies } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY]);
 
-      await actions[name]();
+    await actions[name]();
 
-      expect(requests).toEqual(expected);
-    },
-  );
+    const events = parseIcs(bodies[0]).events!;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ uid: "evt", summary, sequence: 1 });
+    expect(events[0].start.date).toEqual(new Date(start));
+    expect(bodies[0]).toContain("RRULE:");
+    expect(bodies[0]).not.toContain("EXDATE");
+  });
 
-  it.each(["edit", "drag"] as const)(
-    "keeps the changes of another client in the new series (%s)",
-    async (name) => {
-      const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], {
-        remove: 412,
-        undo: 412,
-      });
-
-      await actions[name]();
-
-      expect(requests).toEqual([...replaced, 'DELETE new "n1"']);
-    },
-  );
-
-  it("keeps the new series when its version is not known", async () => {
-    const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], {
-      remove: 412,
-      newEtag: "",
+  it("moves the series to another calendar, with the same UID", async () => {
+    const { actions, requests, bodies } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], {
+      target: OTHER_CAL,
     });
 
     await actions.edit();
+
+    expect(requests).toEqual(['MOVE old "v1"', 'PUT moved "v1"']);
+    expect(bodies[0]).toContain("UID:evt");
+  });
+
+  it.each([
+    ["edit", 412],
+    ["drag", 412],
+    ["edit", 500],
+    ["drag", 500],
+  ] as const)("writes nothing more when the server refuses (%s, %i)", async (name, update) => {
+    const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], { update });
+
+    await actions[name]();
 
     expect(requests).toEqual(replaced);
   });

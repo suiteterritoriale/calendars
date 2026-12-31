@@ -68,26 +68,6 @@ async function withEtagRetry<T>(
 }
 
 /**
- * Delete a series that a new one replaces. If the server refuses, delete the
- * new one, so that a retry does not add a copy. Keep the new one if another
- * client changed it. With no clear answer, the old series can be gone, so
- * keep the new one too.
- */
-async function deleteReplacedSeries(
-  caldavService: CalDavService,
-  eventUrl: string,
-  etag: string | undefined,
-  replacement: CalDavEvent | undefined,
-): Promise<CalDavResponse> {
-  const result = await caldavService.deleteEvent(eventUrl, etag, { onlyThisVersion: true });
-  const isRefused = !!result.status && result.status >= 400 && result.status < 500;
-  if (!result.success && isRefused && replacement) {
-    await caldavService.deleteEvent(replacement.url, replacement.etag, { onlyThisVersion: true });
-  }
-  return result;
-}
-
-/**
  * Merge source event's date (year/month/day) with form event's time
  * (hours/minutes/seconds). Both use the "fake UTC" pattern where
  * UTC components represent local timezone values.
@@ -171,10 +151,12 @@ interface SeriesSplit {
   event: IcsEvent;
   hidesAttendees: boolean;
   occurrence: Occurrence;
+  /** Move the old series to the calendar of the new one, if they differ. */
+  moveSource?: () => Promise<CalDavEvent>;
 }
 
 interface SplitFailure {
-  step: "truncate series" | "create new series" | "delete the old series";
+  step: "truncate series" | "create new series" | "replace series";
   response: CalDavResponse<unknown>;
 }
 
@@ -182,12 +164,21 @@ interface SplitFailure {
  * Split a series at an occurrence, for a change of "this and future". Give
  * the step that failed, or undefined after a success.
  *
- * When no occurrence of the old series remains, delete the old series last.
- * Then a failure does not lose the occurrences.
+ * When no occurrence of the old series remains, update that series instead. A
+ * second series would conflict with the room reservation of the first one.
  */
 async function replaceFutureOccurrences(
   caldavService: CalDavService,
-  { eventUrl, calendarUrl, source, sourceEvent, event, hidesAttendees, occurrence }: SeriesSplit,
+  {
+    eventUrl,
+    calendarUrl,
+    source,
+    sourceEvent,
+    event,
+    hidesAttendees,
+    occurrence,
+    moveSource,
+  }: SeriesSplit,
 ): Promise<SplitFailure | undefined> {
   // One PUT sets UNTIL and removes the later overrides and EXDATEs, so that
   // no override stays without its occurrence.
@@ -198,6 +189,7 @@ async function replaceFutureOccurrences(
     source.etag,
   );
   if (!truncated.success) return { step: "truncate series", response: truncated };
+  const replacesAll = !!truncated.data?.shouldDeleteEntireEvent;
 
   const newSeries = splitSeries(
     source.data.events ?? [],
@@ -205,7 +197,7 @@ async function replaceFutureOccurrences(
     withHiddenAttendees(
       {
         ...event,
-        uid: crypto.randomUUID(),
+        uid: replacesAll ? sourceEvent.uid : crypto.randomUUID(),
         recurrenceId: undefined,
         recurrenceRule: sourceEvent.recurrenceRule,
         sequence: 0,
@@ -215,17 +207,22 @@ async function replaceFutureOccurrences(
     occurrence.date,
     occurrence.instant,
   );
+  if (replacesAll) {
+    const current = moveSource ? await moveSource() : source;
+    const replaced = await caldavService.replaceSeries(
+      current,
+      newSeries.master,
+      newSeries.overrides,
+    );
+    return replaced.success ? undefined : { step: "replace series", response: replaced };
+  }
+
   const created = await caldavService.createEvent({
     calendarUrl,
     event: newSeries.master,
     overrides: newSeries.overrides,
   });
-  if (!created.success) return { step: "create new series", response: created };
-
-  // The new series replaces all the occurrences of the old one.
-  if (!truncated.data?.shouldDeleteEntireEvent) return undefined;
-  const deleted = await deleteReplacedSeries(caldavService, eventUrl, source.etag, created.data);
-  return deleted.success ? undefined : { step: "delete the old series", response: deleted };
+  return created.success ? undefined : { step: "create new series", response: created };
 }
 
 interface UseSchedulerHandlersProps {
@@ -420,6 +417,56 @@ export const useSchedulerHandlers = ({
   );
 
   /**
+   * Move an event to another calendar with a WebDAV MOVE. Give the moved
+   * event. A move to a calendar with another identity transfers the meeting,
+   * and the server sends the update to the guests. A move with the same
+   * identity sends nothing.
+   */
+  const moveToCalendar = useCallback(
+    async (
+      source: CalDavEvent,
+      uid: string,
+      { targetCalendarUrl, hidden }: { targetCalendarUrl: string; hidden: boolean },
+    ): Promise<CalDavEvent> => {
+      let { etag } = source;
+      // The update of a transfer goes out before the next PUT. Hide the list
+      // first, so that this update hides it too.
+      if (hidden && !meetingHidesAttendees(source.data.events, uid)) {
+        const hiding = await caldavService.setMeetingHidesAttendees(source.url, uid, true, etag);
+        if (!hiding.success) {
+          throw davFailure(hiding, "Failed to hide the guest list");
+        }
+        etag = hiding.data?.etag;
+      }
+
+      const moveResult = await caldavService.moveEvent({
+        sourceEventUrl: source.url,
+        targetCalendarUrl,
+        sourceEtag: etag,
+      });
+      if (!moveResult.success || !moveResult.data) {
+        throw davFailure(moveResult, "Failed to move event");
+      }
+
+      // The server can change the organizer of all the occurrences.
+      // Read the moved event so the PUT keeps these changes.
+      const moved = await caldavService.fetchEvent(moveResult.data.url);
+      if (!moved.success || !moved.data) {
+        calendarRef.current?.refetchEvents();
+        throw davFailure(moved, "Failed to read the moved event");
+      }
+      // Another edit between the MOVE and the GET changes the ETag.
+      // Then stop, so that the PUT does not overwrite it.
+      if (moveResult.data.etag && moved.data.etag !== moveResult.data.etag) {
+        calendarRef.current?.refetchEvents();
+        throw new Error("The moved event changed during the save");
+      }
+      return { ...moved.data, url: moveResult.data.url };
+    },
+    [caldavService, calendarRef],
+  );
+
+  /**
    * Handle modal save (create or update event).
    * For recurring events, `option` determines the scope of the edit.
    * `shownTimes` are the times of the form before the edit.
@@ -493,14 +540,20 @@ export const useSchedulerHandlers = ({
           throw new Error("Source event not found");
         }
 
+        const source = { ...fetchResult.data, url: modalState.eventUrl };
+        const hidden = savedHidesAttendees(event, originalEvent, sourceIcsEvents);
+        const changesCalendar = getCalendarUrlFromEventUrl(source.url) !== targetCalendarUrl;
         const failure = await replaceFutureOccurrences(caldavService, {
-          eventUrl: modalState.eventUrl,
+          eventUrl: source.url,
           calendarUrl: targetCalendarUrl,
-          source: fetchResult.data,
+          source,
           sourceEvent,
           event,
-          hidesAttendees: savedHidesAttendees(event, originalEvent, sourceIcsEvents),
+          hidesAttendees: hidden,
           occurrence: getOccurrence(),
+          moveSource: changesCalendar
+            ? () => moveToCalendar(source, event.uid, { targetCalendarUrl, hidden })
+            : undefined,
         });
         if (failure) {
           throw davFailure(failure.response, `Failed to ${failure.step}`);
@@ -551,57 +604,22 @@ export const useSchedulerHandlers = ({
 
         const sourceCalendarUrl = getCalendarUrlFromEventUrl(modalState.eventUrl);
 
-        // Calendar change: WebDAV MOVE relocates the resource. A move to a
-        // calendar with another identity transfers the meeting, and the
-        // server sends the update to the guests. A move with the same
-        // identity sends nothing. Then a PUT at the new URL applies the
-        // content edits.
+        // After a calendar change, a PUT at the new URL applies the edits.
         let updateUrl = modalState.eventUrl;
-        let updateEtag = etag;
         if (sourceCalendarUrl !== targetCalendarUrl) {
-          // The update of a transfer goes out before the PUT. Hide the list
-          // first, so that this update hides it too.
-          if (hidden && !meetingHidesAttendees(sourceEvents, event.uid)) {
-            const hiding = await caldavService.setMeetingHidesAttendees(
-              modalState.eventUrl,
-              event.uid,
-              true,
-              etag,
-            );
-            if (!hiding.success) {
-              throw davFailure(hiding, "Failed to hide the guest list");
-            }
-            etag = hiding.data?.etag;
-          }
-
-          const moveResult = await caldavService.moveEvent({
-            sourceEventUrl: modalState.eventUrl,
-            targetCalendarUrl,
-            sourceEtag: etag,
-          });
-
-          if (!moveResult.success || !moveResult.data) {
-            throw davFailure(moveResult, "Failed to move event");
-          }
-
-          // The server can change the organizer of all the occurrences.
-          // Read the moved event so the PUT keeps these changes.
-          updateUrl = moveResult.data.url;
-          const moved = await caldavService.fetchEvent(updateUrl);
-          if (!moved.success || !moved.data) {
-            calendarRef.current?.refetchEvents();
-            throw davFailure(moved, "Failed to read the moved event");
-          }
-          // Another edit between the MOVE and the GET changes the ETag.
-          // Then stop, so that the PUT does not overwrite it.
-          if (moveResult.data.etag && moved.data.etag !== moveResult.data.etag) {
-            calendarRef.current?.refetchEvents();
-            throw new Error("The moved event changed during the save");
-          }
-          updateEtag = moved.data.etag;
+          const moved = await moveToCalendar(
+            { ...fetchResult.data, url: updateUrl, etag },
+            event.uid,
+            {
+              targetCalendarUrl,
+              hidden,
+            },
+          );
+          updateUrl = moved.url;
+          etag = moved.etag;
 
           // The move can raise the SEQUENCE. The PUT must send a higher one.
-          const movedEvent = moved.data.data.events?.find(
+          const movedEvent = moved.data.events?.find(
             (e) =>
               e.uid === event.uid &&
               e.recurrenceId?.value.date.getTime() === recurrenceId?.value.date.getTime(),
@@ -615,7 +633,7 @@ export const useSchedulerHandlers = ({
         const result = await caldavService.updateEvent({
           eventUrl: updateUrl,
           event: eventToUpdate,
-          etag: updateEtag,
+          etag,
         });
 
         if (!result.success) {
@@ -630,6 +648,7 @@ export const useSchedulerHandlers = ({
     [
       caldavService,
       calendarRef,
+      moveToCalendar,
       modalState.mode,
       modalState.eventUrl,
       modalState.etag,
@@ -898,7 +917,7 @@ export const useSchedulerHandlers = ({
           const failure = await replaceFutureOccurrences(caldavService, {
             eventUrl,
             calendarUrl: extProps.calendarUrl || calendarUrl,
-            source: fetchResult.data,
+            source: { ...fetchResult.data, url: eventUrl },
             sourceEvent,
             event: newIcsEvent,
             // A drag does not change the setting: the current series decides.
@@ -908,7 +927,6 @@ export const useSchedulerHandlers = ({
           if (failure) {
             addErrorToast(t(getDavErrorMessageKey(failure.response, "calendar.error.updateEvent")));
             info.revert();
-            if (failure.step === "delete the old series") calendarRef.current?.refetchEvents();
             return;
           }
         } else {

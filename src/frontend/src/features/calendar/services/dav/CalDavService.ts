@@ -1246,6 +1246,44 @@ export class CalDavService {
   }
 
   /**
+   * Replace all the VEVENTs of a series with one PUT, only if the event is
+   * still the version `current`. The UID must stay the same. Then the server
+   * sees an update, and a room keeps its reservation.
+   */
+  async replaceSeries(
+    current: CalDavEvent,
+    master: IcsEvent,
+    overrides: IcsEvent[],
+  ): Promise<CalDavResponse> {
+    return asResult(async () => {
+      const stored = current.data.events ?? [];
+      if (!current.etag || !stored.some((e) => e.uid === master.uid)) {
+        throw new Error("Source event not found");
+      }
+      const sequence = Math.max(...stored.map((e) => e.sequence ?? 0)) + 1;
+      const calendar: IcsCalendar = {
+        ...current.data,
+        events: withMeetingHiddenAttendees(
+          [master, ...overrides].map((e) => ({ ...e, sequence })),
+          master.uid,
+          hidesAttendees(master),
+        ),
+      };
+      this.validateTimezones(calendar);
+
+      const response = await davRequest({
+        url: current.url,
+        method: "PUT",
+        body: generateIcs(calendar),
+        contentType: "text/calendar; charset=utf-8",
+        headers: { "If-Match": current.etag },
+      });
+      if (!response.success) throw davFailure(response, "Failed to replace the series");
+      this._events.delete(current.url);
+    }, "Failed to replace the series");
+  }
+
+  /**
    * Write only the hidden guest list setting, on every VEVENT of the
    * meeting. This change alone sends no email, but it updates the copies
    * of the guests on this server.
