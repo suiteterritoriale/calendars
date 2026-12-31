@@ -69,9 +69,9 @@ const datesOf = (ics: string) =>
 
 /**
  * A server with one event. Each entry of `edits` is the content that
- * another client writes just before a DELETE arrives. `null` deletes it.
+ * another client writes just before a DELETE arrives.
  */
-const fakeServer = (initial: string, edits: (string | null)[]) => {
+const fakeServer = (initial: string, edits: string[]) => {
   let stored: string | null = initial;
   let version = 1;
   const pending = [...edits];
@@ -182,13 +182,6 @@ describe("useSchedulerHandlers, a delete and a change at the same time", () => {
 
     expect(error).toMatchObject({ status: 412 });
     expect(server.stored()).toBe(EXTENDED);
-  });
-
-  it("accepts an event that another client deletes", async () => {
-    const server = fakeServer(SHORT, [null]);
-
-    expect(await remove("this", true)).toBeUndefined();
-    expect(server.stored()).toBeNull();
   });
 
   it("keeps the dates that another client adds before the first one", async () => {

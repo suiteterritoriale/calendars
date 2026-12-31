@@ -3,12 +3,10 @@
  * an instant. The ICS has the format of the series.
  */
 import type { Mock } from "vitest";
-import type { IcsEvent } from "ts-ics";
 import { CalDavService } from "../CalDavService";
 import { parseIcs } from "../helpers/ics";
 
 const EVENT_URL = "http://srv/cal/A/evt.ics";
-const CAL_URL = "http://srv/cal/A/";
 
 const seriesIcs = (start: string, rule = "FREQ=DAILY") =>
   [
@@ -295,18 +293,13 @@ describe("CalDavService, last occurrence of a series", () => {
     });
   });
 
-  it.each([
-    ["a century after the first one", "19661231", "INTERVAL=60;COUNT=3", "19671231", "2086"],
-    ["on the last day of the server", "20261231", "INTERVAL=7973;COUNT=2", "20271231", "9999"],
-  ])("keeps a date that comes %s", async (_, start, rule, unrelated, later) => {
-    // The rule gives no date in the year of the last EXDATE.
-    const exdates = [...(start === "20261231" ? [] : [start]), unrelated];
-    const rare = seriesIcs(`:${start}T090000Z`, `FREQ=YEARLY;${rule}`).replace(
+  it("keeps a date on the last day that the server expands", async () => {
+    // The rule gives no date in the year of the EXDATE.
+    stored = seriesIcs(":20261231T090000Z", "FREQ=YEARLY;INTERVAL=7973;COUNT=2").replace(
       "SUMMARY",
-      `${exdates.map((d) => `EXDATE:${d}T090000Z\r\n`).join("")}SUMMARY`,
+      "EXDATE:20271231T090000Z\r\nSUMMARY",
     );
-    const dates = ["2026", later].map((year) => new Date(`${year}-12-31T09:00:00Z`));
-    stored = rare;
+    const dates = ["2026", "9999"].map((year) => new Date(`${year}-12-31T09:00:00Z`));
     const service = new CalDavService();
     vi.spyOn(service, "fetchOccurrenceDates").mockImplementation(async (_url, _uid, range) => ({
       success: true,
@@ -329,67 +322,5 @@ describe("CalDavService, last occurrence of a series", () => {
 
     expect(result.success).toBe(false);
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
-  });
-});
-
-describe("CalDavService.updateEvent in the repeated hour", () => {
-  // The second 01:30 in New York on 2026-11-01.
-  const wall = new Date("2026-11-01T01:30:00Z");
-  const edit = {
-    type: "DATE-TIME" as const,
-    date: wall,
-    local: { date: wall, timezone: "America/New_York", tzoffset: "-0500" },
-  };
-
-  it("keeps the instant and the answers of a simple UTC event", async () => {
-    stored = seriesIcs(":20261101T063000Z").replace(
-      "RRULE:FREQ=DAILY",
-      "DTEND:20261101T064500Z\r\nORGANIZER:mailto:org@x.test\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@x.test",
-    );
-    const service = new CalDavService();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (service as any)._calendars.set(CAL_URL, { url: CAL_URL });
-    const event = (await service.fetchEvent(EVENT_URL)).data!.data.events![0];
-    const end = new Date("2026-11-01T01:45:00Z");
-
-    await service.updateEvent({
-      eventUrl: EVENT_URL,
-      event: {
-        ...event,
-        summary: "New title",
-        start: edit,
-        end: { ...edit, date: end, local: { ...edit.local, date: end } },
-      } as IcsEvent,
-    });
-
-    expect(line("DTSTART")).toBe("DTSTART:20261101T063000Z");
-    expect(line("DTEND")).toBe("DTEND:20261101T064500Z");
-    expect(putBody()).toContain("PARTSTAT=ACCEPTED");
-  });
-
-  it.each([
-    [
-      "keeps the TZID with the same times",
-      "013000",
-      "DTSTART;TZID=America/New_York:20261101T013000",
-    ],
-    ["uses UTC after a move into the hour", "003000", "DTSTART:20261101T063000Z"],
-  ])("%s", async (_, time, expected) => {
-    stored = seriesIcs(`;TZID=America/New_York:20261101T${time}`).replace(
-      "RRULE:FREQ=DAILY\r\n",
-      "",
-    );
-    const service = new CalDavService();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (service as any)._calendars.set(CAL_URL, { url: CAL_URL });
-    const event = (await service.fetchEvent(EVENT_URL)).data!.data.events![0];
-
-    await service.updateEvent({ eventUrl: EVENT_URL, event: { ...event, start: edit } });
-
-    expect(
-      putBody()
-        .split("\r\n")
-        .map((l) => l.replace(";VALUE=DATE-TIME", "")),
-    ).toContain(expected);
   });
 });

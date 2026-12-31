@@ -4,7 +4,8 @@
  * time.
  *
  * The browser timezone is a constant of the modules. Thus, each test file
- * sets one timezone and calls `describeRepeatedHourSplit`.
+ * sets one timezone and calls `describeRepeatedHourSplit`. Without
+ * `afterHour`, only the cases that depend on the side of UTC run.
  */
 import { act } from "react";
 
@@ -68,7 +69,7 @@ const values = (body: string, name: string): string[] =>
 
 export const describeRepeatedHourSplit = (
   timezone: string,
-  { times, until, afterHour }: { times: string[]; until: string; afterHour: string },
+  { times, until, afterHour }: { times: string[]; until: string; afterHour?: string },
 ) =>
   describe.each(times)(`change of a UTC series in ${timezone} at %s`, (time) => {
     const instant = new Date(time);
@@ -172,6 +173,18 @@ export const describeRepeatedHourSplit = (
       expect(newSeries).toContain("PARTSTAT=DECLINED");
     });
 
+    it("ends the series on the day before after a delete", async () => {
+      const { hook, putBodies } = render();
+
+      await act(() => hook.current.handleModalDelete(opened, CAL, "future"));
+
+      expect(putBodies()).toHaveLength(1);
+      expectOldSeriesEnds(putBodies()[0]);
+    });
+
+    // The other cases do not depend on the side of UTC.
+    if (!afterHour) return;
+
     it("moves the series by 15 minutes in the hour", async () => {
       const { hook, putBodies } = render();
       const start = new Date(instant.getTime() - 15 * 60_000);
@@ -236,14 +249,5 @@ export const describeRepeatedHourSplit = (
         at(-7),
         icsUtc(new Date(instant.getTime() - 15 * 60_000)),
       ]);
-    });
-
-    it("ends the series on the day before after a delete", async () => {
-      const { hook, putBodies } = render();
-
-      await act(() => hook.current.handleModalDelete(opened, CAL, "future"));
-
-      expect(putBodies()).toHaveLength(1);
-      expectOldSeriesEnds(putBodies()[0]);
     });
   });

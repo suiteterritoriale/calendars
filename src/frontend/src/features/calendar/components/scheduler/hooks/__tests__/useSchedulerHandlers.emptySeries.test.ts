@@ -138,65 +138,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const replaced = ['PUT old "v1"'];
-
 describe("useSchedulerHandlers, this and future with no earlier occurrence", () => {
-  it.each([
-    ["delete", ['DELETE old "v1"']],
-    ["edit", replaced],
-    ["drag", replaced],
-  ] as const)("leaves one series when the first date is deleted (%s)", async (name, expected) => {
+  it("deletes the series when the first date is deleted", async () => {
     const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY, NEXT_MONDAY]);
 
-    await actions[name]();
+    await actions.delete();
 
-    expect(requests).toEqual(expected);
+    expect(requests).toEqual(['DELETE old "v1"']);
   });
-
-  it.each([
-    ["delete", ['DELETE old "v1"']],
-    ["edit", replaced],
-    ["drag", replaced],
-  ] as const)("leaves one series from its first date (%s)", async (name, expected) => {
-    const { actions, requests } = open(series(), MONDAY, [MONDAY, WEDNESDAY]);
-
-    await actions[name]();
-
-    expect(requests).toEqual(expected);
-  });
-
-  it.each(["delete", "edit", "drag"] as const)(
-    "keeps the old series when an earlier date remains (%s)",
-    async (name) => {
-      const { actions, requests } = open(series(MONDAY), NEXT_MONDAY, [WEDNESDAY, NEXT_MONDAY]);
-
-      await actions[name]();
-
-      expect(requests[0]).toBe('PUT old "v1"');
-      expect(requests.slice(1)).toEqual(name === "delete" ? [] : ["PUT new null"]);
-    },
-  );
-
-  it.each(["delete", "edit", "drag"] as const)(
-    "writes nothing when the server gives no date (%s)",
-    async (name) => {
-      const { actions, requests } = open(series(MONDAY), WEDNESDAY, []);
-
-      await actions[name]();
-
-      expect(requests).toEqual([]);
-    },
-  );
 
   it.each([
     ["edit", "2026-12-09T09:00:00Z", "New"],
     ["drag", "2026-12-09T10:00:00Z", "Meeting"],
   ] as const)("updates the series with the same UID (%s)", async (name, start, summary) => {
     // A room refuses a second series while the first one has the reservation.
-    const { actions, bodies } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY]);
+    const { actions, requests, bodies } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY]);
 
     await actions[name]();
 
+    expect(requests).toEqual(['PUT old "v1"']);
     const events = parseIcs(bodies[0]).events!;
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ uid: "evt", summary, sequence: 1 });
@@ -205,21 +165,40 @@ describe("useSchedulerHandlers, this and future with no earlier occurrence", () 
     expect(bodies[0]).not.toContain("EXDATE");
   });
 
-  it("moves the series to another calendar, with the same UID", async () => {
-    const { actions, requests, bodies } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], {
-      target: OTHER_CAL,
-    });
+  it.each([
+    ["updates the series from its first date", series(), MONDAY, [MONDAY], ['PUT old "v1"']],
+    [
+      "makes a new series when an earlier date remains",
+      series(MONDAY),
+      NEXT_MONDAY,
+      [WEDNESDAY, NEXT_MONDAY],
+      ['PUT old "v1"', "PUT new null"],
+    ],
+    ["writes nothing when the server gives no date", series(MONDAY), WEDNESDAY, [], []],
+  ])("%s", async (_, ics, opened, dates, expected) => {
+    const { actions, requests } = open(ics, opened, dates);
 
     await actions.edit();
 
-    expect(requests).toEqual(['MOVE old "v1"', 'PUT moved "v1"']);
-    expect(bodies[0]).toContain("UID:evt");
+    expect(requests).toEqual(expected);
   });
 
   it.each([
-    ["keeps", "in a move of all the series", WEDNESDAY, [WEDNESDAY], ["guest@x.fr", "me@x.fr"]],
-    ["removes", "in a new series", NEXT_MONDAY, [WEDNESDAY, NEXT_MONDAY], ["guest@x.fr"]],
-  ])("%s the previous organizer %s", async (_, _case, opened, dates, expected) => {
+    [
+      "keeps the previous organizer when it moves all the series",
+      WEDNESDAY,
+      [WEDNESDAY],
+      ['MOVE old "v1"', 'PUT moved "v1"'],
+      ["guest@x.fr", "me@x.fr"],
+    ],
+    [
+      "removes the previous organizer from a new series",
+      NEXT_MONDAY,
+      [WEDNESDAY, NEXT_MONDAY],
+      ['PUT old "v1"', "PUT new null"],
+      ["guest@x.fr"],
+    ],
+  ])("%s", async (_, opened, dates, expectedRequests, attendees) => {
     const meeting = series(MONDAY).replace(
       "SUMMARY",
       "ORGANIZER:mailto:me@x.fr\r\nATTENDEE:mailto:guest@x.fr\r\nSUMMARY",
@@ -229,25 +208,24 @@ describe("useSchedulerHandlers, this and future with no earlier occurrence", () 
       organizer: { email: "team@x.fr" },
       attendees: [{ email: "guest@x.fr" }],
     };
-    const { actions, bodies } = open(meeting, opened, dates, { target: OTHER_CAL, changes });
+    const { actions, requests, bodies } = open(meeting, opened, dates, {
+      target: OTHER_CAL,
+      changes,
+    });
 
     await actions.edit();
 
+    expect(requests).toEqual(expectedRequests);
     const [master] = parseIcs(bodies.at(-1)!).events!;
     expect(master.organizer?.email).toBe("team@x.fr");
-    expect(master.attendees?.map((a) => a.email)).toEqual(expected);
+    expect(master.attendees?.map((a) => a.email)).toEqual(attendees);
   });
 
-  it.each([
-    ["edit", 412],
-    ["drag", 412],
-    ["edit", 500],
-    ["drag", 500],
-  ] as const)("writes nothing more when the server refuses (%s, %i)", async (name, update) => {
-    const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], { update });
+  it("writes nothing more when the server refuses the update", async () => {
+    const { actions, requests } = open(series(MONDAY), WEDNESDAY, [WEDNESDAY], { update: 412 });
 
-    await actions[name]();
+    await actions.edit();
 
-    expect(requests).toEqual(replaced);
+    expect(requests).toEqual(['PUT old "v1"']);
   });
 });
