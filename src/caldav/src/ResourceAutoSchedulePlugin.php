@@ -19,7 +19,8 @@
  *     scheduleLocalDelivery writes (priority 90 < 100).
  *   - declineInvitation can return false to short-circuit event
  *     propagation, preventing scheduleLocalDelivery from delivering
- *     a declined message at all.
+ *     a declined message at all. When the resource accepted the meeting
+ *     before, freeBooking cancels its copy.
  *
  * Sets $message->scheduleStatus before HttpCallbackIMipPlugin runs, which
  * prevents email delivery to resource addresses.
@@ -247,6 +248,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
             case 'decline-always':
                 $this->declineInvitation($message, 'Resource is offline');
+                $this->freeBooking($recipientPrincipal, $message);
                 return false;
 
             case 'manual':
@@ -259,8 +261,16 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
             case 'automatic':
             default:
-                if ($this->hasConflict($recipientPrincipal, $message)) {
+                try {
+                    $isBusy = $this->hasConflict($recipientPrincipal, $message);
+                } catch (\Exception $e) {
+                    error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
+                    $this->declineInvitation($message, 'Conflict check failed');
+                    return false;
+                }
+                if ($isBusy) {
                     $this->declineInvitation($message, 'Resource is busy');
+                    $this->freeBooking($recipientPrincipal, $message);
                     return false;
                 }
                 $this->acceptInvitation($message);
@@ -334,8 +344,8 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
      * Check if the resource is busy on a date of the incoming event.
      *
      * One busy date is a conflict for the full series. The check ignores the
-     * dates that ended. It covers at least one year from the first date that
-     * needs the resource. When it fails, the resource counts as busy.
+     * dates that ended, and the times that the event already has. It covers at
+     * least one year from the first date that needs the resource.
      *
      * @param array $principal
      * @param Message $message
@@ -352,14 +362,107 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
             return false; // No calendar = no conflicts
         }
 
-        try {
-            $times = $this->busyTimes($message->message, time());
+        $booking = $this->storedBooking($calendarId, $message);
+        $times = $this->newTimes($message->message, $booking);
 
-            return $times && $this->isBusyAt($calendarId, $times, $message->uid);
+        return $times && $this->isBusyAt($calendarId, $times, $message->uid);
+    }
+
+    /**
+     * Cancel the stored booking of a meeting that the resource declines.
+     *
+     * The organizer sees that the resource declined, so the old time must not
+     * stay busy. The booking stays when the meeting needs no new time, when
+     * another organizer sends the message, or when this method fails.
+     *
+     * @param array $principal
+     */
+    private function freeBooking(array $principal, Message $message): void
+    {
+        try {
+            $calendarId = $this->getResourceCalendarId($principal['uri']);
+            $booking = $calendarId ? $this->storedBooking($calendarId, $message) : null;
+            if (!$booking || !$this->newTimes($message->message, $booking)) {
+                return;
+            }
+
+            // A direct delivery sends no email and keeps the declined status
+            // of the original message.
+            $cancellation = clone $message;
+            $cancellation->method = 'CANCEL';
+            $cancellation->message = clone $message->message;
+            $cancellation->message->METHOD = 'CANCEL';
+            $this->server->getPlugin('caldav-schedule')->scheduleLocalDelivery($cancellation);
         } catch (\Exception $e) {
-            error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
-            return true;
+            error_log("[ResourceAutoSchedulePlugin] Failed to free the booking: " . $e->getMessage());
         }
+    }
+
+    /**
+     * Read the event of the message in the calendar of the resource.
+     *
+     * Another user can send an event with the same UID. So the result is null
+     * when the stored event has another organizer.
+     *
+     * @param array|int $calendarId [calendarId, instanceId] or calendarId
+     */
+    private function storedBooking($calendarId, Message $message): ?VCalendar
+    {
+        $stmt = $this->pdo->prepare('SELECT calendardata FROM calendarobjects WHERE calendarid = ? AND uid = ?');
+        $stmt->execute([is_array($calendarId) ? $calendarId[0] : $calendarId, $message->uid]);
+        $data = $stmt->fetchColumn();
+        if ($data === false) {
+            return null;
+        }
+        $booking = Reader::read($data);
+        return $this->organizer($booking) === strtolower($message->sender) ? $booking : null;
+    }
+
+    /** The master can be absent or come last, so read all the events. */
+    private function organizer(VCalendar $vcalendar): ?string
+    {
+        foreach ($vcalendar->select('VEVENT') as $vevent) {
+            if (isset($vevent->ORGANIZER)) {
+                return strtolower($vevent->ORGANIZER->getNormalizedValue());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * List the times of an event without the times of its stored booking.
+     *
+     * Two bookings can have the same time. A change that needs no other busy
+     * time must not lose one of them.
+     *
+     * @return list<array{int, int}> start and end timestamps
+     */
+    private function newTimes(VCalendar $vcalendar, ?VCalendar $booking): array
+    {
+        $now = time();
+        $times = $this->busyTimes($vcalendar, $now);
+        if (!$times || !$booking) {
+            return $times;
+        }
+
+        $held = $this->busyTimes($booking, $now, max(array_column($times, 1)));
+        foreach ($held as [$heldStart, $heldEnd]) {
+            // The keys remove the duplicates, which are many when the dates of
+            // a series overlap.
+            $rest = [];
+            foreach ($times as [$start, $end]) {
+                if ($start < $heldStart) {
+                    $until = min($end, $heldStart);
+                    $rest["$start-$until"] = [$start, $until];
+                }
+                if ($end > $heldEnd) {
+                    $from = max($start, $heldEnd);
+                    $rest["$from-$end"] = [$from, $end];
+                }
+            }
+            $times = $rest;
+        }
+        return array_values($times);
     }
 
     /**
