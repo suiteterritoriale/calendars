@@ -87,6 +87,12 @@ import { buildFreeBusyRequestIcs } from "./helpers/freebusy-builder";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * The server expands no rule after the year 9999. A range up to here shows
+ * all the dates of a rule with a COUNT. One day remains for a margin.
+ */
+const LAST_SERVER_DATE = new Date("9999-12-30T00:00:00Z");
+
 /** Give the real instant of a date. The `date` of a form event with a TZID
  * is not one, as it holds the wall-clock time. */
 function instantOf({ type, date, local }: IcsDateObject): number {
@@ -584,9 +590,7 @@ export class CalDavService {
     if (!isStartExcluded) return undefined;
     if (!rule.count) return rule.until?.date;
     if (rule.count > exceptionDates.length + 1) return undefined;
-    const farEnd = new Date(start.date);
-    farEnd.setUTCFullYear(farEnd.getUTCFullYear() + 100);
-    return farEnd;
+    return LAST_SERVER_DATE;
   }
 
   /**

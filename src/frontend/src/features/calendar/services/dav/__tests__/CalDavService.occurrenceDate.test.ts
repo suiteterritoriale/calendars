@@ -295,6 +295,26 @@ describe("CalDavService, last occurrence of a series", () => {
     });
   });
 
+  it("keeps a date that comes a century after the first one", async () => {
+    const rare = seriesIcs(":19661207T090000Z", "FREQ=YEARLY;INTERVAL=60;COUNT=3").replace(
+      "SUMMARY",
+      "EXDATE:19661207T090000Z\r\nEXDATE:19671207T090000Z\r\nSUMMARY",
+    );
+    const dates = ["2026-12-07T09:00:00Z", "2086-12-07T09:00:00Z"].map((d) => new Date(d));
+    stored = rare;
+    const service = new CalDavService();
+    vi.spyOn(service, "fetchOccurrenceDates").mockImplementation(async (_url, _uid, range) => ({
+      success: true,
+      data: dates.filter((d) => d >= range.start && d < range.end),
+    }));
+
+    const result = await service.addExdateToEvent(EVENT_URL, dates[0], "evt");
+
+    expect(result.success).toBe(true);
+    expect(!!result.data?.shouldDeleteEntireEvent).toBe(false);
+    expect(putBody()).toContain("20261207T090000Z");
+  });
+
   it("writes nothing when the server cannot expand the series", async () => {
     stored = twoDays;
     const service = new CalDavService();
