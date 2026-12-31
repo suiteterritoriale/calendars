@@ -542,8 +542,8 @@ function hasConflict(resource, newEvent):
 ```
 
 One busy date refuses the full series. The organizer can cancel this date and
-save the series again. The check ignores the dates in the past. It stops one
-year after the first date that it checks.
+save the series again. The check ignores the dates in the past. It covers one
+year from the first date that needs the room.
 
 ### Edge Cases
 

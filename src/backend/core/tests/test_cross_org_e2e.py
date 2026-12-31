@@ -12,7 +12,7 @@ Requires: CalDAV server running (skipped otherwise).
 import copy
 import re
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
@@ -1624,8 +1624,13 @@ class TestResourceAutoSchedule:
         calendar = CalDAVHTTPClient().get_dav_client(user).principal().calendars()[0]
 
         def book(
-            uid: str, *, days_ahead: int = 2, weekly: bool = False
+            uid: str,
+            *lines: str,
+            days_ahead: int = 2,
+            weekly: bool = False,
+            times: tuple[str, str] | None = None,
         ) -> CalendarObjectResource:
+            """Book the room. ``times`` has the start and the end in Paris."""
             ical = self._make_booking_ical(
                 uid, uid, user.email, resource["email"], days_ahead=days_ahead
             )
@@ -1633,6 +1638,13 @@ class TestResourceAutoSchedule:
                 ical = ical.replace(
                     "END:VEVENT", "RRULE:FREQ=WEEKLY;COUNT=4\r\nEND:VEVENT"
                 )
+            if times:
+                for name, value in zip(("DTSTART", "DTEND"), times, strict=True):
+                    ical = re.sub(
+                        f"{name}[:;].*", f"{name};TZID=Europe/Paris:{value}\r", ical
+                    )
+            for line in lines:
+                ical = ical.replace("END:VEVENT", f"{line}\r\nEND:VEVENT")
             return calendar.save_event(ical)
 
         def read() -> str:
@@ -1792,6 +1804,54 @@ class TestResourceAutoSchedule:
             uid = f"res-some-dates-{days_ahead}"
             book(uid, days_ahead=days_ahead)
             assert (f"UID:{uid}" in read()) != busy, days_ahead
+
+    @pytest.mark.parametrize("month", [3, 10])
+    def test_resource_is_busy_until_the_end_on_a_clock_change(self, month: int) -> None:
+        """The clock change during a meeting does not move its end."""
+        book, read = self._room("res-clock")
+        last = date(date.today().year + 1, month, 31)
+        day = f"{last - timedelta(days=last.isoweekday() % 7):%Y%m%d}"
+        book("res-clock-first", times=(f"{day}T013000", f"{day}T043000"))
+
+        book("res-clock-during", times=(f"{day}T040000", f"{day}T043000"))
+        assert "UID:res-clock-during" not in read()
+
+        book("res-clock-after", times=(f"{day}T043000", f"{day}T050000"))
+        assert "UID:res-clock-after" in read()
+
+    def test_resource_checks_one_year_after_the_first_active_date(self) -> None:
+        """A deleted first date does not count for the limit of one year."""
+        book, read = self._room("res-year")
+        year = date.today().year + 1
+        first = (f"{year}0501T100000", f"{year}0501T110000")
+        book(
+            "res-year-other", times=(f"{year + 1}0501T100000", f"{year + 1}0501T110000")
+        )
+
+        book(
+            "res-year-series",
+            "RRULE:FREQ=YEARLY;COUNT=2",
+            f"EXDATE;TZID=Europe/Paris:{first[0]}",
+            times=first,
+        )
+        assert "UID:res-year-series" not in read()
+
+    @pytest.mark.parametrize("weekly", [False, True])
+    def test_resource_is_busy_on_an_extra_date(self, weekly: bool) -> None:
+        """An RDATE blocks the room, and does not free the dates of the rule."""
+        book, read = self._room("res-extra")
+        year = date.today().year + 1
+        book(
+            "res-extra-first",
+            f"RDATE;TZID=Europe/Paris:{year}0615T100000",
+            weekly=weekly,
+            times=(f"{year}0501T100000", f"{year}0501T110000"),
+        )
+
+        for day, busy in (("0501", True), ("0508", weekly), ("0615", True)):
+            uid = f"res-extra-{day}"
+            book(uid, times=(f"{year}{day}T100000", f"{year}{day}T110000"))
+            assert (f"UID:{uid}" in read()) != busy, day
 
     def test_cross_org_user_cannot_read_resource_calendar(self):
         """Granting same-org users read access to a resource calendar

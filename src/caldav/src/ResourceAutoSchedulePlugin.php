@@ -334,8 +334,8 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
      * Check if the resource is busy on a date of the incoming event.
      *
      * One busy date is a conflict for the full series. The check starts now,
-     * and stops one year after the first date to check. When it fails, the
-     * resource counts as busy.
+     * and covers one year from the first date that needs the resource. When it
+     * fails, the resource counts as busy.
      *
      * @param array $principal
      * @param Message $message
@@ -353,13 +353,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
         }
 
         try {
-            $now = time();
-            $starts = array_map(
-                fn ($vevent) => $vevent->DTSTART->getDateTime()->getTimestamp(),
-                $message->message->select('VEVENT')
-            );
-            $until = strtotime('+1 year', max($now, min($starts)));
-            $times = $this->busyTimes($message->message, $now, $until);
+            $times = $this->busyTimes($message->message, time());
 
             return $times && $this->isBusyAt($calendarId, $times, $message->uid);
         } catch (\Exception $e) {
@@ -372,11 +366,12 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
      * List the times when an event needs the resource, between two timestamps.
      *
      * Each date of a series is one entry. Cancelled and transparent dates do
-     * not need the resource.
+     * not need the resource. The default end is one year after the first time
+     * that the method finds.
      *
      * @return list<array{int, int}> start and end timestamps
      */
-    private function busyTimes(VCalendar $vcalendar, int $from, int $until): array
+    private function busyTimes(VCalendar $vcalendar, int $from, ?int $until = null): array
     {
         $vevents = $vcalendar->select('VEVENT');
         $overridden = [];
@@ -392,28 +387,71 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 continue;
             }
             $isOverride = isset($vevent->{'RECURRENCE-ID'});
-            if ($isOverride) {
-                // EventIterator skips the date of a RECURRENCE-ID.
-                $vevent = clone $vevent;
-                $vevent->remove('RECURRENCE-ID');
-            }
-            try {
-                $dates = new EventIterator($vevent);
-            } catch (NoInstancesException) {
-                continue;
-            }
-            for (; $dates->valid(); $dates->next()) {
-                $start = $dates->getDtStart()->getTimestamp();
-                if ($start >= $until) {
-                    break;
-                }
-                $end = $dates->getDtEnd()->getTimestamp();
-                if ($end > $from && ($isOverride || !isset($overridden[$start]))) {
-                    $times[] = [$start, $end];
+            $duration = $this->duration($vevent);
+            foreach ($this->iterators($vevent) as $dates) {
+                for (; $dates->valid(); $dates->next()) {
+                    $start = $dates->getDtStart()->getTimestamp();
+                    if ($until !== null && $start >= $until) {
+                        break;
+                    }
+                    $end = $start + $duration;
+                    if ($end > $from && ($isOverride || !isset($overridden[$start]))) {
+                        $times[] = [$start, $end];
+                        $until ??= strtotime('+1 year', max($start, $from));
+                    }
                 }
             }
         }
         return $times;
+    }
+
+    /**
+     * Return the iterators that together give all the dates of an event.
+     *
+     * EventIterator skips the date of a RECURRENCE-ID, and ignores the RRULE of
+     * an event with an RDATE.
+     *
+     * @return list<EventIterator>
+     */
+    private function iterators(VEvent $vevent): array
+    {
+        $vevent = clone $vevent;
+        $vevent->remove('RECURRENCE-ID');
+        $vevents = [$vevent];
+        if (isset($vevent->RRULE, $vevent->RDATE)) {
+            $rule = clone $vevent;
+            $rule->remove('RDATE');
+            $vevents[] = $rule;
+        }
+
+        $iterators = [];
+        foreach ($vevents as $source) {
+            try {
+                $iterators[] = new EventIterator($source);
+            } catch (NoInstancesException) {
+                // All the dates are deleted.
+            }
+        }
+        return $iterators;
+    }
+
+    /**
+     * Return the duration of an event in seconds.
+     *
+     * EventIterator::getDtEnd() is wrong when the clock changes during the
+     * event.
+     */
+    private function duration(VEvent $vevent): int
+    {
+        $start = $vevent->DTSTART->getDateTime();
+        if (isset($vevent->DTEND)) {
+            $end = $vevent->DTEND->getDateTime();
+        } elseif (isset($vevent->DURATION)) {
+            $end = $start->add($vevent->DURATION->getDateInterval());
+        } else {
+            return $vevent->DTSTART->hasTime() ? 0 : 86400;
+        }
+        return $end->getTimestamp() - $start->getTimestamp();
     }
 
     /**
@@ -443,13 +481,17 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
         $starts = array_column($times, 0);
         $ends = array_column($times, 1);
 
+        $from = min($starts);
+        $until = max($ends);
+
         // SabreDAV stores the range from the first to the last date of an
-        // event. This range can miss a moved date, and the dates of a file
-        // without a master.
+        // event. This range can miss a moved date, an RDATE, and the dates of a
+        // file without a master.
         $stmt = $this->pdo->prepare(
             'SELECT calendardata FROM calendarobjects'
             . ' WHERE calendarid = ? AND uid IS DISTINCT FROM ?'
-            . " AND (position('RECURRENCE-ID'::bytea IN calendardata) > 0 OR EXISTS ("
+            . " AND (position('RECURRENCE-ID'::bytea IN calendardata) > 0"
+            . " OR position('RDATE'::bytea IN calendardata) > 0 OR EXISTS ("
             . '   SELECT 1 FROM unnest(CAST(? AS bigint[]), CAST(? AS bigint[])) AS busy(starts, ends)'
             . '   WHERE firstoccurence < busy.ends AND lastoccurence > busy.starts))'
         );
@@ -466,7 +508,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 if (!isset($vcalendar->VEVENT)) {
                     return true;
                 }
-                foreach ($this->busyTimes($vcalendar, min($starts), max($ends)) as [$start, $end]) {
+                foreach ($this->busyTimes($vcalendar, $from, $until) as [$start, $end]) {
                     foreach ($times as [$newStart, $newEnd]) {
                         if ($start < $newEnd && $end > $newStart) {
                             return true;
