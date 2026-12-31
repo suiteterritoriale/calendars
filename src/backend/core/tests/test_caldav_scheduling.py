@@ -14,16 +14,35 @@ from datetime import timezone as dt_tz
 
 from django.conf import settings
 
+import icalendar
 import pytest
 from rest_framework.test import APIClient as DRFClient
 
 from caldav.lib.error import NotFoundError
 from core import factories
 from core.entitlements.factory import get_entitlements_backend
+from core.models import User
 from core.services.caldav_service import CalDAVHTTPClient, CalendarService
 from core.tests import one_date_cases
 
 logger = logging.getLogger(__name__)
+
+
+def _vevent(organizer: User, start: datetime, guests: list[str], *lines: str) -> str:
+    """Return an event of one hour, with external guests."""
+    return "\r\n".join(
+        [
+            "BEGIN:VEVENT",
+            "UID:guest-dates",
+            "DTSTAMP:20260101T000000Z",
+            f"DTSTART:{start:%Y%m%dT%H%M%SZ}",
+            "DURATION:PT1H",
+            f"ORGANIZER:mailto:{organizer.email}",
+            *(f"ATTENDEE:mailto:{guest}@external.test" for guest in guests),
+            *lines,
+            "END:VEVENT\r\n",
+        ]
+    )
 
 
 class CallbackHandler(http.server.BaseHTTPRequestHandler):
@@ -721,31 +740,22 @@ END:VCALENDAR"""
             )
             assert response.status_code in (201, 204)
 
-        def event(start: datetime, guests: list[str], *lines: str) -> str:
-            return "\r\n".join(
-                [
-                    "BEGIN:VEVENT",
-                    "UID:one-cancelled",
-                    "DTSTAMP:20260101T000000Z",
-                    f"DTSTART:{start:%Y%m%dT%H%M%SZ}",
-                    "DURATION:PT1H",
-                    "SUMMARY:Weekly",
-                    f"ORGANIZER:mailto:{organizer.email}",
-                    *(f"ATTENDEE:mailto:{guest}@external.test" for guest in guests),
-                    *lines,
-                    "END:VEVENT\r\n",
-                ]
-            )
-
         def series(master: str, override: str) -> str:
             second = start + timedelta(weeks=1)
             events = [
-                event(
-                    start, ["series"], "RRULE:FREQ=WEEKLY;COUNT=4", f"STATUS:{master}"
+                _vevent(
+                    organizer,
+                    start,
+                    ["series"],
+                    "SUMMARY:Weekly",
+                    "RRULE:FREQ=WEEKLY;COUNT=4",
+                    f"STATUS:{master}",
                 ),
-                event(
+                _vevent(
+                    organizer,
                     second,
                     ["series", "once"],
+                    "SUMMARY:Weekly",
                     f"RECURRENCE-ID:{second:%Y%m%dT%H%M%SZ}",
                     f"STATUS:{override}",
                 ),
@@ -776,6 +786,104 @@ END:VCALENDAR"""
             ("mailto:once@external.test", "CANCEL"),
             ("mailto:series@external.test", series_method),
         ]
+
+    @pytest.mark.parametrize(
+        ("change", "series_methods"),
+        [("cancel", ["REQUEST"]), ("remove", []), ("delete", ["CANCEL"])],
+    )
+    def test_scheduling_callback_cancels_the_dates_of_a_guest(  # pylint: disable=too-many-locals
+        self, change: str, series_methods: list[str]
+    ) -> None:
+        """Each cancellation has the date of the guest and a higher SEQUENCE.
+        No guest receives the title of an event that they are not invited to.
+        """
+        organizer = factories.UserFactory(email="cancel-dates@example.com")
+        path = CalendarService().create_calendar(organizer, name="Test")
+        start = datetime.now(dt_tz.utc).replace(microsecond=0) + timedelta(days=2)
+        occurrences = [
+            (start + timedelta(weeks=1), 8),
+            (start + timedelta(weeks=2), 15),
+        ]
+
+        def request(method: str, ics: str = "") -> None:
+            response = CalDAVHTTPClient().request(
+                method,
+                organizer,
+                f"{path}cancel-dates.ics",
+                data=ics.encode() or None,
+                content_type="text/calendar" if ics else None,
+            )
+            assert response.status_code in (201, 204)
+
+        def series(guests: list[str], *lines: str) -> str:
+            # An override comes first, to catch a cancellation that shows its
+            # title to a guest of only the master.
+            return (
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n"
+                + "".join(
+                    _vevent(
+                        organizer,
+                        date,
+                        guests,
+                        f"SUMMARY:Workshop {date:%d}",
+                        f"RECURRENCE-ID:{date:%Y%m%dT%H%M%SZ}",
+                        f"SEQUENCE:{sequence}",
+                        *lines,
+                    )
+                    for date, sequence in occurrences
+                )
+                + _vevent(
+                    organizer,
+                    start,
+                    ["series"],
+                    "SUMMARY:Weekly",
+                    "RRULE:FREQ=WEEKLY;COUNT=4",
+                    "SEQUENCE:1",
+                )
+                + "END:VCALENDAR\r\n"
+            )
+
+        request("PUT", series(["dates"]))
+
+        server, _, callback_data = create_test_server()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            if change == "cancel":
+                request("PUT", series(["dates"], "STATUS:CANCELLED"))
+            elif change == "remove":
+                request("PUT", series([]))
+            else:
+                request("DELETE")
+            _wait_for_callbacks(callback_data, expected_count=2 + len(series_methods))
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        def received(guest: str) -> list[tuple[str, str]]:
+            return [
+                (r["headers"]["X-LS-Method"], r["body"])
+                for r in callback_data["requests"]
+                if r["headers"]["X-LS-Recipient"] == f"mailto:{guest}@external.test"
+            ]
+
+        messages = received("dates")
+        assert [method for method, _ in messages] == ["CANCEL", "CANCEL"]
+        for (date, sequence), (_, body) in zip(occurrences, messages, strict=True):
+            [cancelled] = icalendar.Calendar.from_ical(body).walk("VEVENT")
+            assert cancelled["SUMMARY"] == f"Workshop {date:%d}"
+            assert cancelled["DTSTART"].dt == date
+            assert cancelled["RECURRENCE-ID"].dt == date
+            assert cancelled["SEQUENCE"] == sequence + 1
+            assert "Weekly" not in body
+
+        messages = received("series")
+        assert [method for method, _ in messages] == series_methods
+        for method, body in messages:
+            [master] = icalendar.Calendar.from_ical(body).walk("VEVENT")
+            assert master["SUMMARY"] == "Weekly"
+            assert "RECURRENCE-ID" not in master
+            assert master["SEQUENCE"] == (2 if method == "CANCEL" else 1)
+            assert "Workshop" not in body
 
     def test_scheduling_callback_fires_cancel_when_deleting_event_with_attendee(  # pylint: disable=too-many-locals,too-many-statements
         self,

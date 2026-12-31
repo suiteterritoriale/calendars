@@ -173,6 +173,11 @@ reply. An attendee of only that date receives a cancellation. When the main
 event of the series has `STATUS:CANCELLED`, the full series is cancelled (see
 `ITipBroker`).
 
+An attendee can be invited to only some dates of a series. When this attendee
+loses the last active date, they receive one cancellation for each date that was
+active. It has the `RECURRENCE-ID`, the title and the time of their previous
+invitation. If one date stays active, they receive an update instead.
+
 ## Hidden guest list
 
 The organizer can hide the guest list from the guests. The event then
