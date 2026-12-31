@@ -22,9 +22,9 @@
  * A guest of only cancelled occurrences gets a cancellation. The other guests
  * get an update, and can reply.
  *
- * SabreDAV writes a cancellation from the first event of the file, which can be
- * unknown to the guest. This broker writes it from the events that the guest
- * knows: the master, or each active occurrence of a guest without the master.
+ * SabreDAV writes a cancellation from the first event of the file. This can
+ * show the title of an event that the guest was never invited to. This broker
+ * uses the previous invitation of the guest instead.
  *
  * When the meeting hides its guest list, each message to a guest lists
  * only this guest among the people (see HiddenGuestList). A change of this
@@ -58,7 +58,7 @@ class ITipBroker extends Broker
                 $messages[] = $message;
                 continue;
             }
-            // The guest knows the events of the old version.
+            // A guest added to a cancelled meeting is only in the new version.
             $known = isset($oldEventInfo['attendees'][$message->recipient]) ? $oldEventInfo : $eventInfo;
             array_push($messages, ...$this->cancellations($message, $known, $eventInfo['instances']));
         }
@@ -110,28 +110,31 @@ class ITipBroker extends Broker
     }
 
     /**
-     * Make one cancellation from the master, or one for each active occurrence
-     * when the guest is not invited to the master.
+     * Make one cancellation for a guest of the series, or one for each active
+     * occurrence for a guest of only some dates. The email shows only the first
+     * event of a message.
      *
-     * The SEQUENCE is higher than the one that the guest has. If not, a client
-     * can ignore the cancellation.
+     * The SEQUENCE is higher than the one of the same event in the invitation.
+     * With the higher SEQUENCE of another event, a client could ignore a later
+     * invitation.
      *
-     * @param array $known   event info of the version that the guest knows
-     * @param array $current events of the new version, by occurrence
+     * @param array $known   event info that has the invitation of the guest
+     * @param array $current current events, by RECURRENCE-ID or 'master'
      * @return list<Message>
      */
     private function cancellations(Message $message, array $known, array $current): array
     {
         $invited = $known['attendees'][$message->recipient]['instances'];
+        $instances = $known['instances'];
         $sources = isset($invited['master'])
-            ? ['master' => $known['instances']['master']]
-            : array_filter(
-                array_intersect_key($known['instances'], $invited),
-                fn ($vevent) => !$this->isCancelled($vevent)
-            );
+            ? ['master' => $instances['master']]
+            : array_intersect_key($instances, $invited);
 
         $messages = [];
         foreach ($sources as $id => $source) {
+            if ('master' !== $id && $this->isCancelled($source)) {
+                continue;
+            }
             $cancellation = clone $message;
             $cancellation->message = clone $message->message;
             $cancellation->sequence = max(
