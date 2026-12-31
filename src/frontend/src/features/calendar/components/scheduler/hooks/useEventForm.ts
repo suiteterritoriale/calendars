@@ -10,6 +10,7 @@ import {
 } from "../utils/dateFormatters";
 
 import type {
+  IcsDateObject,
   IcsEvent,
   IcsAttendee,
   IcsAlarm,
@@ -21,10 +22,39 @@ import type {
 } from "ts-ics";
 import type { EventCalendarAdapter } from "../../../services/dav/EventCalendarAdapter";
 import { hidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
+import { toOccurrenceInstant, toWallClock } from "../../../services/dav/helpers/timezone";
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
 import type { AttachmentMeta, EventFormSectionId } from "../types";
 
 const BROWSER_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+type LocalTime = NonNullable<IcsDateObject["local"]>;
+
+const instantOf = (local: LocalTime): Date =>
+  toOccurrenceInstant({ type: "DATE-TIME", date: local.date, local });
+
+/**
+ * Give a wall-clock time in the browser timezone the UTC offset of the
+ * first reference that is correct for it. The form shows no offset, so in
+ * the hour that occurs twice at the end of daylight saving time, a
+ * reference tells which of the two instants to keep.
+ */
+const withOffsetOf = (
+  wall: Date,
+  references: (LocalTime | undefined)[],
+  defaultOffset: string,
+): LocalTime => {
+  const reference = references.find((local) => {
+    if (local?.timezone !== BROWSER_TIMEZONE) return false;
+    const instant = instantOf({ ...local, date: wall });
+    return toWallClock(instant, BROWSER_TIMEZONE).getTime() === wall.getTime();
+  });
+  return {
+    date: wall,
+    timezone: BROWSER_TIMEZONE,
+    tzoffset: reference?.tzoffset ?? defaultOffset,
+  };
+};
 
 interface UseEventFormParams {
   event: Partial<IcsEvent> | null;
@@ -399,6 +429,22 @@ export const useEventForm = ({
         endDate.getSeconds(),
       ),
     );
+    const startLocal = withOffsetOf(
+      fakeUtcStart,
+      [event?.start?.local],
+      adapter.getTimezoneOffset(startDate, BROWSER_TIMEZONE),
+    );
+    // When only one of the two times changes, the end keeps its UTC offset.
+    // This offset must be correct for the new end, and the end must come after
+    // the start. If not, the end uses the offset of the start.
+    const originalEnd = event?.end?.local;
+    const isSameStart = event?.start?.local?.date.getTime() === fakeUtcStart.getTime();
+    const isSameEnd = originalEnd?.date.getTime() === fakeUtcEnd.getTime();
+    const endWith = (references: (LocalTime | undefined)[]): LocalTime =>
+      withOffsetOf(fakeUtcEnd, references, adapter.getTimezoneOffset(endDate, BROWSER_TIMEZONE));
+    const keptEnd = endWith([originalEnd, startLocal]);
+    const isAfterStart = instantOf(keptEnd) > instantOf(startLocal);
+    const endLocal = (isSameStart || isSameEnd) && isAfterStart ? keptEnd : endWith([startLocal]);
 
     return withHiddenAttendees(
       {
@@ -411,20 +457,12 @@ export const useEventForm = ({
         start: {
           date: fakeUtcStart,
           type: "DATE-TIME",
-          local: {
-            date: fakeUtcStart,
-            timezone: BROWSER_TIMEZONE,
-            tzoffset: adapter.getTimezoneOffset(startDate, BROWSER_TIMEZONE),
-          },
+          local: startLocal,
         },
         end: {
           date: fakeUtcEnd,
           type: "DATE-TIME",
-          local: {
-            date: fakeUtcEnd,
-            timezone: BROWSER_TIMEZONE,
-            tzoffset: adapter.getTimezoneOffset(endDate, BROWSER_TIMEZONE),
-          },
+          local: endLocal,
         },
         organizer,
         attendees: allAttendees.length > 0 ? allAttendees : undefined,

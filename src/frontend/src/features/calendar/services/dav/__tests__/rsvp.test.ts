@@ -1,9 +1,4 @@
-import {
-  buildOccurrenceReply,
-  findRsvpBlocker,
-  resolveRsvpEvent,
-  toSeriesWallClock,
-} from "../helpers/rsvp";
+import { buildOccurrenceReply, findRsvpBlocker, resolveRsvpEvent } from "../helpers/rsvp";
 
 import type { IcsAttendeePartStatusType, IcsEvent } from "ts-ics";
 
@@ -166,24 +161,5 @@ describe("buildOccurrenceReply", () => {
 
   it("returns undefined when the server has no VEVENT for the UID", () => {
     expect(replyTo([], SECOND, "ACCEPTED")).toBeUndefined();
-  });
-});
-
-describe("toSeriesWallClock", () => {
-  it("gives the wall-clock time in the series timezone", () => {
-    // A Paris series at 09:00. A UTC browser gives the instant 08:00Z.
-    const paris = master({
-      start: {
-        date: new Date("2026-11-02T08:00:00Z"),
-        type: "DATE-TIME",
-        local: { date: START, timezone: "Europe/Paris", tzoffset: "+0100" },
-      },
-    });
-
-    expect(toSeriesWallClock(paris, new Date("2026-11-03T08:00:00Z"))).toEqual(SECOND);
-  });
-
-  it("keeps the instant for a series without timezone", () => {
-    expect(toSeriesWallClock(master(), SECOND)).toEqual(SECOND);
   });
 });

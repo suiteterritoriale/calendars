@@ -49,18 +49,6 @@ export const resolveRsvpEvent = (
   return { instances, master, override };
 };
 
-/**
- * Give the occurrence date as the wall-clock time in the timezone of the
- * series ("fake UTC"). `createOverrideInstance` expects this format. An
- * all-day date, or a series without timezone, keeps the instant.
- */
-export const toSeriesWallClock = (master: IcsEvent | undefined, instant: Date): Date => {
-  const start = master?.start;
-  return start?.type === "DATE" || !start?.local
-    ? instant
-    : toWallClock(instant, start.local.timezone);
-};
-
 /** Copy the event with a new PARTSTAT for the attendee. */
 export const withPartstat = (
   event: IcsEvent,

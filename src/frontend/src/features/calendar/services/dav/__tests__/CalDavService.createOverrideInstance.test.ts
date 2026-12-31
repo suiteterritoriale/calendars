@@ -66,7 +66,7 @@ describe("CalDavService.createOverrideInstance", () => {
     const result = await new CalDavService().createOverrideInstance(
       EVENT_URL,
       reply,
-      new Date(Date.UTC(2026, 10, 3, 9, 0, 0)),
+      new Date(Date.UTC(2026, 10, 3, 8, 0, 0)),
       "etag-1",
     );
 
@@ -92,7 +92,7 @@ describe("CalDavService.createOverrideInstance", () => {
     const result = await new CalDavService().createOverrideInstance(
       EVENT_URL,
       master,
-      new Date(Date.UTC(2026, 10, 3, 9, 0, 0)),
+      new Date(Date.UTC(2026, 10, 3, 8, 0, 0)),
     );
 
     expect(result.success).toBe(true);
@@ -109,7 +109,7 @@ describe("CalDavService.createOverrideInstance", () => {
     const result = await new CalDavService().createOverrideInstance(
       EVENT_URL,
       master,
-      new Date(Date.UTC(2026, 10, 10, 9, 0, 0)),
+      new Date(Date.UTC(2026, 10, 10, 8, 0, 0)),
     );
 
     expect(result.success).toBe(true);
@@ -132,7 +132,7 @@ describe("CalDavService.createOverrideInstance", () => {
     const result = await new CalDavService().createOverrideInstance(
       EVENT_URL,
       override,
-      new Date(Date.UTC(2026, 10, 3, 9, 0, 0)),
+      new Date(Date.UTC(2026, 10, 3, 8, 0, 0)),
     );
 
     expect(result.success).toBe(true);

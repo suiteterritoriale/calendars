@@ -4,6 +4,7 @@
  */
 import { CalDavService } from "../CalDavService";
 import { EventCalendarAdapter } from "../EventCalendarAdapter";
+import type { IcsEvent } from "ts-ics";
 import { parseIcs } from "../helpers/ics";
 
 const calendarUrl = "http://srv/cal/A/";
@@ -31,7 +32,7 @@ const fileOf = (...events: string[][]) =>
   ].join("\r\n");
 
 /** Save the occurrence `selected`, as the grid gives it, over `file`. */
-const save = async (file: string, selected: string[]) => {
+const save = async (file: string, selected: string[], change: Partial<IcsEvent> = {}) => {
   const writes: string[] = [];
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     if (init.method === "PUT") writes.push(String(init.body));
@@ -52,7 +53,8 @@ const save = async (file: string, selected: string[]) => {
     event: {
       ...adapter.toIcsEvent(shown, { defaultTimezone: "Europe/Paris" }),
       summary: "Changed",
-    },
+      ...change,
+    } as IcsEvent,
   });
   return { result, writes };
 };
@@ -82,5 +84,23 @@ describe("CalDavService.updateEvent for one occurrence of an invitation", () => 
     const { result, writes } = await save(file, second);
     expect(result.success).toBe(false);
     expect(writes).toHaveLength(0);
+  });
+
+  it.each([
+    ["first", "+0200", "20261025T003000Z", "20261025T004500Z"],
+    ["second", "+0100", "20261025T013000Z", "20261025T014500Z"],
+  ])("moves one to the %s repeated hour", async (_name, tzoffset, start, end) => {
+    const at = (wall: string) => {
+      const date = new Date(wall);
+      return { type: "DATE-TIME", date, local: { date, timezone: "Europe/Paris", tzoffset } };
+    };
+    const { writes } = await save(fileOf(first, later), later, {
+      start: at("2026-10-25T02:30:00Z"),
+      end: at("2026-10-25T02:45:00Z"),
+    } as Partial<IcsEvent>);
+    const moved = writes[0].split("BEGIN:VEVENT").find((e) => e.includes("SUMMARY:Changed"));
+    expect(moved).toMatch(/^RECURRENCE-ID.*:20261207T080000Z\r$/m);
+    expect(moved).toMatch(new RegExp(`^DTSTART.*:${start}\\r$`, "m"));
+    expect(moved).toMatch(new RegExp(`^DTEND.*:${end}\\r$`, "m"));
   });
 });

@@ -130,6 +130,41 @@ describe("CalDavService.updateEvent — PARTSTAT reset on reschedule", () => {
     expect(body.match(/PARTSTAT=ACCEPTED/g)).toHaveLength(2);
   });
 
+  it.each([
+    ["UTC", undefined, "UTC"],
+    ["Etc/UTC", "Etc/UTC", "UTC"],
+    ["Europe/Kiev", "Europe/Kiev", "Europe/Kyiv"],
+  ])("preserves all responses on a title edit of a series in %s", async (_, before, after) => {
+    const recurrenceRule = { frequency: "WEEKLY" } as IcsEvent["recurrenceRule"];
+    const inZone = (d: IcsEvent["start"], timezone: string) => ({
+      ...d,
+      local: { date: d.date, timezone, tzoffset: "+0000" },
+    });
+    const event = makeEvent({ recurrenceRule });
+    const old = before
+      ? ({
+          ...event,
+          start: inZone(event.start, before),
+          end: inZone(event.end!, before),
+        } as IcsEvent)
+      : event;
+    const svc = new CalDavService();
+    seed(svc, old);
+
+    const result = await svc.updateEvent({
+      eventUrl: EVENT_URL,
+      event: {
+        ...old,
+        summary: "New",
+        start: inZone(old.start, after),
+        end: inZone(old.end!, after),
+      } as IcsEvent,
+    });
+
+    expect(result.success).toBe(true);
+    expect(putBody(fetchMock).match(/PARTSTAT=ACCEPTED/g)).toHaveLength(2);
+  });
+
   it("treats an RRULE change as a reschedule", async () => {
     const svc = new CalDavService();
     seed(svc, makeEvent({ recurrenceRule: { frequency: "DAILY", interval: 1 } }));

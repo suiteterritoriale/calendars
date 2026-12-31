@@ -1,5 +1,7 @@
 import type { IcsDateObject } from "ts-ics";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /** The date and time of an instant in an IANA timezone. */
 export type DateComponents = {
   year: number;
@@ -113,6 +115,12 @@ export const isKnownTimezone = (timezone: string): boolean => {
   }
 };
 
+/** Give one ID for all the names of a timezone. An unknown name does not change. */
+export const canonicalTimezone = (timezone: string): string =>
+  isKnownTimezone(timezone)
+    ? new Intl.DateTimeFormat("en-US", { timeZone: timezone }).resolvedOptions().timeZone
+    : timezone;
+
 /**
  * Give the wall-clock time of `date` in `timezone`. The result stores
  * that time in UTC fields ("fake UTC"), so 10:00 in Paris becomes 10:00Z.
@@ -166,4 +174,22 @@ const offsetMs = (tzoffset: string): number => {
 export const toOccurrenceInstant = (value: IcsDateObject): Date => {
   if (value.type === "DATE" || !value.local) return new Date(value.date);
   return new Date(new Date(value.local.date).getTime() - offsetMs(value.local.tzoffset));
+};
+
+/**
+ * Tell if the wall-clock time of `value` occurs twice in its timezone, as
+ * in the hour that repeats when daylight saving time ends. A TZID date
+ * cannot tell which of the two instants it is.
+ */
+export const isRepeatedTime = (value: IcsDateObject): boolean => {
+  if (value.type === "DATE" || !value.local) return false;
+  const { timezone } = value.local;
+  const wall = new Date(value.local.date).getTime();
+  const instant = toOccurrenceInstant(value).getTime();
+  // The offsets before and after a DST change give the two instants.
+  return [-DAY_MS, DAY_MS].some((delta) => {
+    const near = instant + delta;
+    const other = wall - (toWallClock(new Date(near), timezone).getTime() - near);
+    return other !== instant && toWallClock(new Date(other), timezone).getTime() === wall;
+  });
 };
