@@ -15,6 +15,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
+from zoneinfo import ZoneInfo
 
 import icalendar
 import pytest
@@ -1966,6 +1967,24 @@ class TestResourceAutoSchedule:
         event["DTEND"].dt += timedelta(minutes=minutes)
         self._put(meeting, calendar)
         assert "SUMMARY:New title" in read()
+        assert "STATUS:CANCELLED" not in read()
+
+    def test_resource_keeps_a_current_booking_that_gets_an_earlier_start(self) -> None:
+        """The time that is added is in the past, so another meeting at that
+        time is not a conflict.
+        """
+        book, read = self._room("res-current")
+        now = datetime.now(ZoneInfo("Europe/Paris"))
+        early, start, end = (
+            f"{now + timedelta(minutes=minutes):%Y%m%dT%H%M%S}"
+            for minutes in (-60, -30, 60)
+        )
+        book("res-current-before", times=(early, start))
+        book("res-current-meeting", times=(start, end))
+        assert "UID:res-current-before" in read()
+
+        book("res-current-meeting", times=(early, end))
+        assert read().count(f"DTSTART;TZID=Europe/Paris:{early}") == 2
         assert "STATUS:CANCELLED" not in read()
 
     @pytest.mark.parametrize("same_org", [False, True])

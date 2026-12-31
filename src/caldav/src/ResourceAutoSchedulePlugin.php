@@ -403,7 +403,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
      * List the times of an event without the times of its stored booking.
      *
      * Two bookings can have the same time. A change that needs no other busy
-     * time must not lose one of them.
+     * time must not lose one of them. Time in the past is not a new time.
      *
      * @return list<array{int, int}> start and end timestamps
      */
@@ -421,7 +421,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
             // a series overlap.
             $rest = [];
             foreach ($times as [$start, $end]) {
-                if ($start < $heldStart) {
+                if (max($start, $now) < $heldStart) {
                     $until = min($end, $heldStart);
                     $rest["$start-$until"] = [$start, $until];
                 }
