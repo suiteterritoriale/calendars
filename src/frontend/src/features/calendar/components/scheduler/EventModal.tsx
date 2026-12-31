@@ -260,8 +260,9 @@ export const EventModal = ({
   const toSavedEvent = (option?: RecurringEditOption): IcsEvent => {
     const formEvent = form.toIcsEvent();
     if (!organizer) return formEvent;
-    // A "future" edit does not move the meeting. It makes a new series in
-    // the selected calendar.
+    // A "future" edit usually makes a new series in the selected calendar.
+    // If it changes all the series, the save moves the meeting instead, and
+    // adds the previous organizer as an attendee.
     if (option === "future" && changesOrganizer) {
       return organizeNewSeries(formEvent, organizer, event?.organizer);
     }

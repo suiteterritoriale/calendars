@@ -4,6 +4,7 @@
  * deleted meeting would come back.
  */
 import { act } from "react";
+import type { IcsEvent } from "ts-ics";
 
 import { CalDavService } from "../../../../services/dav/CalDavService";
 import { EventCalendarAdapter } from "../../../../services/dav/EventCalendarAdapter";
@@ -52,7 +53,7 @@ const open = (
   ics: string,
   opened: string,
   dates: string[],
-  { update = 204, target = CAL } = {},
+  { update = 204, target = CAL, changes = {} as Pick<IcsEvent, "organizer" | "attendees"> } = {},
 ) => {
   const requests: string[] = [];
   const bodies: string[] = [];
@@ -112,7 +113,12 @@ const open = (
     delete: () => run(() => hook.current.handleModalDelete(event, CAL, "future")),
     edit: () =>
       run(() =>
-        hook.current.handleModalSave({ ...event, summary: "New" }, target, "future", event),
+        hook.current.handleModalSave(
+          { ...event, summary: "New", ...changes },
+          target,
+          "future",
+          event,
+        ),
       ),
     drag: async () => {
       const later = (value: Date | string) => new Date(new Date(value).getTime() + 3_600_000);
@@ -208,6 +214,28 @@ describe("useSchedulerHandlers, this and future with no earlier occurrence", () 
 
     expect(requests).toEqual(['MOVE old "v1"', 'PUT moved "v1"']);
     expect(bodies[0]).toContain("UID:evt");
+  });
+
+  it.each([
+    ["keeps", "in a move of all the series", WEDNESDAY, [WEDNESDAY], ["guest@x.fr", "me@x.fr"]],
+    ["removes", "in a new series", NEXT_MONDAY, [WEDNESDAY, NEXT_MONDAY], ["guest@x.fr"]],
+  ])("%s the previous organizer %s", async (_, _case, opened, dates, expected) => {
+    const meeting = series(MONDAY).replace(
+      "SUMMARY",
+      "ORGANIZER:mailto:me@x.fr\r\nATTENDEE:mailto:guest@x.fr\r\nSUMMARY",
+    );
+    // The form removes the previous organizer from the attendees.
+    const changes = {
+      organizer: { email: "team@x.fr" },
+      attendees: [{ email: "guest@x.fr" }],
+    };
+    const { actions, bodies } = open(meeting, opened, dates, { target: OTHER_CAL, changes });
+
+    await actions.edit();
+
+    const [master] = parseIcs(bodies.at(-1)!).events!;
+    expect(master.organizer?.email).toBe("team@x.fr");
+    expect(master.attendees?.map((a) => a.email)).toEqual(expected);
   });
 
   it.each([

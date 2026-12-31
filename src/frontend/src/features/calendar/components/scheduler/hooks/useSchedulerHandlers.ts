@@ -23,6 +23,7 @@ import {
 } from "../../../services/dav/helpers/ics";
 import { toLocalISOString } from "../../../services/dav/helpers/grid-dates";
 import { toOccurrenceInstant, toWallClock } from "../../../services/dav/helpers/timezone";
+import { changeOrganizer } from "../utils/organizer";
 import { RSVP_BLOCKER_MESSAGE_KEYS } from "../utils/rsvp";
 import { getDavErrorMessageKey } from "../utils/errors";
 
@@ -190,13 +191,17 @@ async function replaceFutureOccurrences(
   );
   if (!truncated.success) return { step: "truncate series", response: truncated };
   const replacesAll = !!truncated.data?.shouldDeleteEntireEvent;
+  // A move keeps the previous organizer as an attendee. A new series does not.
+  const previous = sourceEvent.attendees?.length ? sourceEvent.organizer : undefined;
+  const changed =
+    replacesAll && event.organizer ? changeOrganizer(event, event.organizer, previous) : event;
 
   const newSeries = splitSeries(
     source.data.events ?? [],
     sourceEvent,
     withHiddenAttendees(
       {
-        ...event,
+        ...changed,
         uid: replacesAll ? sourceEvent.uid : crypto.randomUUID(),
         recurrenceId: undefined,
         recurrenceRule: sourceEvent.recurrenceRule,
