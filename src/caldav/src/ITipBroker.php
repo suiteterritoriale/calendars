@@ -15,8 +15,10 @@
  * master.
  *
  * One cancelled occurrence does not cancel the series. SabreDAV reads the
- * last STATUS of the file as the status of the meeting. This broker sends an
- * update to the attendees that still have an active occurrence.
+ * last STATUS of the file as the status of the meeting. This broker reads the
+ * STATUS of the master. Without a master, the meeting is cancelled when all its
+ * occurrences are cancelled. The attendees that still have an active occurrence
+ * get an update, and can reply.
  *
  * When the meeting hides its guest list, each message to a guest lists
  * only this guest among the people (see HiddenGuestList). A change of this
@@ -55,26 +57,35 @@ class ITipBroker extends Broker
         return $messages;
     }
 
+    protected function parseEventInfo(?VCalendar $calendar = null)
+    {
+        $eventInfo = parent::parseEventInfo($calendar);
+        $instances = $eventInfo['instances'];
+        $active = array_filter(
+            isset($instances['master']) ? [$instances['master']] : $instances,
+            fn ($vevent) => !$this->isCancelled($vevent)
+        );
+        $eventInfo['status'] = $active ? null : 'CANCELLED';
+        return $eventInfo;
+    }
+
     /**
-     * Ignore the cancelled occurrences of a meeting that is not cancelled.
-     * Remove the attendees that have only cancelled occurrences: they get a
+     * Remove the attendees that have only cancelled occurrences. They get a
      * CANCEL message.
      */
     private function withoutCancelledInvitations(array $eventInfo): array
     {
-        $cancelled = array_map(
-            fn ($vevent) => 'CANCELLED' === strtoupper((string) $vevent->STATUS),
-            $eventInfo['instances'] ?? []
-        );
-        if ($cancelled['master'] ?? false) {
-            return $eventInfo;
-        }
-        $eventInfo['status'] = null;
+        $cancelled = array_filter($eventInfo['instances'] ?? [], $this->isCancelled(...));
         $eventInfo['attendees'] = array_filter(
             $eventInfo['attendees'],
-            fn ($attendee) => (bool) array_diff_key($attendee['instances'], array_filter($cancelled))
+            fn ($attendee) => (bool) array_diff_key($attendee['instances'], $cancelled)
         );
         return $eventInfo;
+    }
+
+    private function isCancelled(VEvent $vevent): bool
+    {
+        return 'CANCELLED' === strtoupper((string) $vevent->STATUS);
     }
 
     protected function processMessageRequest(Message $itipMessage, ?VCalendar $existingObject = null)

@@ -843,6 +843,42 @@ class TestLocalDelivery:
         [stale] = _events(organizer_client, mailbox_url, uid)
         assert "PARTSTAT=NEEDS-ACTION" in _unfold(stale)
 
+    def test_reply_to_a_series_with_a_cancelled_occurrence(self):
+        """The organizer cancels one occurrence. The guest can still accept
+        the series."""
+        organizer = factories.UserFactory(email=f"org-{secrets.token_hex(4)}@{DOMAIN}")
+        guest = factories.UserFactory(email=f"guest-{secrets.token_hex(4)}@{DOMAIN}")
+        service = CalendarService()
+        url = service._calendar_url(service.create_calendar(organizer, name="Personal"))
+        service.create_calendar(guest, name="Personal")
+        organizer_client = service._get_client(organizer)
+        guest_client = service._get_client(guest)
+        uid = f"local-{secrets.token_hex(6)}"
+
+        ics = _event(uid, organizer.email, guest.email)
+        master = ics[ics.index("BEGIN:VEVENT") : ics.index("END:VCALENDAR")]
+        start = re.search(r"DTSTART:(\w+)", master)[1]
+        cancelled = master.replace(
+            "END:VEVENT", f"RECURRENCE-ID:{start}\r\nSTATUS:CANCELLED\r\nEND:VEVENT"
+        )
+        series = master.replace("END:VEVENT", "RRULE:FREQ=WEEKLY;COUNT=4\r\nEND:VEVENT")
+        organizer_client.calendar(url=url).save_event(
+            ics.replace(master, series + cancelled)
+        )
+
+        copy = _copy(guest_client, uid)
+        assert "STATUS:CANCELLED" in copy.data
+        # The answer is for the first component only: the master.
+        _put(
+            guest_client,
+            copy.url,
+            _unfold(copy.data).replace("PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED", 1),
+        )
+
+        [meeting] = _events(organizer_client, url, uid)
+        accepted = rf"ATTENDEE;PARTSTAT=ACCEPTED[^:]*:mailto:{re.escape(guest.email)}"
+        assert re.search(accepted, _unfold(meeting))
+
     def test_update_and_cancel_go_to_the_copy_in_the_user_calendar(self):
         """The copy came before the mailbox. No second copy goes into the
         mailbox calendar."""
