@@ -66,24 +66,13 @@ before SabreDAV writes the event to the calendar of the resource:
 - **Declined**: the event does not go to this calendar. The resource gets
   `SCHEDULE-STATUS=3.0` on the event of the organizer.
 
-The plugin declines all invitations from another organization. For the other
-invitations, the answer depends on the mode of the resource:
-
-| Mode | Answer |
-|---|---|
-| `automatic` (default) | Accept if the resource is free, decline if it is busy |
-| `accept-always` | Accept |
-| `decline-always` | Decline |
-| `manual` | No answer. The event does not go to the calendar of the resource |
-
-The mode is the `{urn:lasuite:calendars}auto-schedule-mode` property of the
-principal, in the `propertystorage` table. No page or API can change it: the
-CalDAV server refuses a `PROPPATCH` on a resource.
+The resource declines if it is busy, or if the invitation comes from another
+organization. If not, it accepts.
 
 ### Conflicts
 
-In `automatic` mode, the plugin compares the times of the new event with the
-times of the events in the calendar of the resource:
+The plugin compares the times of the new event with the times of the events in
+the calendar of the resource:
 
 1. One query selects the events that can overlap.
 2. The plugin expands the dates of these events.
@@ -109,7 +98,7 @@ block it. An all-day event blocks it for the full day in UTC.
   event form does not show if the resource accepted or declined.
 - If an accepted event moves to a busy time, the resource declines the change.
   The old time stays in the calendar of the resource.
-- When a resource accepts a booking, `HttpCallbackIMipPlugin` also asks Django
-  to send an invitation email to the address of the resource.
+- The code has other booking modes (`accept-always`, `decline-always` and
+  `manual`), but they have no effect. No page or API can set them.
 - A resource cannot have a new name, a location, a capacity, opening hours,
   managers that approve bookings, or more than one booking at the same time.
