@@ -19,7 +19,8 @@
  *     scheduleLocalDelivery writes (priority 90 < 100).
  *   - declineInvitation can return false to short-circuit event
  *     propagation, preventing scheduleLocalDelivery from delivering
- *     a declined message at all.
+ *     a declined message at all. When the resource accepted the meeting
+ *     before, cancelBooking cancels its copy.
  *
  * $message->scheduleStatus does not prevent an email. HttpCallbackIMipPlugin
  * finds the resource addresses itself, and sends nothing to them.
@@ -245,10 +246,6 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 $this->acceptInvitation($message);
                 return null;
 
-            case 'decline-always':
-                $this->declineInvitation($message, 'Resource is offline');
-                return false;
-
             case 'manual':
                 // Leave as NEEDS-ACTION for manual approval
                 // But still set scheduleStatus to prevent email delivery
@@ -257,14 +254,30 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 $message->scheduleStatus = '1.0;Pending manual approval';
                 return false;
 
+            case 'decline-always':
             case 'automatic':
             default:
-                if ($this->hasConflict($recipientPrincipal, $message)) {
-                    $this->declineInvitation($message, 'Resource is busy');
+                $isOffline = 'decline-always' === $mode;
+                try {
+                    $calendarId = $this->getResourceCalendarId($recipientPrincipal['uri']);
+                    $booking = $calendarId ? $this->storedBooking($calendarId, $message) : null;
+                    $newTimes = $calendarId ? $this->newTimes($message->message, $booking) : [];
+                    $isBusy = !$isOffline && $newTimes && $this->isBusyAt($calendarId, $newTimes, $message->uid);
+                } catch (\Exception $e) {
+                    error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
+                    $this->declineInvitation($message, $isOffline ? 'Resource is offline' : 'Conflict check failed');
                     return false;
                 }
-                $this->acceptInvitation($message);
-                return null;
+                if (!$isOffline && !$isBusy) {
+                    $this->acceptInvitation($message);
+                    return null;
+                }
+                $this->declineInvitation($message, $isOffline ? 'Resource is offline' : 'Resource is busy');
+                // A change that needs no new time keeps the booking.
+                if ($booking && $newTimes) {
+                    $this->cancelBooking($booking, $message);
+                }
+                return false;
         }
     }
 
@@ -331,35 +344,119 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Check if the resource is busy on a date of the incoming event.
+     * Cancel the stored booking of a meeting that the resource declines.
      *
-     * One busy date is a conflict for the full series. The check ignores the
-     * dates that ended. It covers at least one year from the first date that
-     * needs the resource. When it fails, the resource counts as busy.
-     *
-     * @param array $principal
-     * @param Message $message
-     * @return bool
+     * The organizer sees that the resource declined, so the old time must not
+     * stay busy. If this method fails, the booking stays.
      */
-    private function hasConflict($principal, Message $message)
+    private function cancelBooking(VCalendar $booking, Message $declined): void
     {
-        if (!$message->message) {
-            return false;
-        }
-
-        $calendarId = $this->getResourceCalendarId($principal['uri']);
-        if (!$calendarId) {
-            return false; // No calendar = no conflicts
-        }
-
         try {
-            $times = $this->busyTimes($message->message, time());
+            $booking->METHOD = 'CANCEL';
+            foreach ($booking->select('VEVENT') as $vevent) {
+                $vevent->SEQUENCE = $declined->sequence;
+            }
 
-            return $times && $this->isBusyAt($calendarId, $times, $message->uid);
+            // A direct delivery sends no email and keeps the declined status
+            // of the original message.
+            $cancellation = clone $declined;
+            $cancellation->method = 'CANCEL';
+            $cancellation->message = $booking;
+            $this->server->getPlugin('caldav-schedule')->scheduleLocalDelivery($cancellation);
         } catch (\Exception $e) {
-            error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
-            return true;
+            error_log("[ResourceAutoSchedulePlugin] Failed to cancel the booking: " . $e->getMessage());
         }
+    }
+
+    /**
+     * Read the event of the message in the calendar of the resource.
+     *
+     * Another user can send an event with the same UID. So the result is null
+     * when the stored event has another organizer.
+     *
+     * @param array|int $calendarId [calendarId, instanceId] or calendarId
+     */
+    private function storedBooking($calendarId, Message $message): ?VCalendar
+    {
+        $stmt = $this->pdo->prepare('SELECT calendardata FROM calendarobjects WHERE calendarid = ? AND uid = ?');
+        $stmt->execute([is_array($calendarId) ? $calendarId[0] : $calendarId, $message->uid]);
+        $data = $stmt->fetchColumn();
+        if ($data === false) {
+            return null;
+        }
+        $booking = Reader::read($data);
+        return $this->organizer($booking) === strtolower($message->sender) ? $booking : null;
+    }
+
+    /** The master can be absent or come last, so read all the events. */
+    private function organizer(VCalendar $vcalendar): ?string
+    {
+        foreach ($vcalendar->select('VEVENT') as $vevent) {
+            if (isset($vevent->ORGANIZER)) {
+                return strtolower($vevent->ORGANIZER->getNormalizedValue());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * List the times of an event without the times of its stored booking.
+     *
+     * Two bookings can have the same time. A change that needs no other busy
+     * time must not lose one of them. Time in the past is not a new time.
+     *
+     * @return list<array{int, int}> start and end timestamps
+     */
+    private function newTimes(VCalendar $vcalendar, ?VCalendar $booking): array
+    {
+        $now = time();
+        $times = $this->busyTimes($vcalendar, $now);
+        if (!$times || !$booking) {
+            return $times;
+        }
+
+        // One more second includes a zero-length date at the last end.
+        $held = $this->merge($this->busyTimes($booking, $now, max(array_column($times, 1)) + 1));
+        $rest = [];
+        $first = 0;
+        foreach ($this->merge($times) as [$start, $end]) {
+            while (isset($held[$first]) && $held[$first][1] < $start) {
+                $first++;
+            }
+            $from = max($start, $now);
+            for ($i = $first; isset($held[$i]) && $held[$i][0] <= $end; $i++) {
+                if ($from < $held[$i][0]) {
+                    $rest[] = [$from, $held[$i][0]];
+                }
+                $from = max($from, $held[$i][1]);
+            }
+            // A zero-length time that the booking does not have stays too.
+            if ($from < $end || $i === $first) {
+                $rest[] = [$from, $end];
+            }
+        }
+        return $rest;
+    }
+
+    /**
+     * Sort the times and join those that overlap.
+     *
+     * @param list<array{int, int}> $times
+     * @return list<array{int, int}>
+     */
+    private function merge(array $times): array
+    {
+        sort($times);
+        $merged = [];
+        foreach ($times as [$start, $end]) {
+            $last = array_key_last($merged);
+            if ($last !== null && $start < $merged[$last][1]) {
+                $merged[$last][1] = max($merged[$last][1], $end);
+            } else {
+                $merged[] = [$start, $end];
+            }
+        }
+        return $merged;
     }
 
     /**
