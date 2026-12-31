@@ -2,7 +2,7 @@
  * Grid dates in the hour that occurs twice at the end of daylight saving
  * time. In New York, 01:00 to 02:00 occurs twice on 2026-11-01.
  */
-import { instantsFromGrid } from "../grid-dates";
+import { instantsFromCalendar } from "../dates";
 
 const originalTimezone = process.env.TZ;
 
@@ -28,7 +28,7 @@ const onGrid = (date: Date, minutes = 0) =>
     date.getMinutes() + minutes,
   );
 
-describe("instantsFromGrid", () => {
+describe("instantsFromCalendar", () => {
   it.each([
     ["05:30", "05:45"],
     ["06:30", "06:45"],
@@ -40,7 +40,7 @@ describe("instantsFromGrid", () => {
 
     const grid = { start: onGrid(original.start), end: onGrid(original.end) };
 
-    expect(instantsFromGrid(grid, original)).toEqual(original);
+    expect(instantsFromCalendar(grid, original)).toEqual(original);
   });
 
   it("keeps the duration of a drag that moves only its end into the hour", () => {
@@ -49,7 +49,10 @@ describe("instantsFromGrid", () => {
 
     const grid = { start: onGrid(original.start, -15), end: onGrid(original.end, -15) };
 
-    expect(instantsFromGrid(grid, original)).toEqual({ start: utc("06:15"), end: utc("06:45") });
+    expect(instantsFromCalendar(grid, original)).toEqual({
+      start: utc("06:15"),
+      end: utc("06:45"),
+    });
   });
 
   it("uses the second instant when the event ends after the hour", () => {
@@ -59,7 +62,10 @@ describe("instantsFromGrid", () => {
 
     const grid = { start: onGrid(original.start, 15), end: onGrid(original.end, 15) };
 
-    expect(instantsFromGrid(grid, original)).toEqual({ start: utc("06:45"), end: utc("07:00") });
+    expect(instantsFromCalendar(grid, original)).toEqual({
+      start: utc("06:45"),
+      end: utc("07:00"),
+    });
   });
 
   it.each([
@@ -72,7 +78,7 @@ describe("instantsFromGrid", () => {
 
     const grid = { start: onGrid(original.start, 120), end: onGrid(original.end, 120) };
 
-    expect(instantsFromGrid(grid, original)).toEqual({ start, end });
+    expect(instantsFromCalendar(grid, original)).toEqual({ start, end });
   });
 
   it("follows a resize in the second hour", () => {
@@ -80,7 +86,10 @@ describe("instantsFromGrid", () => {
 
     const grid = { start: onGrid(original.start), end: onGrid(original.end, 10) };
 
-    expect(instantsFromGrid(grid, original)).toEqual({ start: utc("06:30"), end: utc("06:55") });
+    expect(instantsFromCalendar(grid, original)).toEqual({
+      start: utc("06:30"),
+      end: utc("06:55"),
+    });
   });
 
   it("follows a resize of an event over the clock change", () => {
@@ -89,7 +98,10 @@ describe("instantsFromGrid", () => {
 
     const grid = { start: onGrid(original.start), end: onGrid(original.end, 15) };
 
-    expect(instantsFromGrid(grid, original)).toEqual({ start: utc("05:45"), end: utc("06:30") });
+    expect(instantsFromCalendar(grid, original)).toEqual({
+      start: utc("05:45"),
+      end: utc("06:30"),
+    });
   });
 
   it("gives an end after the start for each short resize", () => {
@@ -100,7 +112,7 @@ describe("instantsFromGrid", () => {
           const start = new Date(utc("04:00").getTime() + from * MINUTE);
           const original = { start, end: new Date(start.getTime() + length * MINUTE) };
           const grid = { start: onGrid(start), end: onGrid(original.end, change) };
-          const result = instantsFromGrid(grid, original);
+          const result = instantsFromCalendar(grid, original);
           if (result.start.getTime() !== start.getTime() || result.end <= result.start) {
             failures.push(`${start.toISOString()} +${length} resized by ${change}`);
           }
@@ -119,7 +131,7 @@ describe("instantsFromGrid", () => {
           const original = { start, end: new Date(start.getTime() + length * MINUTE) };
           const grid = { start: onGrid(start, move), end: onGrid(original.end, move) };
           const local = grid.end.getTime() - grid.start.getTime();
-          const result = instantsFromGrid(grid, original);
+          const result = instantsFromCalendar(grid, original);
           const elapsed = (result.end.getTime() - result.start.getTime()) / MINUTE;
           const sameStart = onGrid(result.start).getTime() === grid.start.getTime();
           // An event over the clock change has another local duration.

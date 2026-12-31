@@ -30,7 +30,7 @@ import type {
 } from "ts-ics";
 import { DEFAULT_EVENT_COLOR } from "@/features/calendar/constants";
 import type { CalDavCalendar, CalDavEvent } from "../dav/types/caldav-service";
-import { instantsFromGrid, toLocalISOString, type EventInstants } from "./grid-dates";
+import { instantsFromCalendar, toLocalISOString, type EventInstants } from "./dates";
 import { TimezoneConverter, type DateComponents } from "../dav/helpers/timezone";
 import { hidesAttendees, meetingHidesAttendees, withHiddenAttendees } from "../dav/helpers/ics";
 import type {
@@ -451,7 +451,7 @@ export class EventCalendarAdapter {
       end: ecEvent.end ? parseDate(ecEvent.end, isAllDay) : gridStart,
     };
     const { start: startDate, end: endDate } =
-      extProps.instants && !isAllDay ? instantsFromGrid(grid, extProps.instants) : grid;
+      extProps.instants && !isAllDay ? instantsFromCalendar(grid, extProps.instants) : grid;
 
     // Determine timezone
     const timezone = extProps.timezone ?? opts.defaultTimezone;

@@ -21,7 +21,7 @@ import {
   savedHidesAttendees,
   withHiddenAttendees,
 } from "../../../services/dav/helpers/ics";
-import { toLocalISOString } from "../../../services/event-calendar/grid-dates";
+import { toLocalISOString } from "../../../services/event-calendar/dates";
 import { toOccurrenceInstant, toWallClock } from "../../../services/dav/helpers/timezone";
 import { changeOrganizer } from "../utils/organizer";
 import { RSVP_BLOCKER_MESSAGE_KEYS } from "../utils/rsvp";
