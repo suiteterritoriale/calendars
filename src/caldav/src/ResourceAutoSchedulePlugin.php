@@ -416,24 +416,47 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
         }
 
         // One more second includes a zero-length date at the last end.
-        $held = $this->busyTimes($booking, $now, max(array_column($times, 1)) + 1);
-        foreach ($held as [$heldStart, $heldEnd]) {
-            // The keys remove the duplicates, which are many when the dates of
-            // a series overlap.
-            $rest = [];
-            foreach ($times as [$start, $end]) {
-                if (max($start, $now) < $heldStart) {
-                    $until = min($end, $heldStart);
-                    $rest["$start-$until"] = [$start, $until];
-                }
-                if ($end > $heldEnd) {
-                    $from = max($start, $heldEnd);
-                    $rest["$from-$end"] = [$from, $end];
-                }
+        $held = $this->merge($this->busyTimes($booking, $now, max(array_column($times, 1)) + 1));
+        $rest = [];
+        $first = 0;
+        foreach ($this->merge($times) as [$start, $end]) {
+            while (isset($held[$first]) && $held[$first][1] < $start) {
+                $first++;
             }
-            $times = $rest;
+            $from = max($start, $now);
+            for ($i = $first; isset($held[$i]) && $held[$i][0] <= $end; $i++) {
+                if ($from < $held[$i][0]) {
+                    $rest[] = [$from, $held[$i][0]];
+                }
+                $from = max($from, $held[$i][1]);
+            }
+            // A zero-length time that the booking does not have stays too.
+            if ($from < $end || $i === $first) {
+                $rest[] = [$from, $end];
+            }
         }
-        return array_values($times);
+        return $rest;
+    }
+
+    /**
+     * Sort the times and join those that overlap.
+     *
+     * @param list<array{int, int}> $times
+     * @return list<array{int, int}>
+     */
+    private function merge(array $times): array
+    {
+        sort($times);
+        $merged = [];
+        foreach ($times as [$start, $end]) {
+            $last = array_key_last($merged);
+            if ($last !== null && $start < $merged[$last][1]) {
+                $merged[$last][1] = max($merged[$last][1], $end);
+            } else {
+                $merged[] = [$start, $end];
+            }
+        }
+        return $merged;
     }
 
     /**

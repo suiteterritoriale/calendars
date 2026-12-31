@@ -12,10 +12,9 @@ Requires: CalDAV server running (skipped otherwise).
 import copy
 import re
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
-from zoneinfo import ZoneInfo
 
 import icalendar
 import pytest
@@ -1632,7 +1631,9 @@ class TestResourceAutoSchedule:
             times: tuple[str, str] | None = None,
             organizer: User | None = None,
         ) -> CalendarObjectResource:
-            """Book the room. ``times`` has the start and the end in Paris."""
+            """Book the room. ``times`` has the start and the end, in Paris or in
+            UTC with a final Z.
+            """
             email = organizer.email if organizer else user.email
             ical = self._make_booking_ical(
                 uid, uid, email, resource["email"], days_ahead=days_ahead
@@ -1643,9 +1644,8 @@ class TestResourceAutoSchedule:
                 )
             if times:
                 for name, value in zip(("DTSTART", "DTEND"), times, strict=True):
-                    ical = re.sub(
-                        f"{name}[:;].*", f"{name};TZID=Europe/Paris:{value}\r", ical
-                    )
+                    zone = "" if value.endswith("Z") else ";TZID=Europe/Paris"
+                    ical = re.sub(f"{name}[:;].*", f"{name}{zone}:{value}\r", ical)
             for line in lines:
                 ical = ical.replace("END:VEVENT", f"{line}\r\nEND:VEVENT")
             if organizer:
@@ -1974,9 +1974,9 @@ class TestResourceAutoSchedule:
         time is not a conflict.
         """
         book, read = self._room("res-current")
-        now = datetime.now(ZoneInfo("Europe/Paris"))
+        now = datetime.now(UTC)
         early, start, end = (
-            f"{now + timedelta(minutes=minutes):%Y%m%dT%H%M%S}"
+            f"{now + timedelta(minutes=minutes):%Y%m%dT%H%M%SZ}"
             for minutes in (-60, -30, 60)
         )
         book("res-current-before", times=(early, start))
@@ -1984,7 +1984,7 @@ class TestResourceAutoSchedule:
         assert "UID:res-current-before" in read()
 
         book("res-current-meeting", times=(early, end))
-        assert read().count(f"DTSTART;TZID=Europe/Paris:{early}") == 2
+        assert read().count(f"DTSTART:{early}") == 2
         assert "STATUS:CANCELLED" not in read()
 
     @pytest.mark.parametrize("same_org", [False, True])
