@@ -1805,12 +1805,17 @@ class TestResourceAutoSchedule:
             book(uid, days_ahead=days_ahead)
             assert (f"UID:{uid}" in read()) != busy, days_ahead
 
+    @staticmethod
+    def _clock_change(month: int) -> date:
+        """Return the last Sunday of March or October of next year."""
+        last = date(date.today().year + 1, month, 31)
+        return last - timedelta(days=last.isoweekday() % 7)
+
     @pytest.mark.parametrize("month", [3, 10])
     def test_resource_is_busy_until_the_end_on_a_clock_change(self, month: int) -> None:
         """The clock change during a meeting does not move its end."""
         book, read = self._room("res-clock")
-        last = date(date.today().year + 1, month, 31)
-        day = f"{last - timedelta(days=last.isoweekday() % 7):%Y%m%d}"
+        day = f"{self._clock_change(month):%Y%m%d}"
         book("res-clock-first", times=(f"{day}T013000", f"{day}T043000"))
 
         book("res-clock-during", times=(f"{day}T040000", f"{day}T043000"))
@@ -1818,6 +1823,42 @@ class TestResourceAutoSchedule:
 
         book("res-clock-after", times=(f"{day}T043000", f"{day}T050000"))
         assert "UID:res-clock-after" in read()
+
+    @pytest.mark.parametrize(
+        ("month", "days_before", "start", "duration", "busy"),
+        [
+            # Three hours after 01:30, the time is 05:30.
+            (3, 0, "013000", timedelta(hours=3), ("044500", "051500")),
+            # One day ends at the same time on the next day.
+            (10, 1, "100000", timedelta(days=1), ("091500", "094500")),
+        ],
+    )
+    def test_resource_is_busy_until_the_end_of_a_series(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        month: int,
+        days_before: int,
+        start: str,
+        duration: timedelta,
+        busy: tuple[str, str],
+    ) -> None:
+        """The clock changes during the last date of the series."""
+        book, read = self._room("res-clock-series")
+        change = self._clock_change(month)
+        first = f"{change - timedelta(days=7 + days_before):%Y%m%d}T{start}"
+        series = book(
+            "res-clock-series-first",
+            "RRULE:FREQ=WEEKLY;COUNT=2",
+            times=(first, first),
+        )
+        calendar = icalendar.Calendar.from_ical(series.data)
+        [event] = calendar.walk("VEVENT")
+        del event["DTEND"]
+        event.add("DURATION", duration)
+        self._put(series, calendar)
+
+        begin, end = (f"{change:%Y%m%d}T{time}" for time in busy)
+        book("res-clock-series-other", times=(begin, end))
+        assert "UID:res-clock-series-other" not in read()
 
     def test_resource_checks_one_year_after_the_first_active_date(self) -> None:
         """A deleted first date does not count for the limit of one year."""
@@ -1838,17 +1879,24 @@ class TestResourceAutoSchedule:
 
     @pytest.mark.parametrize("weekly", [False, True])
     def test_resource_is_busy_on_an_extra_date(self, weekly: bool) -> None:
-        """An RDATE blocks the room, and does not free the dates of the rule."""
+        """Each RDATE blocks the room, in any order. It does not free the dates
+        of the rule.
+        """
         book, read = self._room("res-extra")
         year = date.today().year + 1
         book(
             "res-extra-first",
-            f"RDATE;TZID=Europe/Paris:{year}0615T100000",
+            f"RDATE;TZID=Europe/Paris:{year}0615T100000,{year}0601T100000",
             weekly=weekly,
             times=(f"{year}0501T100000", f"{year}0501T110000"),
         )
 
-        for day, busy in (("0501", True), ("0508", weekly), ("0615", True)):
+        for day, busy in (
+            ("0501", True),
+            ("0508", weekly),
+            ("0601", True),
+            ("0615", True),
+        ):
             uid = f"res-extra-{day}"
             book(uid, times=(f"{year}{day}T100000", f"{year}{day}T110000"))
             assert (f"UID:{uid}" in read()) != busy, day

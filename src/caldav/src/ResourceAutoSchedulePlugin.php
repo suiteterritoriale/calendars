@@ -392,9 +392,13 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 for (; $dates->valid(); $dates->next()) {
                     $start = $dates->getDtStart()->getTimestamp();
                     if ($until !== null && $start >= $until) {
+                        // The next RDATE can be earlier than this one.
+                        if (isset($vevent->RDATE) && !$dates->isInfinite()) {
+                            continue;
+                        }
                         break;
                     }
-                    $end = $start + $duration;
+                    $end = $dates->getDtStart()->add($duration)->getTimestamp();
                     if ($end > $from && ($isOverride || !isset($overridden[$start]))) {
                         $times[] = [$start, $end];
                         $until ??= strtotime('+1 year', max($start, $from));
@@ -436,22 +440,22 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Return the duration of an event in seconds.
+     * Return the duration of an event.
      *
-     * EventIterator::getDtEnd() is wrong when the clock changes during the
-     * event.
+     * A DTEND gives an exact number of seconds. A DURATION in days ends at the
+     * same local time, also when the clock changes. EventIterator::getDtEnd()
+     * is wrong in these cases.
      */
-    private function duration(VEvent $vevent): int
+    private function duration(VEvent $vevent): \DateInterval
     {
-        $start = $vevent->DTSTART->getDateTime();
-        if (isset($vevent->DTEND)) {
-            $end = $vevent->DTEND->getDateTime();
-        } elseif (isset($vevent->DURATION)) {
-            $end = $start->add($vevent->DURATION->getDateInterval());
-        } else {
-            return $vevent->DTSTART->hasTime() ? 0 : 86400;
+        if (isset($vevent->DURATION)) {
+            return $vevent->DURATION->getDateInterval();
         }
-        return $end->getTimestamp() - $start->getTimestamp();
+        if (!isset($vevent->DTEND)) {
+            return new \DateInterval($vevent->DTSTART->hasTime() ? 'PT0S' : 'P1D');
+        }
+        $seconds = $vevent->DTEND->getDateTime()->getTimestamp() - $vevent->DTSTART->getDateTime()->getTimestamp();
+        return new \DateInterval('PT' . max(0, $seconds) . 'S');
     }
 
     /**
@@ -486,14 +490,15 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
         // SabreDAV stores the range from the first to the last date of an
         // event. This range can miss a moved date, an RDATE, and the dates of a
-        // file without a master.
+        // file without a master. Its end can be too early when the clock
+        // changes, so the query adds one day.
         $stmt = $this->pdo->prepare(
             'SELECT calendardata FROM calendarobjects'
             . ' WHERE calendarid = ? AND uid IS DISTINCT FROM ?'
             . " AND (position('RECURRENCE-ID'::bytea IN calendardata) > 0"
             . " OR position('RDATE'::bytea IN calendardata) > 0 OR EXISTS ("
             . '   SELECT 1 FROM unnest(CAST(? AS bigint[]), CAST(? AS bigint[])) AS busy(starts, ends)'
-            . '   WHERE firstoccurence < busy.ends AND lastoccurence > busy.starts))'
+            . '   WHERE firstoccurence < busy.ends AND lastoccurence + 86400 > busy.starts))'
         );
         $stmt->execute([
             is_array($calendarId) ? $calendarId[0] : $calendarId,
