@@ -14,6 +14,7 @@ from datetime import timezone as dt_tz
 
 from django.conf import settings
 
+import icalendar
 import pytest
 from rest_framework.test import APIClient as DRFClient
 
@@ -776,6 +777,91 @@ END:VCALENDAR"""
             ("mailto:once@external.test", "CANCEL"),
             ("mailto:series@external.test", series_method),
         ]
+
+    @pytest.mark.parametrize("change", ["cancel", "remove", "delete"])
+    def test_scheduling_callback_cancels_the_dates_of_a_guest(
+        self, change: str
+    ) -> None:
+        """A guest of only two dates gets one cancellation for each date, with
+        the title and the time of this date. The title of the series stays
+        unknown to this guest.
+        """
+        organizer = factories.UserFactory(email="cancel-dates@example.com")
+        path = CalendarService().create_calendar(organizer, name="Test")
+        start = datetime.now(dt_tz.utc) + timedelta(days=2)
+        dates = [start + timedelta(weeks=week) for week in (1, 2)]
+
+        def request(method: str, ics: str = "") -> None:
+            response = CalDAVHTTPClient().request(
+                method,
+                organizer,
+                f"{path}cancel-dates.ics",
+                data=ics.encode() or None,
+                content_type="text/calendar" if ics else None,
+            )
+            assert response.status_code in (201, 204)
+
+        def event(start: datetime, title: str, guests: list[str], *lines: str) -> str:
+            return "\r\n".join(
+                [
+                    "BEGIN:VEVENT",
+                    "UID:cancel-dates",
+                    "DTSTAMP:20260101T000000Z",
+                    f"DTSTART:{start:%Y%m%dT%H%M%SZ}",
+                    "DURATION:PT1H",
+                    f"SUMMARY:{title}",
+                    f"ORGANIZER:mailto:{organizer.email}",
+                    *(f"ATTENDEE:mailto:{guest}@external.test" for guest in guests),
+                    *lines,
+                    "END:VEVENT\r\n",
+                ]
+            )
+
+        def series(guests: list[str], *lines: str) -> str:
+            return (
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n"
+                + event(start, "Secret", ["series"], "RRULE:FREQ=WEEKLY;COUNT=4")
+                + "".join(
+                    event(
+                        date,
+                        f"Workshop {date:%d}",
+                        guests,
+                        f"RECURRENCE-ID:{date:%Y%m%dT%H%M%SZ}",
+                        *lines,
+                    )
+                    for date in dates
+                )
+                + "END:VCALENDAR\r\n"
+            )
+
+        request("PUT", series(["series", "dates"]))
+
+        server, _, callback_data = create_test_server()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            if change == "cancel":
+                request("PUT", series(["series", "dates"], "STATUS:CANCELLED"))
+            elif change == "remove":
+                request("PUT", series(["series"]))
+            else:
+                request("DELETE")
+            _wait_for_callbacks(callback_data, expected_count=3)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        messages = [
+            r
+            for r in callback_data["requests"]
+            if r["headers"]["X-LS-Recipient"] == "mailto:dates@external.test"
+        ]
+        assert [r["headers"]["X-LS-Method"] for r in messages] == ["CANCEL", "CANCEL"]
+        for date, message in zip(dates, messages, strict=True):
+            [cancelled] = icalendar.Calendar.from_ical(message["body"]).walk("VEVENT")
+            assert cancelled["SUMMARY"] == f"Workshop {date:%d}"
+            assert cancelled["DTSTART"].dt == date.replace(microsecond=0)
+            assert cancelled["RECURRENCE-ID"].dt == date.replace(microsecond=0)
+            assert "Secret" not in message["body"]
 
     def test_scheduling_callback_fires_cancel_when_deleting_event_with_attendee(  # pylint: disable=too-many-locals,too-many-statements
         self,

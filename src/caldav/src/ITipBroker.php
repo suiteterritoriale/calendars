@@ -20,7 +20,8 @@
  * order of the events.
  *
  * A guest of only cancelled occurrences gets a cancellation. The other guests
- * get an update, and can reply.
+ * get an update, and can reply. A guest of only some occurrences gets one
+ * cancellation for each occurrence, with its own title and time.
  *
  * When the meeting hides its guest list, each message to a guest lists
  * only this guest among the people (see HiddenGuestList). A change of this
@@ -46,11 +47,14 @@ class ITipBroker extends Broker
 
     protected function parseEventForOrganizer(VCalendar $calendar, array $eventInfo, array $oldEventInfo)
     {
-        $messages = parent::parseEventForOrganizer(
-            $calendar,
-            $this->withoutCancelledInvitations($eventInfo),
-            $this->withoutCancelledInvitations($oldEventInfo)
-        );
+        $eventInfo = $this->withoutCancelledInvitations($eventInfo);
+        $oldEventInfo = $this->withoutCancelledInvitations($oldEventInfo);
+        $messages = [];
+        foreach (parent::parseEventForOrganizer($calendar, $eventInfo, $oldEventInfo) as $message) {
+            // The guest knows the occurrences of the old version.
+            $known = isset($oldEventInfo['attendees'][$message->recipient]) ? $oldEventInfo : $eventInfo;
+            array_push($messages, ...$this->splitCancellation($message, $known));
+        }
         if (HiddenGuestList::isHidden($calendar)) {
             foreach ($messages as $message) {
                 HiddenGuestList::filterMessage($message->message, $message->recipient, $eventInfo['organizer']);
@@ -96,6 +100,39 @@ class ITipBroker extends Broker
             fn ($attendee) => (bool) array_diff_key($attendee['instances'], $cancelled)
         );
         return $eventInfo;
+    }
+
+    /**
+     * Make one cancellation for each active occurrence of the guest.
+     *
+     * SabreDAV writes the title and the time of the first event of the file,
+     * and no RECURRENCE-ID. This is correct only for a guest of the master.
+     *
+     * @return list<Message>
+     */
+    private function splitCancellation(Message $message, array $eventInfo): array
+    {
+        $invited = $eventInfo['attendees'][$message->recipient]['instances'] ?? [];
+        if ('CANCEL' !== $message->method || !$invited || isset($invited['master'])) {
+            return [$message];
+        }
+
+        $messages = [];
+        foreach (array_intersect_key($eventInfo['instances'], $invited) as $occurrence) {
+            if ($this->isCancelled($occurrence)) {
+                continue;
+            }
+            $split = clone $message;
+            $split->message = clone $message->message;
+            foreach (['SUMMARY', 'DTSTART', 'DTEND', 'DURATION', 'RECURRENCE-ID'] as $name) {
+                $split->message->VEVENT->remove($name);
+                foreach ($occurrence->select($name) as $property) {
+                    $split->message->VEVENT->add(clone $property);
+                }
+            }
+            $messages[] = $split;
+        }
+        return $messages;
     }
 
     private function isCancelled(VEvent $vevent): bool
