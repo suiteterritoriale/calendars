@@ -541,6 +541,10 @@ function hasConflict(resource, newEvent):
     return false  // no conflict
 ```
 
+One busy date refuses the full series. The organizer can cancel this date and
+save the series again. The check ignores the dates in the past. It stops one
+year after the first date that it checks.
+
 ### Edge Cases
 
 - **All-day events**: Treated as blocking the entire day

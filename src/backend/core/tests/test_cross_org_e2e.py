@@ -1645,29 +1645,41 @@ class TestResourceAutoSchedule:
         return book, read
 
     @staticmethod
-    def _cancel_second_week(
-        series: CalendarObjectResource, override_first: bool = False
-    ) -> None:
-        """Cancel one occurrence of a series with STATUS:CANCELLED."""
-        calendar = icalendar.Calendar.from_ical(series.data)
-        [master] = calendar.walk("VEVENT")
-        cancelled = copy.deepcopy(master)
-        del cancelled["RRULE"]
-        for name in ("DTSTART", "DTEND"):
-            cancelled[name].dt += timedelta(weeks=1)
-        cancelled.add("RECURRENCE-ID", cancelled["DTSTART"].dt)
-        cancelled.add("STATUS", "CANCELLED")
-        calendar.subcomponents = [master, cancelled]
-        if override_first:
-            calendar.subcomponents.reverse()
-
-        # A raw request keeps the order of the events.
-        response = series.client.put(
-            str(series.url),
+    def _put(event: CalendarObjectResource, calendar: icalendar.Calendar) -> None:
+        """Save the calendar as it is. A raw request keeps the order of the events."""
+        response = event.client.put(
+            str(event.url),
             calendar.to_ical().decode(),
             {"Content-Type": "text/calendar; charset=utf-8"},
         )
         assert response.status == 204
+
+    @staticmethod
+    def _occurrence(
+        master: icalendar.Event, week: int, *, moved: timedelta = timedelta()
+    ) -> icalendar.Event:
+        """Return an override of one week of a weekly series."""
+        override = copy.deepcopy(master)
+        del override["RRULE"]
+        for name in ("DTSTART", "DTEND"):
+            override[name].dt += timedelta(weeks=week)
+        override.add("RECURRENCE-ID", override["DTSTART"].dt)
+        for name in ("DTSTART", "DTEND"):
+            override[name].dt += moved
+        return override
+
+    def _cancel_second_week(
+        self, series: CalendarObjectResource, override_first: bool = False
+    ) -> None:
+        """Cancel one occurrence of a series with STATUS:CANCELLED."""
+        calendar = icalendar.Calendar.from_ical(series.data)
+        [master] = calendar.walk("VEVENT")
+        cancelled = self._occurrence(master, 1)
+        cancelled.add("STATUS", "CANCELLED")
+        calendar.subcomponents = [master, cancelled]
+        if override_first:
+            calendar.subcomponents.reverse()
+        self._put(series, calendar)
 
     @pytest.mark.parametrize("weekly", [False, True])
     def test_resource_is_free_after_its_booking_is_deleted(self, weekly: bool) -> None:
@@ -1705,18 +1717,81 @@ class TestResourceAutoSchedule:
         book("res-partial-other")
         assert "UID:res-partial-other" not in read()
 
-    def test_resource_accepts_the_cancellation_of_a_busy_occurrence(self) -> None:
-        """The room has another meeting on one date of a series. It must
-        accept the update that cancels this date.
+    def test_resource_refuses_a_series_with_a_busy_date(self) -> None:
+        """One busy date refuses the full series. The room accepts the series
+        after the organizer cancels this date.
         """
         book, read = self._room("res-busy-date")
         book("res-busy-date-other", days_ahead=9)
+
         series = book("res-busy-date-series", weekly=True)
-        assert "UID:res-busy-date-series" in read()
+        assert "UID:res-busy-date-series" not in read()
 
         self._cancel_second_week(series)
+        assert "UID:res-busy-date-series" in read()
 
-        assert read().count("STATUS:CANCELLED") == 1
+    @pytest.mark.parametrize("count", [4, None])
+    def test_resource_is_free_between_the_dates_of_a_series(
+        self, count: int | None
+    ) -> None:
+        """A series, with or without an end, blocks the room only on its dates."""
+        book, read = self._room("res-between")
+        series = book("res-between-series", weekly=True)
+        if count is None:
+            calendar = icalendar.Calendar.from_ical(series.data)
+            del calendar.walk("VEVENT")[0]["RRULE"]["COUNT"]
+            self._put(series, calendar)
+
+        book("res-between-free", days_ahead=11)
+        assert "UID:res-between-free" in read()
+
+        book("res-between-busy", days_ahead=2 + 7 * 3)
+        assert "UID:res-between-busy" not in read()
+
+        book("res-between-later", days_ahead=2 + 7 * 40)
+        assert ("UID:res-between-later" in read()) == (count is not None)
+
+    @pytest.mark.parametrize("change", ["delete", "cancel", "move"])
+    def test_resource_is_free_on_a_changed_date_of_a_series(self, change: str) -> None:
+        """The room is free at the time of a date that is deleted, cancelled or
+        moved. A moved date blocks the room at its new time.
+        """
+        book, read = self._room("res-changed")
+        series = book("res-changed-series", weekly=True)
+        calendar = icalendar.Calendar.from_ical(series.data)
+        [master] = calendar.walk("VEVENT")
+        if change == "delete":
+            master.add("EXDATE", master["DTSTART"].dt + timedelta(weeks=1))
+            self._put(series, calendar)
+        elif change == "cancel":
+            self._cancel_second_week(series)
+        else:
+            # Before the first date of the series.
+            moved = self._occurrence(master, 1, moved=timedelta(days=-8))
+            calendar.add_component(moved)
+            self._put(series, calendar)
+
+        book("res-changed-other", days_ahead=9)
+        assert "UID:res-changed-other" in read()
+
+        book("res-changed-moved", days_ahead=1)
+        assert ("UID:res-changed-moved" in read()) == (change != "move")
+
+    def test_resource_of_only_some_dates_is_busy_on_each(self) -> None:
+        """The room is invited to two dates of a series, not to the others."""
+        book, read = self._room("res-some-dates")
+        series = book("res-some-dates-series", weekly=True)
+        calendar = icalendar.Calendar.from_ical(series.data)
+        [master] = calendar.walk("VEVENT")
+        for week in (1, 2):
+            calendar.add_component(self._occurrence(master, week))
+        del master["ATTENDEE"]
+        self._put(series, calendar)
+
+        for days_ahead, busy in ((2, False), (9, True), (16, True), (23, False)):
+            uid = f"res-some-dates-{days_ahead}"
+            book(uid, days_ahead=days_ahead)
+            assert (f"UID:{uid}" in read()) != busy, days_ahead
 
     def test_cross_org_user_cannot_read_resource_calendar(self):
         """Granting same-org users read access to a resource calendar
