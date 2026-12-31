@@ -66,6 +66,14 @@ class ITipBroker extends Broker
             fn ($vevent) => !$this->isCancelled($vevent)
         );
         $eventInfo['status'] = $active ? null : 'CANCELLED';
+        // SabreDAV stores the time range of the first event of a message. The
+        // master must come first, so that the range includes the full series.
+        foreach ($eventInfo['attendees'] as &$attendee) {
+            if (isset($attendee['instances']['master'])) {
+                $attendee['instances'] = ['master' => $attendee['instances']['master']] + $attendee['instances'];
+            }
+        }
+        unset($attendee);
         return $eventInfo;
     }
 

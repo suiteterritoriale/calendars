@@ -1652,8 +1652,11 @@ class TestResourceAutoSchedule:
         book("res-cancel-third")
         assert "UID:res-cancel-third" not in read()
 
-    def test_resource_is_busy_with_a_partly_cancelled_series(self):
-        """A series with one cancelled occurrence still blocks the room."""
+    @pytest.mark.parametrize("override_first", [False, True])
+    def test_resource_is_busy_with_a_partly_cancelled_series(self, override_first):
+        """A series with one cancelled occurrence still blocks the room. The
+        order in the file does not matter.
+        """
         book, read = self._room("res-partial")
 
         def weekly(ical):
@@ -1672,8 +1675,14 @@ class TestResourceAutoSchedule:
         cancelled = cancelled.replace(
             "END:VEVENT", f"RECURRENCE-ID:{start}\nSTATUS:CANCELLED\nEND:VEVENT"
         )
-        series.data = ical.replace(event, event + cancelled)
-        series.save()
+        events = cancelled + event if override_first else event + cancelled
+        # A raw request keeps the order of the events.
+        response = series.client.put(
+            str(series.url),
+            ical.replace(event, events),
+            {"Content-Type": "text/calendar; charset=utf-8"},
+        )
+        assert response.status == 204
         assert read().count("STATUS:CANCELLED") == 1
 
         book("res-partial-other")
