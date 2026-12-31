@@ -295,12 +295,17 @@ describe("CalDavService, last occurrence of a series", () => {
     });
   });
 
-  it("keeps a date that comes a century after the first one", async () => {
-    const rare = seriesIcs(":19661207T090000Z", "FREQ=YEARLY;INTERVAL=60;COUNT=3").replace(
+  it.each([
+    ["a century after the first one", "19661231", "INTERVAL=60;COUNT=3", "19671231", "2086"],
+    ["on the last day of the server", "20261231", "INTERVAL=7973;COUNT=2", "20271231", "9999"],
+  ])("keeps a date that comes %s", async (_, start, rule, unrelated, later) => {
+    // The rule gives no date in the year of the last EXDATE.
+    const exdates = [...(start === "20261231" ? [] : [start]), unrelated];
+    const rare = seriesIcs(`:${start}T090000Z`, `FREQ=YEARLY;${rule}`).replace(
       "SUMMARY",
-      "EXDATE:19661207T090000Z\r\nEXDATE:19671207T090000Z\r\nSUMMARY",
+      `${exdates.map((d) => `EXDATE:${d}T090000Z\r\n`).join("")}SUMMARY`,
     );
-    const dates = ["2026-12-07T09:00:00Z", "2086-12-07T09:00:00Z"].map((d) => new Date(d));
+    const dates = ["2026", later].map((year) => new Date(`${year}-12-31T09:00:00Z`));
     stored = rare;
     const service = new CalDavService();
     vi.spyOn(service, "fetchOccurrenceDates").mockImplementation(async (_url, _uid, range) => ({
@@ -312,7 +317,7 @@ describe("CalDavService, last occurrence of a series", () => {
 
     expect(result.success).toBe(true);
     expect(!!result.data?.shouldDeleteEntireEvent).toBe(false);
-    expect(putBody()).toContain("20261207T090000Z");
+    expect(putBody()).toContain("20261231T090000Z");
   });
 
   it("writes nothing when the server cannot expand the series", async () => {

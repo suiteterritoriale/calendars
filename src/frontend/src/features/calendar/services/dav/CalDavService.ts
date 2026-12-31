@@ -88,10 +88,10 @@ import { buildFreeBusyRequestIcs } from "./helpers/freebusy-builder";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The server expands no rule after the year 9999. A range up to here shows
- * all the dates of a rule with a COUNT. One day remains for a margin.
+ * The server expands a rule up to the end of the year 9999. This is one day
+ * before, as the range to expand adds a day.
  */
-const LAST_SERVER_DATE = new Date("9999-12-30T00:00:00Z");
+const LAST_SERVER_DATE = new Date("9999-12-30T23:59:59Z");
 
 /** Give the real instant of a date. The `date` of a form event with a TZID
  * is not one, as it holds the wall-clock time. */
