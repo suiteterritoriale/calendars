@@ -7,11 +7,11 @@
  *  - over 60 min  → title (up to 2 lines)  /  "HH:MM – HH:MM" + location
  */
 
-import type { CalDavExtendedProps } from "../../../services/dav/EventCalendarAdapter";
+import type { CalDavExtendedProps } from "../../../services/event-calendar/EventCalendarAdapter";
 import type {
   EventCalendarEvent,
   EventCalendarContent,
-} from "../../../services/dav/types/event-calendar";
+} from "../../../services/event-calendar/types";
 import { cleanEventForDisplay } from "./eventDisplayRules";
 
 export interface EventContentInfo {

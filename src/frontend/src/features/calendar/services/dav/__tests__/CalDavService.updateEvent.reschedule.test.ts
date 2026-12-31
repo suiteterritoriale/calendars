@@ -4,7 +4,7 @@
  * twice on 2026-10-25.
  */
 import { CalDavService } from "../CalDavService";
-import { EventCalendarAdapter } from "../EventCalendarAdapter";
+import { EventCalendarAdapter } from "../../event-calendar/EventCalendarAdapter";
 import { parseIcs } from "../helpers/ics";
 
 const TZ = "Europe/Paris";

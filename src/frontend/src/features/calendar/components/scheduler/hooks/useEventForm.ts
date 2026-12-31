@@ -20,7 +20,7 @@ import type {
   IcsTimeTransparentType,
   IcsOrganizer,
 } from "ts-ics";
-import type { EventCalendarAdapter } from "../../../services/dav/EventCalendarAdapter";
+import type { EventCalendarAdapter } from "../../../services/event-calendar/EventCalendarAdapter";
 import { hidesAttendees, withHiddenAttendees } from "../../../services/dav/helpers/ics";
 import { toOccurrenceInstant, toWallClock } from "../../../services/dav/helpers/timezone";
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";

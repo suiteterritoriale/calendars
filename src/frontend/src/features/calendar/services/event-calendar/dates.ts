@@ -56,7 +56,10 @@ const instantsOf = (gridDate: Date, original: Date): Date[] => {
  * from the expected duration, or from the original one if the expected
  * duration is not positive.
  */
-export const instantsFromGrid = (grid: EventInstants, original: EventInstants): EventInstants => {
+export const instantsFromCalendar = (
+  grid: EventInstants,
+  original: EventInstants,
+): EventInstants => {
   const localDuration = ({ start, end }: EventInstants) => localTime(end) - localTime(start);
   const elapsed = original.end.getTime() - original.start.getTime();
   const expected = elapsed + localDuration(grid) - localDuration(original);

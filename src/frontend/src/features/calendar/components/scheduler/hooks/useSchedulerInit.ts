@@ -29,13 +29,13 @@ import {
 import type {
   EventCalendarAdapter,
   CalDavExtendedProps,
-} from "../../../services/dav/EventCalendarAdapter";
+} from "../../../services/event-calendar/EventCalendarAdapter";
 import type { CalDavService } from "../../../services/dav/CalDavService";
 import type { CalDavCalendar } from "../../../services/dav/types/caldav-service";
 import type {
   EventCalendarEvent,
   EventCalendarFetchInfo,
-} from "../../../services/dav/types/event-calendar";
+} from "../../../services/event-calendar/types";
 import type { CalendarApi } from "../types";
 
 type ECEvent = EventCalendarEvent;

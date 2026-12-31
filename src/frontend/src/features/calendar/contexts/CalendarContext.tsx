@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { CalDavService } from "../services/dav/CalDavService";
-import { EventCalendarAdapter } from "../services/dav/EventCalendarAdapter";
+import { EventCalendarAdapter } from "../services/event-calendar/EventCalendarAdapter";
 import { caldavServerUrl } from "../utils/DavClient";
 import { sortCalendars } from "../utils/calendar-order";
 import { addToast, ToasterItem } from "@/features/ui/components/toaster/Toaster";

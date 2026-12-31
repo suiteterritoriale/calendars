@@ -6,14 +6,14 @@ import { act } from "react";
 import { createCalendar, DayGrid, destroyCalendar } from "@event-calendar/core";
 
 import type { CalDavService } from "../../../../services/dav/CalDavService";
-import { EventCalendarAdapter } from "../../../../services/dav/EventCalendarAdapter";
+import { EventCalendarAdapter } from "../../../../services/event-calendar/EventCalendarAdapter";
 import { parseIcs } from "../../../../services/dav/helpers/ics";
 import { toOccurrenceInstant } from "../../../../services/dav/helpers/timezone";
 import type {
   EventCalendarEvent,
   EventCalendarEventDropInfo,
   EventCalendarEventResizeInfo,
-} from "../../../../services/dav/types/event-calendar";
+} from "../../../../services/event-calendar/types";
 import { renderHook } from "../../../calendar-list/hooks/__tests__/render-hook";
 import { useSchedulerHandlers } from "../useSchedulerHandlers";
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { IcsEvent } from "ts-ics";
 
 import { EventCalendarAdapter } from "../EventCalendarAdapter";
-import type { EventCalendarEvent } from "../types/event-calendar";
+import type { EventCalendarEvent } from "../types";
 
 const icsEvent: IcsEvent = {
   uid: "uid-1",

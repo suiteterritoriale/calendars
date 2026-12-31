@@ -7,9 +7,9 @@ import { act } from "react";
 import type { IcsEvent } from "ts-ics";
 
 import { CalDavService } from "../../../../services/dav/CalDavService";
-import { EventCalendarAdapter } from "../../../../services/dav/EventCalendarAdapter";
+import { EventCalendarAdapter } from "../../../../services/event-calendar/EventCalendarAdapter";
 import { parseIcs } from "../../../../services/dav/helpers/ics";
-import type { EventCalendarEventDropInfo } from "../../../../services/dav/types/event-calendar";
+import type { EventCalendarEventDropInfo } from "../../../../services/event-calendar/types";
 import { renderHook } from "../../../calendar-list/hooks/__tests__/render-hook";
 import { useSchedulerHandlers } from "../useSchedulerHandlers";
 

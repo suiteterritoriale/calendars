@@ -13,7 +13,7 @@ import type {
 } from "ts-ics";
 import type { CalDavCalendar } from "../../services/dav/types/caldav-service";
 import type { FormTimes } from "./utils/dateFormatters";
-import type { EventCalendarAdapter } from "../../services/dav/EventCalendarAdapter";
+import type { EventCalendarAdapter } from "../../services/event-calendar/EventCalendarAdapter";
 
 /**
  * Options for deleting recurring events.
