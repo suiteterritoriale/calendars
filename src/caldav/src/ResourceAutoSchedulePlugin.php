@@ -29,6 +29,7 @@ namespace Calendars\SabreDav;
 
 use Sabre\DAV\Server;
 use Sabre\DAV\ServerPlugin;
+use Sabre\VObject\Component\VEvent;
 use Sabre\VObject\ITip\Message;
 use Sabre\VObject\Reader;
 use Sabre\CalDAV\Backend\PDO as CalDAVBackend;
@@ -349,6 +350,11 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
         // Extract time ranges from all VEVENT components
         foreach ($vcalendar->VEVENT as $vevent) {
+            // A cancelled occurrence does not need the room
+            if ($this->isCancelledEvent($vevent)) {
+                continue;
+            }
+
             // Skip transparent events
             $transp = isset($vevent->TRANSP) ? (string)$vevent->TRANSP : 'OPAQUE';
             if ($transp === 'TRANSPARENT') {
@@ -457,7 +463,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 return false;
             }
             foreach ($vcalendar->VEVENT as $vevent) {
-                if (strtoupper((string)$vevent->STATUS) !== 'CANCELLED') {
+                if (!$this->isCancelledEvent($vevent)) {
                     return false;
                 }
             }
@@ -465,6 +471,11 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
         } finally {
             $vcalendar->destroy();
         }
+    }
+
+    private function isCancelledEvent(VEvent $vevent): bool
+    {
+        return strtoupper((string)$vevent->STATUS) === 'CANCELLED';
     }
 
     /**

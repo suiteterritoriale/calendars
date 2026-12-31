@@ -13,6 +13,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+import icalendar
 import pytest
 
 from caldav.lib.error import AuthorizationError
@@ -774,6 +775,12 @@ def _put(client, url, ics):
     assert resp.status in (201, 204), resp.status
 
 
+def _master(calendar: icalendar.Calendar) -> icalendar.Event:
+    """Return the event without a RECURRENCE-ID."""
+    [master] = [e for e in calendar.walk("VEVENT") if "RECURRENCE-ID" not in e]
+    return master
+
+
 def _unfold(data):
     return data.replace("\r\n ", "").replace("\n ", "")
 
@@ -843,7 +850,7 @@ class TestLocalDelivery:
         [stale] = _events(organizer_client, mailbox_url, uid)
         assert "PARTSTAT=NEEDS-ACTION" in _unfold(stale)
 
-    def test_reply_to_a_series_with_a_cancelled_occurrence(self):
+    def test_reply_to_a_series_with_a_cancelled_occurrence(self) -> None:
         """The organizer cancels one occurrence. The guest can still accept
         the series."""
         organizer = factories.UserFactory(email=f"org-{secrets.token_hex(4)}@{DOMAIN}")
@@ -868,16 +875,13 @@ class TestLocalDelivery:
 
         copy = _copy(guest_client, uid)
         assert "STATUS:CANCELLED" in copy.data
-        # The answer is for the first component only: the master.
-        _put(
-            guest_client,
-            copy.url,
-            _unfold(copy.data).replace("PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED", 1),
-        )
+        answer = icalendar.Calendar.from_ical(copy.data)
+        _master(answer)["ATTENDEE"].params["PARTSTAT"] = "ACCEPTED"
+        _put(guest_client, copy.url, answer.to_ical())
 
         [meeting] = _events(organizer_client, url, uid)
-        accepted = rf"ATTENDEE;PARTSTAT=ACCEPTED[^:]*:mailto:{re.escape(guest.email)}"
-        assert re.search(accepted, _unfold(meeting))
+        meeting = icalendar.Calendar.from_ical(meeting)
+        assert _master(meeting)["ATTENDEE"].params["PARTSTAT"] == "ACCEPTED"
 
     def test_update_and_cancel_go_to_the_copy_in_the_user_calendar(self):
         """The copy came before the mailbox. No second copy goes into the

@@ -698,8 +698,8 @@ END:VCALENDAR"""
         ],
     )
     def test_scheduling_callback_for_a_cancelled_component(
-        self, master, override, series_method, override_first
-    ):
+        self, master: str, override: str, series_method: str, override_first: bool
+    ) -> None:
         """One cancelled occurrence gives an update to the guests of the
         series. A cancelled master cancels all. The order in the file does
         not matter. A guest of only the second occurrence gets a
@@ -710,7 +710,7 @@ END:VCALENDAR"""
         path = service.create_calendar(organizer, name="Test")
         start = datetime.now(dt_tz.utc) + timedelta(days=2)
 
-        def put(ics):
+        def put(ics: str) -> None:
             # The caldav client refuses a file that starts with an override.
             response = CalDAVHTTPClient().request(
                 "PUT",
@@ -721,7 +721,7 @@ END:VCALENDAR"""
             )
             assert response.status_code in (201, 204)
 
-        def event(start, guests, *lines):
+        def event(start: datetime, guests: list[str], *lines: str) -> str:
             return "\r\n".join(
                 [
                     "BEGIN:VEVENT",
@@ -737,7 +737,7 @@ END:VCALENDAR"""
                 ]
             )
 
-        def series(master, override):
+        def series(master: str, override: str) -> str:
             second = start + timedelta(weeks=1)
             events = [
                 event(
@@ -769,13 +769,13 @@ END:VCALENDAR"""
             server.shutdown()
             server.server_close()
 
-        assert {
-            r["headers"]["X-LS-Recipient"]: r["headers"]["X-LS-Method"]
+        assert sorted(
+            (r["headers"]["X-LS-Recipient"], r["headers"]["X-LS-Method"])
             for r in callback_data["requests"]
-        } == {
-            "mailto:series@external.test": series_method,
-            "mailto:once@external.test": "CANCEL",
-        }
+        ) == [
+            ("mailto:once@external.test", "CANCEL"),
+            ("mailto:series@external.test", series_method),
+        ]
 
     def test_scheduling_callback_fires_cancel_when_deleting_event_with_attendee(  # pylint: disable=too-many-locals,too-many-statements
         self,

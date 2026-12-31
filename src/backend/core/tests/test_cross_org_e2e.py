@@ -10,6 +10,7 @@ Requires: CalDAV server running (skipped otherwise).
 # pylint: disable=no-member,broad-exception-caught,unused-variable,too-many-lines
 
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
@@ -23,6 +24,7 @@ from rest_framework.status import (
 )
 from rest_framework.test import APIClient
 
+from caldav.calendarobjectresource import CalendarObjectResource
 from core import factories
 from core.entitlements.factory import get_entitlements_backend
 from core.models import Organization, User
@@ -33,6 +35,8 @@ pytestmark = [
     pytest.mark.django_db,
     pytest.mark.xdist_group("caldav"),
 ]
+
+WEEKLY = "RRULE:FREQ=WEEKLY;COUNT=4\r\n"
 
 
 @pytest.fixture(autouse=True)
@@ -1608,7 +1612,9 @@ class TestResourceAutoSchedule:
             f"Body: {body[:1000]}"
         )
 
-    def _room(self, org_id):
+    def _room(
+        self, org_id: str
+    ) -> tuple[Callable[..., CalendarObjectResource], Callable[[], str]]:
         """Create a room. Return a function that books it, and one that
         reads its calendar.
         """
@@ -1617,11 +1623,15 @@ class TestResourceAutoSchedule:
         resource = ResourceService().create_resource(user, "Room", "ROOM")
         calendar = CalDAVHTTPClient().get_dav_client(user).principal().calendars()[0]
 
-        def book(uid, change=lambda ical: ical):
-            ical = self._make_booking_ical(uid, uid, user.email, resource["email"])
-            return calendar.save_event(change(ical))
+        def book(
+            uid: str, *, days_ahead: int = 2, rrule: str = ""
+        ) -> CalendarObjectResource:
+            ical = self._make_booking_ical(
+                uid, uid, user.email, resource["email"], days_ahead=days_ahead
+            )
+            return calendar.save_event(ical.replace("END:VEVENT", f"{rrule}END:VEVENT"))
 
-        def read():
+        def read() -> str:
             report = self._report_resource_calendar(
                 client, resource["id"], props="<D:getetag/><C:calendar-data/>"
             )
@@ -1630,43 +1640,16 @@ class TestResourceAutoSchedule:
 
         return book, read
 
-    @pytest.mark.parametrize("rrule", ["", "RRULE:FREQ=WEEKLY;COUNT=4\r\n"])
-    def test_resource_is_free_after_its_booking_is_deleted(self, rrule):
-        """The room keeps a cancelled copy of a deleted booking. This copy
-        must not refuse a new booking for the same time.
-        """
-        book, read = self._room("res-cancel")
+    @staticmethod
+    def _cancel_second_week(
+        series: CalendarObjectResource, override_first: bool = False
+    ) -> None:
+        """Cancel one occurrence of a series with STATUS:CANCELLED."""
 
-        first = book(
-            "res-cancel-first",
-            lambda ical: ical.replace("END:VEVENT", f"{rrule}END:VEVENT"),
-        )
-        assert "UID:res-cancel-first" in read()
-        first.delete()
-        assert "STATUS:CANCELLED" in read()
-
-        book("res-cancel-second")
-        assert "UID:res-cancel-second" in read()
-
-        # The cancelled copy must not hide the active booking.
-        book("res-cancel-third")
-        assert "UID:res-cancel-third" not in read()
-
-    @pytest.mark.parametrize("override_first", [False, True])
-    def test_resource_is_busy_with_a_partly_cancelled_series(self, override_first):
-        """A series with one cancelled occurrence still blocks the room. The
-        order in the file does not matter.
-        """
-        book, read = self._room("res-partial")
-
-        def weekly(ical):
-            return ical.replace("END:VEVENT", "RRULE:FREQ=WEEKLY;COUNT=4\r\nEND:VEVENT")
-
-        def week_later(match):
+        def week_later(match: re.Match[str]) -> str:
             value = datetime.strptime(match[2], "%Y%m%dT%H%M%SZ") + timedelta(weeks=1)
             return f"{match[1]}{value.strftime('%Y%m%dT%H%M%SZ')}"
 
-        series = book("res-partial-series", weekly)
         ical = series.data
         event = ical[ical.index("BEGIN:VEVENT") : ical.index("END:VCALENDAR")]
         cancelled = re.sub(r"RRULE:.*\n", "", event)
@@ -1683,10 +1666,55 @@ class TestResourceAutoSchedule:
             {"Content-Type": "text/calendar; charset=utf-8"},
         )
         assert response.status == 204
+
+    @pytest.mark.parametrize("rrule", ["", WEEKLY])
+    def test_resource_is_free_after_its_booking_is_deleted(self, rrule: str) -> None:
+        """The room keeps a cancelled copy of a deleted booking. This copy
+        must not refuse a new booking for the same time.
+        """
+        book, read = self._room("res-cancel")
+
+        first = book("res-cancel-first", rrule=rrule)
+        assert "UID:res-cancel-first" in read()
+        first.delete()
+        assert "STATUS:CANCELLED" in read()
+
+        book("res-cancel-second")
+        assert "UID:res-cancel-second" in read()
+
+        # The cancelled copy must not hide the active booking.
+        book("res-cancel-third")
+        assert "UID:res-cancel-third" not in read()
+
+    @pytest.mark.parametrize("override_first", [False, True])
+    def test_resource_is_busy_with_a_partly_cancelled_series(
+        self, override_first: bool
+    ) -> None:
+        """A series with one cancelled occurrence still blocks the room. The
+        order in the file does not matter.
+        """
+        book, read = self._room("res-partial")
+
+        self._cancel_second_week(
+            book("res-partial-series", rrule=WEEKLY), override_first
+        )
         assert read().count("STATUS:CANCELLED") == 1
 
         book("res-partial-other")
         assert "UID:res-partial-other" not in read()
+
+    def test_resource_accepts_the_cancellation_of_a_busy_occurrence(self) -> None:
+        """The room has another meeting on one date of a series. It must
+        accept the update that cancels this date.
+        """
+        book, read = self._room("res-busy-date")
+        book("res-busy-date-other", days_ahead=9)
+        series = book("res-busy-date-series", rrule=WEEKLY)
+        assert "UID:res-busy-date-series" in read()
+
+        self._cancel_second_week(series)
+
+        assert read().count("STATUS:CANCELLED") == 1
 
     def test_cross_org_user_cannot_read_resource_calendar(self):
         """Granting same-org users read access to a resource calendar
