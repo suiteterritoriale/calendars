@@ -93,9 +93,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 const LAST_SERVER_DATE = new Date("9999-12-30T23:59:59Z");
 
-/** Give the real instant of a date. The `date` of a form event with a TZID
- * is not one, as it holds the wall-clock time. */
-function instantOf({ type, date, local }: IcsDateObject): number {
+/**
+ * Give a number to compare the times of two dates. For a date with a known
+ * TZID, it comes from the wall-clock time, not from `tzoffset`. Thus, the two
+ * instants of a repeated wall-clock time give the same number.
+ */
+function timeForComparison({ type, date, local }: IcsDateObject): number {
   if (type === "DATE" || !local || !isKnownTimezone(local.timezone)) return date.getTime();
   return fromWallClock(local.date, local.timezone).getTime();
 }
@@ -109,10 +112,13 @@ function isSameLocalTime(a: OptionalDate, b: OptionalDate): boolean {
   return a.local.timezone === b.local.timezone && a.local.date.getTime() === b.local.date.getTime();
 }
 
-/** Tell if two dates are the same time, in UTC or with any TZID. */
+/**
+ * Tell if two dates are the same time, in UTC or with any TZID. The UTC
+ * offset of a date with a known TZID has no effect.
+ */
 function isSameTime(a: OptionalDate, b: OptionalDate): boolean {
   if (isSameLocalTime(a, b)) return true;
-  return !!a && !!b && instantOf(a) === instantOf(b);
+  return !!a && !!b && timeForComparison(a) === timeForComparison(b);
 }
 
 // Order-independent structural compare. `JSON.stringify` is sensitive to
@@ -577,9 +583,12 @@ export class CalDavService {
   }
 
   /**
-   * Give a date after all the occurrences of a series, or undefined when an
-   * occurrence other than `occurrence` remains for sure. A rule can skip
-   * months or years, so the time between two dates is not known here.
+   * Give the end of the search for the occurrences of a series. The last
+   * occurrence can be on this date, so the caller must add a margin.
+   *
+   * The result is undefined when the search is not necessary: the event has
+   * no rule, or an occurrence other than `occurrence` remains for sure. A
+   * rule can skip months or years, so the time between two dates is not known.
    */
   private endToExpand(sourceEvent: IcsEvent, occurrence: Date): Date | undefined {
     const { recurrenceRule: rule, start, exceptionDates = [] } = sourceEvent;

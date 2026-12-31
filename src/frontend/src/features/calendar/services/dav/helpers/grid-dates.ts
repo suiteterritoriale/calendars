@@ -52,8 +52,9 @@ const instantsOf = (gridDate: Date, original: Date): Date[] => {
  * expected one: the original duration and the change on the grid.
  *
  * An event over the clock change can end at its local start time or before
- * it. After a drag out of that hour, no pair is possible, and the end comes
- * from the expected duration.
+ * it. After a drag out of that hour, no pair is possible. Then the end comes
+ * from the expected duration, or from the original one if the expected
+ * duration is not positive.
  */
 export const instantsFromGrid = (grid: EventInstants, original: EventInstants): EventInstants => {
   const localDuration = ({ start, end }: EventInstants) => localTime(end) - localTime(start);
@@ -63,8 +64,9 @@ export const instantsFromGrid = (grid: EventInstants, original: EventInstants): 
     Math.abs(end.getTime() - start.getTime() - expected);
 
   const starts = instantsOf(grid.start, original.start);
+  const ends = instantsOf(grid.end, original.end);
   const [first, ...others] = starts
-    .flatMap((start) => instantsOf(grid.end, original.end).map((end) => ({ start, end })))
+    .flatMap((start) => ends.map((end) => ({ start, end })))
     .filter(({ start, end }) => end > start);
   if (!first) {
     const duration = expected > 0 ? expected : elapsed;

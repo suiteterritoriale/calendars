@@ -434,9 +434,9 @@ export const useEventForm = ({
       [event?.start?.local],
       adapter.getTimezoneOffset(startDate, BROWSER_TIMEZONE),
     );
-    // When only one of the two times changes, the end keeps its offset. When
-    // both change, or if the end would come before the start, it follows the
-    // start.
+    // When only one of the two times changes, the end keeps its UTC offset.
+    // This offset must be correct for the new end, and the end must come after
+    // the start. If not, the end uses the offset of the start.
     const originalEnd = event?.end?.local;
     const isSameStart = event?.start?.local?.date.getTime() === fakeUtcStart.getTime();
     const isSameEnd = originalEnd?.date.getTime() === fakeUtcEnd.getTime();

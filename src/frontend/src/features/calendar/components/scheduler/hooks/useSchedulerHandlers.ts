@@ -22,7 +22,7 @@ import {
   withHiddenAttendees,
 } from "../../../services/dav/helpers/ics";
 import { toLocalISOString } from "../../../services/dav/helpers/grid-dates";
-import { toOccurrenceInstant } from "../../../services/dav/helpers/timezone";
+import { toOccurrenceInstant, toWallClock } from "../../../services/dav/helpers/timezone";
 import { RSVP_BLOCKER_MESSAGE_KEYS } from "../utils/rsvp";
 import { getDavErrorMessageKey } from "../utils/errors";
 
@@ -133,8 +133,9 @@ interface CalendarApi {
 }
 
 /**
- * Give the grid event after a save. Its dates are the saved ones, which can
- * differ from the grid near a DST change. The next change starts from them.
+ * Give the grid event after a save. A timed event with an end gets the saved
+ * dates, which can differ from the grid near a DST change. The next change
+ * starts from them. Other events keep the dates of the grid.
  */
 const savedGridEvent = (event: ECEvent, { start, end }: IcsEvent, etag: string): ECEvent => {
   const instants: CalDavExtendedProps["instants"] =
@@ -158,6 +159,73 @@ interface Occurrence {
   /** The wall-clock time, in UTC fields ("fake UTC"). */
   date: Date;
   instant: Date;
+}
+
+interface SeriesSplit {
+  eventUrl: string;
+  /** The calendar of the new series. */
+  calendarUrl: string;
+  source: CalDavEvent;
+  sourceEvent: IcsEvent;
+  /** The changed occurrence, which starts the new series. */
+  event: IcsEvent;
+  hidesAttendees: boolean;
+  occurrence: Occurrence;
+}
+
+interface SplitFailure {
+  step: "truncate series" | "create new series" | "delete the old series";
+  response: CalDavResponse<unknown>;
+}
+
+/**
+ * Split a series at an occurrence, for a change of "this and future". Give
+ * the step that failed, or undefined after a success.
+ *
+ * When no occurrence of the old series remains, delete the old series last.
+ * Then a failure does not lose the occurrences.
+ */
+async function replaceFutureOccurrences(
+  caldavService: CalDavService,
+  { eventUrl, calendarUrl, source, sourceEvent, event, hidesAttendees, occurrence }: SeriesSplit,
+): Promise<SplitFailure | undefined> {
+  // One PUT sets UNTIL and removes the later overrides and EXDATEs, so that
+  // no override stays without its occurrence.
+  const truncated = await caldavService.truncateRecurringSeries(
+    eventUrl,
+    occurrence.instant,
+    sourceEvent.uid,
+    source.etag,
+  );
+  if (!truncated.success) return { step: "truncate series", response: truncated };
+
+  const newSeries = splitSeries(
+    source.data.events ?? [],
+    sourceEvent,
+    withHiddenAttendees(
+      {
+        ...event,
+        uid: crypto.randomUUID(),
+        recurrenceId: undefined,
+        recurrenceRule: sourceEvent.recurrenceRule,
+        sequence: 0,
+      },
+      hidesAttendees,
+    ),
+    occurrence.date,
+    occurrence.instant,
+  );
+  const created = await caldavService.createEvent({
+    calendarUrl,
+    event: newSeries.master,
+    overrides: newSeries.overrides,
+  });
+  if (!created.success) return { step: "create new series", response: created };
+
+  // The new series replaces all the occurrences of the old one.
+  if (!truncated.data?.shouldDeleteEntireEvent) return undefined;
+  const deleted = await deleteReplacedSeries(caldavService, eventUrl, source.etag, created.data);
+  return deleted.success ? undefined : { step: "delete the old series", response: deleted };
 }
 
 interface UseSchedulerHandlersProps {
@@ -192,12 +260,13 @@ export const useSchedulerHandlers = ({
     useState<PendingRecurringAction | null>(null);
 
   /**
-   * Handle event drop (drag & drop to new time/date).
-   * For recurring events, shows a prompt before applying changes.
+   * Save a drag or a resize. For a recurring event, ask first which
+   * occurrences to change.
    */
-  const handleEventDrop = useCallback(
-    async (info: EventCalendarEventDropInfo) => {
+  const handleGridChange = useCallback(
+    async ({ type, info }: PendingRecurringAction) => {
       const extProps = info.event.extendedProps as CalDavExtendedProps;
+      const isDrop = type === "drop";
 
       if (!extProps?.eventUrl) {
         console.error("No eventUrl in extendedProps, cannot update");
@@ -207,7 +276,7 @@ export const useSchedulerHandlers = ({
 
       // If recurring, defer to the recurring edit modal
       if (extProps.recurrenceRule) {
-        setPendingRecurringAction({ type: "drop", info });
+        setPendingRecurringAction({ type, info });
         return;
       }
 
@@ -223,7 +292,7 @@ export const useSchedulerHandlers = ({
         });
 
         if (!result.success) {
-          console.error("Failed to update event:", result.error);
+          console.error(`Failed to ${isDrop ? "update" : "resize"} event:`, result.error);
           addErrorToast(t(getDavErrorMessageKey(result, "calendar.error.updateEvent")));
           info.revert();
           return;
@@ -237,64 +306,21 @@ export const useSchedulerHandlers = ({
           calendarRef.current?.refetchEvents();
         }
       } catch (error) {
-        console.error("Error updating event:", error);
+        console.error(`Error ${isDrop ? "updating" : "resizing"} event:`, error);
         info.revert();
       }
     },
     [adapter, caldavService, calendarRef, t],
   );
 
-  /**
-   * Handle event resize (change duration).
-   * For recurring events, shows a prompt before applying changes.
-   */
+  const handleEventDrop = useCallback(
+    (info: EventCalendarEventDropInfo) => handleGridChange({ type: "drop", info }),
+    [handleGridChange],
+  );
+
   const handleEventResize = useCallback(
-    async (info: EventCalendarEventResizeInfo) => {
-      const extProps = info.event.extendedProps as CalDavExtendedProps;
-
-      if (!extProps?.eventUrl) {
-        console.error("No eventUrl in extendedProps, cannot update");
-        info.revert();
-        return;
-      }
-
-      // If recurring, defer to the recurring edit modal
-      if (extProps.recurrenceRule) {
-        setPendingRecurringAction({ type: "resize", info });
-        return;
-      }
-
-      try {
-        const icsEvent = adapter.toIcsEvent(info.event as EventCalendarEvent, {
-          defaultTimezone: extProps.timezone || BROWSER_TIMEZONE,
-        });
-
-        const result = await caldavService.updateEvent({
-          eventUrl: extProps.eventUrl,
-          event: icsEvent,
-          etag: extProps.etag,
-        });
-
-        if (!result.success) {
-          console.error("Failed to resize event:", result.error);
-          addErrorToast(t(getDavErrorMessageKey(result, "calendar.error.updateEvent")));
-          info.revert();
-          return;
-        }
-
-        // With no ETag, the grid cannot write again. Read the event instead.
-        const etag = result.data?.etag;
-        if (etag) {
-          calendarRef.current?.updateEvent(savedGridEvent(info.event, icsEvent, etag));
-        } else {
-          calendarRef.current?.refetchEvents();
-        }
-      } catch (error) {
-        console.error("Error resizing event:", error);
-        info.revert();
-      }
-    },
-    [adapter, caldavService, calendarRef, t],
+    (info: EventCalendarEventResizeInfo) => handleGridChange({ type: "resize", info }),
+    [handleGridChange],
   );
 
   /**
@@ -435,9 +461,7 @@ export const useSchedulerHandlers = ({
        * UTC) and its real instant.
        */
       const getOccurrence = (): Occurrence => {
-        const original = [originalEvent?.recurrenceId?.value, originalEvent?.start];
-        // Fallback to form event start
-        const value = original.find((v) => v?.date) ?? event.start;
+        const value = originalEvent?.recurrenceId?.value ?? originalEvent?.start ?? event.start;
         return { date: new Date(value.date), instant: toOccurrenceInstant(value) };
       };
 
@@ -469,62 +493,17 @@ export const useSchedulerHandlers = ({
           throw new Error("Source event not found");
         }
 
-        // Use the ORIGINAL occurrence for the UNTIL boundary
-        const { date: occurrenceDate, instant } = getOccurrence();
-
-        // Truncate the original series: sets UNTIL, removes overrides and
-        // EXDATEs >= cutoff in one atomic PUT (prevents orphan overrides).
-        const truncateResult = await caldavService.truncateRecurringSeries(
-          modalState.eventUrl,
-          instant,
-          event.uid,
-          fetchResult.data.etag,
-        );
-
-        if (!truncateResult.success) {
-          throw davFailure(truncateResult, "Failed to truncate series");
-        }
-
-        // Create a new recurring event starting from the modified occurrence
-        const newSeriesEvent = withHiddenAttendees(
-          {
-            ...event,
-            uid: crypto.randomUUID(),
-            recurrenceId: undefined,
-            recurrenceRule: sourceEvent.recurrenceRule,
-            sequence: 0,
-          },
-          savedHidesAttendees(event, originalEvent, sourceIcsEvents),
-        );
-
-        const newSeries = splitSeries(
-          sourceIcsEvents,
-          sourceEvent,
-          newSeriesEvent,
-          occurrenceDate,
-          instant,
-        );
-        const createResult = await caldavService.createEvent({
+        const failure = await replaceFutureOccurrences(caldavService, {
+          eventUrl: modalState.eventUrl,
           calendarUrl: targetCalendarUrl,
-          event: newSeries.master,
-          overrides: newSeries.overrides,
+          source: fetchResult.data,
+          sourceEvent,
+          event,
+          hidesAttendees: savedHidesAttendees(event, originalEvent, sourceIcsEvents),
+          occurrence: getOccurrence(),
         });
-
-        if (!createResult.success) {
-          throw davFailure(createResult, "Failed to create new series");
-        }
-
-        // The new series replaces all the occurrences of the old one.
-        if (truncateResult.data?.shouldDeleteEntireEvent) {
-          const deleteResult = await deleteReplacedSeries(
-            caldavService,
-            modalState.eventUrl,
-            fetchResult.data.etag,
-            createResult.data,
-          );
-          if (!deleteResult.success) {
-            throw davFailure(deleteResult, "Failed to delete the old series");
-          }
+        if (failure) {
+          throw davFailure(failure.response, `Failed to ${failure.step}`);
         }
       } else {
         // 'all' or undefined: update the entire event/series.
@@ -805,9 +784,7 @@ export const useSchedulerHandlers = ({
     ): Occurrence | null => {
       const tz = extProps.timezone || BROWSER_TIMEZONE;
 
-      // If already an override instance, use its recurrenceId.
-      // SabreDAV expand returns recurrenceId in real UTC, but we need fake UTC
-      // (UTC components = local timezone time) for EXDATE/RECURRENCE-ID generation.
+      // An override has its original time in recurrenceId.
       if (extProps.recurrenceId) {
         // For all-day events, recurrenceId from SabreDAV is already midnight UTC
         // representing a pure date. No timezone conversion needed (would corrupt it).
@@ -821,19 +798,7 @@ export const useSchedulerHandlers = ({
           );
           return { date, instant: date };
         }
-        // For timed events, convert real UTC → fake UTC
-        const components = adapter.getDateComponentsInTimezone(extProps.recurrenceId, tz);
-        const date = new Date(
-          Date.UTC(
-            components.year,
-            components.month - 1,
-            components.day,
-            components.hours,
-            components.minutes,
-            components.seconds,
-          ),
-        );
-        return { date, instant: extProps.recurrenceId };
+        return { date: toWallClock(extProps.recurrenceId, tz), instant: extProps.recurrenceId };
       }
 
       // Convert the old event through the adapter to get fake UTC date
@@ -925,72 +890,26 @@ export const useSchedulerHandlers = ({
             return;
           }
 
-          // Truncate the original series: sets UNTIL, removes overrides and
-          // EXDATEs >= cutoff in one atomic PUT (prevents orphan overrides).
-          const truncateResult = await caldavService.truncateRecurringSeries(
-            eventUrl,
-            occurrence.instant,
-            extProps.uid,
-            fetchResult.data.etag,
-          );
-
-          if (!truncateResult.success) {
-            addErrorToast(t(getDavErrorMessageKey(truncateResult, "calendar.error.updateEvent")));
-            info.revert();
-            return;
-          }
-
           // Create new series with the dragged event's new times
           const newIcsEvent = adapter.toIcsEvent(info.event as EventCalendarEvent, {
             defaultTimezone: tz,
           });
 
-          // A drag does not change the setting: the current series decides.
-          const newSeriesEvent = withHiddenAttendees(
-            {
-              ...newIcsEvent,
-              uid: crypto.randomUUID(),
-              recurrenceId: undefined,
-              recurrenceRule: sourceEvent.recurrenceRule,
-              sequence: 0,
-            },
-            meetingHidesAttendees(sourceIcsEvents, extProps.uid),
-          );
-
-          const calUrl = extProps.calendarUrl || calendarUrl;
-          const newSeries = splitSeries(
-            sourceIcsEvents,
+          const failure = await replaceFutureOccurrences(caldavService, {
+            eventUrl,
+            calendarUrl: extProps.calendarUrl || calendarUrl,
+            source: fetchResult.data,
             sourceEvent,
-            newSeriesEvent,
-            occurrence.date,
-            occurrence.instant,
-          );
-          const createResult = await caldavService.createEvent({
-            calendarUrl: calUrl,
-            event: newSeries.master,
-            overrides: newSeries.overrides,
+            event: newIcsEvent,
+            // A drag does not change the setting: the current series decides.
+            hidesAttendees: meetingHidesAttendees(sourceIcsEvents, extProps.uid),
+            occurrence,
           });
-
-          if (!createResult.success) {
-            addErrorToast(t(getDavErrorMessageKey(createResult, "calendar.error.updateEvent")));
+          if (failure) {
+            addErrorToast(t(getDavErrorMessageKey(failure.response, "calendar.error.updateEvent")));
             info.revert();
+            if (failure.step === "delete the old series") calendarRef.current?.refetchEvents();
             return;
-          }
-
-          // The new series replaces all the occurrences of the old one.
-          if (truncateResult.data?.shouldDeleteEntireEvent) {
-            const deleteResult = await deleteReplacedSeries(
-              caldavService,
-              eventUrl,
-              fetchResult.data.etag,
-              createResult.data,
-            );
-            if (!deleteResult.success) {
-              addErrorToast(t(getDavErrorMessageKey(deleteResult, "calendar.error.updateEvent")));
-              info.revert();
-              calendarRef.current?.refetchEvents();
-              return;
-            }
           }
         } else {
           // 'all': Fetch source event, compute delta, apply to source
