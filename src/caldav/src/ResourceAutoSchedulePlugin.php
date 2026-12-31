@@ -406,7 +406,8 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Check for overlapping events in a calendar. Cancelled events do not count.
+     * Check for overlapping events in a calendar. Ignore an event only when all
+     * its VEVENT components are cancelled.
      *
      * @param array $calendarId [calendarId, instanceId]
      * @param int $startTs Start timestamp
@@ -448,9 +449,9 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Tell if all the components of an event are cancelled.
+     * Return true when the data has at least one VEVENT and all are cancelled.
      *
-     * A series with only some cancelled occurrences is still active.
+     * A series with only some cancelled occurrences still blocks the room.
      *
      * @param string|resource $calendarData
      * @return bool

@@ -14,10 +14,12 @@
  * occurrence takes the alarms of the master of the copy, if the copy has a
  * master.
  *
- * One cancelled occurrence does not cancel the series. SabreDAV reads the
- * last STATUS of the file as the status of the meeting. This broker reads the
- * STATUS of the master. Without a master, the meeting is cancelled when all its
- * occurrences are cancelled. The attendees that still have an active occurrence
+ * The STATUS of the master tells if the meeting is cancelled. Without a
+ * master, the meeting is cancelled when all its occurrences are cancelled.
+ * SabreDAV uses the last STATUS in the file, so its result depends on the
+ * order of the events.
+ *
+ * A guest of only cancelled occurrences gets a cancellation. The other guests
  * get an update, and can reply.
  *
  * When the meeting hides its guest list, each message to a guest lists
@@ -61,11 +63,11 @@ class ITipBroker extends Broker
     {
         $eventInfo = parent::parseEventInfo($calendar);
         $instances = $eventInfo['instances'];
-        $active = array_filter(
-            isset($instances['master']) ? [$instances['master']] : $instances,
-            fn ($vevent) => !$this->isCancelled($vevent)
-        );
-        $eventInfo['status'] = $active ? null : 'CANCELLED';
+        $cancelled = isset($instances['master'])
+            ? $this->isCancelled($instances['master'])
+            : array_all($instances, $this->isCancelled(...));
+        $eventInfo['status'] = $cancelled ? 'CANCELLED' : null;
+
         // SabreDAV stores the time range of the first event of a message. The
         // master must come first, so that the range includes the full series.
         foreach ($eventInfo['attendees'] as &$attendee) {
@@ -78,12 +80,17 @@ class ITipBroker extends Broker
     }
 
     /**
-     * Remove the attendees that have only cancelled occurrences. They get a
-     * CANCEL message.
+     * Keep the guests that have an active occurrence.
+     *
+     * SabreDAV sends a cancellation to a guest that is in the old version of
+     * the meeting but not in the new version.
      */
     private function withoutCancelledInvitations(array $eventInfo): array
     {
         $cancelled = array_filter($eventInfo['instances'] ?? [], $this->isCancelled(...));
+        if (!$cancelled) {
+            return $eventInfo;
+        }
         $eventInfo['attendees'] = array_filter(
             $eventInfo['attendees'],
             fn ($attendee) => (bool) array_diff_key($attendee['instances'], $cancelled)

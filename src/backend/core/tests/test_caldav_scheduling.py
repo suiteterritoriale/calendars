@@ -701,9 +701,9 @@ END:VCALENDAR"""
         self, master: str, override: str, series_method: str, override_first: bool
     ) -> None:
         """One cancelled occurrence gives an update to the guests of the
-        series. A cancelled master cancels all. The order in the file does
-        not matter. A guest of only the second occurrence gets a
-        cancellation in both cases.
+        series. A cancelled master cancels all. A guest of only the second
+        occurrence gets a cancellation in both cases. The order of the events
+        does not change who gets an update or a cancellation.
         """
         organizer = factories.UserFactory(email="one-cancelled@example.com")
         service = CalendarService()
