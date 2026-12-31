@@ -11,6 +11,7 @@ Requires: CalDAV server running (skipped otherwise).
 
 import copy
 import re
+import threading
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
@@ -32,6 +33,7 @@ from core.entitlements.factory import get_entitlements_backend
 from core.models import Organization, User
 from core.services.caldav_service import CalDAVHTTPClient, CalendarService
 from core.services.resource_service import ResourceProvisioningError, ResourceService
+from core.tests.test_caldav_scheduling import create_test_server
 
 pytestmark = [
     pytest.mark.django_db,
@@ -1711,6 +1713,41 @@ class TestResourceAutoSchedule:
         # The cancelled copy must not hide the active booking.
         book("res-cancel-third")
         assert "UID:res-cancel-third" not in read()
+
+    @pytest.mark.parametrize("change", ["delete", "remove the room"])
+    def test_resource_gets_no_email(self, change: str) -> None:
+        """Django gets no message for the room. The other guests keep theirs."""
+        book, read = self._room("res-email")
+        server, _, callbacks = create_test_server()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            event = book("res-email", "ATTENDEE:mailto:guest@external.test")
+            event.load()
+            [saved] = icalendar.Calendar.from_ical(event.data).walk("VEVENT")
+            room, guest = saved["ATTENDEE"]
+            assert "PARTSTAT=ACCEPTED" in read()
+
+            if change == "delete":
+                event.delete()
+            else:
+                saved["ATTENDEE"] = guest
+                calendar = icalendar.Calendar.from_ical(event.data)
+                calendar.subcomponents = [saved]
+                self._put(event, calendar)
+            assert "STATUS:CANCELLED" in read()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        sent = [
+            (request["headers"]["X-LS-Method"], request["headers"]["X-LS-Recipient"])
+            for request in callbacks["requests"]
+        ]
+        expected = ["REQUEST", "CANCEL"] if change == "delete" else ["REQUEST"]
+        assert sent == [(method, "mailto:guest@external.test") for method in expected]
+        # 1.2 is a local delivery, and 1.1 is a message to Django.
+        assert room.params["SCHEDULE-STATUS"].startswith("1.2")
+        assert guest.params["SCHEDULE-STATUS"].startswith("1.1")
 
     @pytest.mark.parametrize("override_first", [False, True])
     def test_resource_is_busy_with_a_partly_cancelled_series(

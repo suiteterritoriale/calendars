@@ -21,8 +21,8 @@
  *     propagation, preventing scheduleLocalDelivery from delivering
  *     a declined message at all.
  *
- * Sets $message->scheduleStatus before HttpCallbackIMipPlugin runs, which
- * prevents email delivery to resource addresses.
+ * $message->scheduleStatus does not prevent an email. HttpCallbackIMipPlugin
+ * finds the resource addresses itself, and sends nothing to them.
  */
 
 namespace Calendars\SabreDav;
