@@ -29,9 +29,12 @@ namespace Calendars\SabreDav;
 
 use Sabre\DAV\Server;
 use Sabre\DAV\ServerPlugin;
+use Sabre\VObject\Component\VCalendar;
 use Sabre\VObject\Component\VEvent;
 use Sabre\VObject\ITip\Message;
 use Sabre\VObject\Reader;
+use Sabre\VObject\Recur\EventIterator;
+use Sabre\VObject\Recur\NoInstancesException;
 use Sabre\CalDAV\Backend\PDO as CalDAVBackend;
 
 class ResourceAutoSchedulePlugin extends ServerPlugin
@@ -328,7 +331,11 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Check if the resource has a conflict with the incoming event.
+     * Check if the resource is busy on a date of the incoming event.
+     *
+     * One busy date is a conflict for the full series. The check ignores the
+     * dates that ended. It covers at least one year from the first date that
+     * needs the resource. When it fails, the resource counts as busy.
      *
      * @param array $principal
      * @param Message $message
@@ -340,54 +347,120 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
             return false;
         }
 
-        $vcalendar = $message->message;
-
-        // Get the resource's calendar
         $calendarId = $this->getResourceCalendarId($principal['uri']);
         if (!$calendarId) {
             return false; // No calendar = no conflicts
         }
 
-        // Extract time ranges from all VEVENT components
-        foreach ($vcalendar->VEVENT as $vevent) {
-            // A cancelled occurrence does not need the room
-            if ($this->isCancelledEvent($vevent)) {
-                continue;
-            }
+        try {
+            $times = $this->busyTimes($message->message, time());
 
-            // Skip transparent events
-            $transp = isset($vevent->TRANSP) ? (string)$vevent->TRANSP : 'OPAQUE';
-            if ($transp === 'TRANSPARENT') {
-                continue;
-            }
+            return $times && $this->isBusyAt($calendarId, $times, $message->uid);
+        } catch (\Exception $e) {
+            error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
+            return true;
+        }
+    }
 
-            $dtstart = $vevent->DTSTART ? $vevent->DTSTART->getDateTime() : null;
-            $dtend = null;
-
-            if (isset($vevent->DTEND)) {
-                $dtend = $vevent->DTEND->getDateTime();
-            } elseif (isset($vevent->DURATION)) {
-                $dtend = clone $dtstart;
-                $dtend->add($vevent->DURATION->getDateInterval());
-            }
-
-            if (!$dtstart || !$dtend) {
-                continue;
-            }
-
-            // Query for overlapping events in the resource's calendar
-            $startTs = $dtstart->getTimestamp();
-            $endTs = $dtend->getTimestamp();
-
-            // Get UID of the incoming event to exclude updates to the same event
-            $uid = isset($vevent->UID) ? (string)$vevent->UID : null;
-
-            if ($this->hasOverlappingEvents($calendarId, $startTs, $endTs, $uid)) {
-                return true;
+    /**
+     * List the times of an event that overlap a period and need the resource.
+     *
+     * Cancelled and transparent dates do not need the resource. An override
+     * replaces the date of its RECURRENCE-ID. By default, the period ends one
+     * year after the first time that the method finds.
+     *
+     * @return list<array{int, int}> start and end timestamps
+     */
+    private function busyTimes(VCalendar $vcalendar, int $from, ?int $until = null): array
+    {
+        $vevents = $vcalendar->select('VEVENT');
+        $overridden = [];
+        foreach ($vevents as $vevent) {
+            if (isset($vevent->{'RECURRENCE-ID'})) {
+                $overridden[$vevent->{'RECURRENCE-ID'}->getDateTime()->getTimestamp()] = true;
             }
         }
 
-        return false;
+        $times = [];
+        foreach ($vevents as $vevent) {
+            if ($this->isCancelledEvent($vevent) || strtoupper((string)$vevent->TRANSP) === 'TRANSPARENT') {
+                continue;
+            }
+            $isOverride = isset($vevent->{'RECURRENCE-ID'});
+            $duration = $this->duration($vevent);
+            foreach ($this->iterators($vevent) as $dates) {
+                $mayBeUnordered = isset($vevent->RDATE) && !$dates->isInfinite();
+                for (; $dates->valid(); $dates->next()) {
+                    $date = $dates->getDtStart();
+                    $start = $date->getTimestamp();
+                    if ($until !== null && $start >= $until) {
+                        if ($mayBeUnordered) {
+                            continue;
+                        }
+                        break;
+                    }
+                    $end = $date->add($duration)->getTimestamp();
+                    if ($end <= $from || (!$isOverride && isset($overridden[$start]))) {
+                        continue;
+                    }
+                    $times[] = [$start, $end];
+                    $until ??= strtotime('+1 year', max($start, $from));
+                }
+            }
+        }
+        return $times;
+    }
+
+    /**
+     * Return the iterators that together give all the dates of one VEVENT.
+     *
+     * EventIterator skips the date of a RECURRENCE-ID, so remove this property
+     * from an override. It ignores the RRULE of an event with an RDATE, so the
+     * rule has its own iterator.
+     *
+     * @return list<EventIterator>
+     */
+    private function iterators(VEvent $vevent): array
+    {
+        if (isset($vevent->{'RECURRENCE-ID'})) {
+            $vevent = clone $vevent;
+            $vevent->remove('RECURRENCE-ID');
+        }
+        $vevents = [$vevent];
+        if (isset($vevent->RRULE, $vevent->RDATE)) {
+            $rule = clone $vevent;
+            $rule->remove('RDATE');
+            $vevents[] = $rule;
+        }
+
+        $iterators = [];
+        foreach ($vevents as $source) {
+            try {
+                $iterators[] = new EventIterator($source);
+            } catch (NoInstancesException) {
+                // The event has no dates, for example when all are deleted.
+            }
+        }
+        return $iterators;
+    }
+
+    /**
+     * Return the duration of an event.
+     *
+     * A DTEND gives an exact number of seconds. A DURATION in days ends at the
+     * same local time, also when the clock changes. EventIterator::getDtEnd()
+     * is wrong in these cases.
+     */
+    private function duration(VEvent $vevent): \DateInterval
+    {
+        if (isset($vevent->DURATION)) {
+            return $vevent->DURATION->getDateInterval();
+        }
+        if (!isset($vevent->DTEND)) {
+            return new \DateInterval($vevent->DTSTART->hasTime() ? 'PT0S' : 'P1D');
+        }
+        $seconds = $vevent->DTEND->getDateTime()->getTimestamp() - $vevent->DTSTART->getDateTime()->getTimestamp();
+        return new \DateInterval('PT' . max(0, $seconds) . 'S');
     }
 
     /**
@@ -406,72 +479,57 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Check for overlapping events in a calendar. Ignore an event only when all
-     * its VEVENT components are cancelled.
+     * Check if an event of the calendar overlaps one of the times.
      *
-     * @param array $calendarId [calendarId, instanceId]
-     * @param int $startTs Start timestamp
-     * @param int $endTs End timestamp
+     * @param array|int $calendarId [calendarId, instanceId] or calendarId
+     * @param non-empty-list<array{int, int}> $times
      * @param string|null $excludeUid UID to exclude (for updates)
-     * @return bool
      */
-    private function hasOverlappingEvents($calendarId, $startTs, $endTs, $excludeUid = null)
+    private function isBusyAt($calendarId, array $times, ?string $excludeUid): bool
     {
-        try {
-            // Normalize calendarId: SabreDAV may return an array [id, instanceId]
-            // or a scalar integer depending on the version/backend.
-            $calId = is_array($calendarId) ? $calendarId[0] : $calendarId;
+        $starts = array_column($times, 0);
+        $ends = array_column($times, 1);
 
-            // Use calendarobjects table directly for conflict check
-            // firstoccurence and lastoccurence are Unix timestamps stored by SabreDAV
-            $sql = 'SELECT calendardata FROM calendarobjects'
-                . ' WHERE calendarid = ?'
-                . ' AND firstoccurence < ? AND lastoccurence > ?';
-            $params = [$calId, $endTs, $startTs];
+        $from = min($starts);
+        $until = max($ends);
 
-            if ($excludeUid) {
-                $sql .= ' AND uid != ?';
-                $params[] = $excludeUid;
-            }
+        // SabreDAV stores the range from the first to the last date of an
+        // event. This range can miss a moved date, an RDATE, and the dates of a
+        // file without a master. Its end can be too early when the clock
+        // changes, so the query adds one day.
+        $stmt = $this->pdo->prepare(
+            'SELECT calendardata FROM calendarobjects'
+            . ' WHERE calendarid = ? AND uid IS DISTINCT FROM ?'
+            . " AND (position('RECURRENCE-ID'::bytea IN calendardata) > 0"
+            . " OR position('RDATE'::bytea IN calendardata) > 0 OR EXISTS ("
+            . '   SELECT 1 FROM unnest(CAST(? AS bigint[]), CAST(? AS bigint[])) AS busy(starts, ends)'
+            . '   WHERE firstoccurence < busy.ends AND lastoccurence + 86400 > busy.starts))'
+        );
+        $stmt->execute([
+            is_array($calendarId) ? $calendarId[0] : $calendarId,
+            $excludeUid,
+            '{' . implode(',', $starts) . '}',
+            '{' . implode(',', $ends) . '}',
+        ]);
 
-            $stmt = $this->pdo->prepare($sql);
-            $stmt->execute($params);
-            while (($data = $stmt->fetchColumn()) !== false) {
-                if (!$this->isCancelled($data)) {
+        while (($data = $stmt->fetchColumn()) !== false) {
+            $vcalendar = Reader::read($data);
+            try {
+                if (!isset($vcalendar->VEVENT)) {
                     return true;
                 }
-            }
-            return false;
-        } catch (\Exception $e) {
-            error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
-            return true; // Fail-closed: reject booking if check fails
-        }
-    }
-
-    /**
-     * Return true when the data has at least one VEVENT and all are cancelled.
-     *
-     * A series with only some cancelled occurrences still blocks the room.
-     *
-     * @param string|resource $calendarData
-     * @return bool
-     */
-    private function isCancelled($calendarData)
-    {
-        $vcalendar = Reader::read($calendarData);
-        try {
-            if (!isset($vcalendar->VEVENT)) {
-                return false;
-            }
-            foreach ($vcalendar->VEVENT as $vevent) {
-                if (!$this->isCancelledEvent($vevent)) {
-                    return false;
+                foreach ($this->busyTimes($vcalendar, $from, $until) as [$start, $end]) {
+                    foreach ($times as [$newStart, $newEnd]) {
+                        if ($start < $newEnd && $end > $newStart) {
+                            return true;
+                        }
+                    }
                 }
+            } finally {
+                $vcalendar->destroy();
             }
-            return true;
-        } finally {
-            $vcalendar->destroy();
         }
+        return false;
     }
 
     private function isCancelledEvent(VEvent $vevent): bool
