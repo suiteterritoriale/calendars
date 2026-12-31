@@ -167,6 +167,12 @@ When an event with attendees is deleted:
 2. Attendees receive a cancellation email
    (`calendar_invitation_cancel.html`)
 
+A client can also cancel one date of a series with `STATUS:CANCELLED` on
+that date. Attendees of the other dates receive an update, and can still
+reply. An attendee of only that date receives a cancellation. When the main
+event of the series has `STATUS:CANCELLED`, the full series is cancelled (see
+`ITipBroker`).
+
 ## Hidden guest list
 
 The organizer can hide the guest list from the guests. The event then

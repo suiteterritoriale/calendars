@@ -29,6 +29,7 @@ namespace Calendars\SabreDav;
 
 use Sabre\DAV\Server;
 use Sabre\DAV\ServerPlugin;
+use Sabre\VObject\Component\VEvent;
 use Sabre\VObject\ITip\Message;
 use Sabre\VObject\Reader;
 use Sabre\CalDAV\Backend\PDO as CalDAVBackend;
@@ -349,6 +350,11 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
         // Extract time ranges from all VEVENT components
         foreach ($vcalendar->VEVENT as $vevent) {
+            // A cancelled occurrence does not need the room
+            if ($this->isCancelledEvent($vevent)) {
+                continue;
+            }
+
             // Skip transparent events
             $transp = isset($vevent->TRANSP) ? (string)$vevent->TRANSP : 'OPAQUE';
             if ($transp === 'TRANSPARENT') {
@@ -400,7 +406,8 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Check for overlapping events in a calendar.
+     * Check for overlapping events in a calendar. Ignore an event only when all
+     * its VEVENT components are cancelled.
      *
      * @param array $calendarId [calendarId, instanceId]
      * @param int $startTs Start timestamp
@@ -417,7 +424,7 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
             // Use calendarobjects table directly for conflict check
             // firstoccurence and lastoccurence are Unix timestamps stored by SabreDAV
-            $sql = 'SELECT COUNT(*) FROM calendarobjects'
+            $sql = 'SELECT calendardata FROM calendarobjects'
                 . ' WHERE calendarid = ?'
                 . ' AND firstoccurence < ? AND lastoccurence > ?';
             $params = [$calId, $endTs, $startTs];
@@ -429,11 +436,47 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
             $stmt = $this->pdo->prepare($sql);
             $stmt->execute($params);
-            return (int)$stmt->fetchColumn() > 0;
+            while (($data = $stmt->fetchColumn()) !== false) {
+                if (!$this->isCancelled($data)) {
+                    return true;
+                }
+            }
+            return false;
         } catch (\Exception $e) {
             error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
             return true; // Fail-closed: reject booking if check fails
         }
+    }
+
+    /**
+     * Return true when the data has at least one VEVENT and all are cancelled.
+     *
+     * A series with only some cancelled occurrences still blocks the room.
+     *
+     * @param string|resource $calendarData
+     * @return bool
+     */
+    private function isCancelled($calendarData)
+    {
+        $vcalendar = Reader::read($calendarData);
+        try {
+            if (!isset($vcalendar->VEVENT)) {
+                return false;
+            }
+            foreach ($vcalendar->VEVENT as $vevent) {
+                if (!$this->isCancelledEvent($vevent)) {
+                    return false;
+                }
+            }
+            return true;
+        } finally {
+            $vcalendar->destroy();
+        }
+    }
+
+    private function isCancelledEvent(VEvent $vevent): bool
+    {
+        return strtoupper((string)$vevent->STATUS) === 'CANCELLED';
     }
 
     /**

@@ -14,6 +14,14 @@
  * occurrence takes the alarms of the master of the copy, if the copy has a
  * master.
  *
+ * The STATUS of the master tells if the meeting is cancelled. Without a
+ * master, the meeting is cancelled when all its occurrences are cancelled.
+ * SabreDAV uses the last STATUS in the file, so its result depends on the
+ * order of the events.
+ *
+ * A guest of only cancelled occurrences gets a cancellation. The other guests
+ * get an update, and can reply.
+ *
  * When the meeting hides its guest list, each message to a guest lists
  * only this guest among the people (see HiddenGuestList). A change of this
  * setting alone is not significant: it sends no email, but the local
@@ -38,13 +46,61 @@ class ITipBroker extends Broker
 
     protected function parseEventForOrganizer(VCalendar $calendar, array $eventInfo, array $oldEventInfo)
     {
-        $messages = parent::parseEventForOrganizer($calendar, $eventInfo, $oldEventInfo);
+        $messages = parent::parseEventForOrganizer(
+            $calendar,
+            $this->withoutCancelledInvitations($eventInfo),
+            $this->withoutCancelledInvitations($oldEventInfo)
+        );
         if (HiddenGuestList::isHidden($calendar)) {
             foreach ($messages as $message) {
                 HiddenGuestList::filterMessage($message->message, $message->recipient, $eventInfo['organizer']);
             }
         }
         return $messages;
+    }
+
+    protected function parseEventInfo(?VCalendar $calendar = null)
+    {
+        $eventInfo = parent::parseEventInfo($calendar);
+        $instances = $eventInfo['instances'];
+        $cancelled = isset($instances['master'])
+            ? $this->isCancelled($instances['master'])
+            : array_all($instances, $this->isCancelled(...));
+        $eventInfo['status'] = $cancelled ? 'CANCELLED' : null;
+
+        // SabreDAV stores the time range of the first event of a message. The
+        // master must come first, so that the range includes the full series.
+        foreach ($eventInfo['attendees'] as &$attendee) {
+            if (isset($attendee['instances']['master'])) {
+                $attendee['instances'] = ['master' => $attendee['instances']['master']] + $attendee['instances'];
+            }
+        }
+        unset($attendee);
+        return $eventInfo;
+    }
+
+    /**
+     * Keep the guests that have an active occurrence.
+     *
+     * SabreDAV sends a cancellation to a guest that is in the old version of
+     * the meeting but not in the new version.
+     */
+    private function withoutCancelledInvitations(array $eventInfo): array
+    {
+        $cancelled = array_filter($eventInfo['instances'] ?? [], $this->isCancelled(...));
+        if (!$cancelled) {
+            return $eventInfo;
+        }
+        $eventInfo['attendees'] = array_filter(
+            $eventInfo['attendees'],
+            fn ($attendee) => (bool) array_diff_key($attendee['instances'], $cancelled)
+        );
+        return $eventInfo;
+    }
+
+    private function isCancelled(VEvent $vevent): bool
+    {
+        return 'CANCELLED' === strtoupper((string) $vevent->STATUS);
     }
 
     protected function processMessageRequest(Message $itipMessage, ?VCalendar $existingObject = null)

@@ -9,11 +9,14 @@ Requires: CalDAV server running (skipped otherwise).
 
 # pylint: disable=no-member,broad-exception-caught,unused-variable,too-many-lines
 
+import copy
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
+import icalendar
 import pytest
 from rest_framework.status import (
     HTTP_201_CREATED,
@@ -23,6 +26,7 @@ from rest_framework.status import (
 )
 from rest_framework.test import APIClient
 
+from caldav.calendarobjectresource import CalendarObjectResource
 from core import factories
 from core.entitlements.factory import get_entitlements_backend
 from core.models import Organization, User
@@ -1607,6 +1611,112 @@ class TestResourceAutoSchedule:
             "Schedule\\Plugin::scheduleLocalDelivery. "
             f"Body: {body[:1000]}"
         )
+
+    def _room(
+        self, org_id: str
+    ) -> tuple[Callable[..., CalendarObjectResource], Callable[[], str]]:
+        """Create a room. Return a function that books it, and one that
+        reads its calendar.
+        """
+        org = factories.OrganizationFactory(external_id=org_id)
+        user, client, _ = _create_user_with_calendar(org, f"user-{org_id}")
+        resource = ResourceService().create_resource(user, "Room", "ROOM")
+        calendar = CalDAVHTTPClient().get_dav_client(user).principal().calendars()[0]
+
+        def book(
+            uid: str, *, days_ahead: int = 2, weekly: bool = False
+        ) -> CalendarObjectResource:
+            ical = self._make_booking_ical(
+                uid, uid, user.email, resource["email"], days_ahead=days_ahead
+            )
+            if weekly:
+                ical = ical.replace(
+                    "END:VEVENT", "RRULE:FREQ=WEEKLY;COUNT=4\r\nEND:VEVENT"
+                )
+            return calendar.save_event(ical)
+
+        def read() -> str:
+            report = self._report_resource_calendar(
+                client, resource["id"], props="<D:getetag/><C:calendar-data/>"
+            )
+            assert report.status_code == HTTP_207_MULTI_STATUS
+            return report.content.decode("utf-8")
+
+        return book, read
+
+    @staticmethod
+    def _cancel_second_week(
+        series: CalendarObjectResource, override_first: bool = False
+    ) -> None:
+        """Cancel one occurrence of a series with STATUS:CANCELLED."""
+        calendar = icalendar.Calendar.from_ical(series.data)
+        [master] = calendar.walk("VEVENT")
+        cancelled = copy.deepcopy(master)
+        del cancelled["RRULE"]
+        for name in ("DTSTART", "DTEND"):
+            cancelled[name].dt += timedelta(weeks=1)
+        cancelled.add("RECURRENCE-ID", cancelled["DTSTART"].dt)
+        cancelled.add("STATUS", "CANCELLED")
+        calendar.subcomponents = [master, cancelled]
+        if override_first:
+            calendar.subcomponents.reverse()
+
+        # A raw request keeps the order of the events.
+        response = series.client.put(
+            str(series.url),
+            calendar.to_ical().decode(),
+            {"Content-Type": "text/calendar; charset=utf-8"},
+        )
+        assert response.status == 204
+
+    @pytest.mark.parametrize("weekly", [False, True])
+    def test_resource_is_free_after_its_booking_is_deleted(self, weekly: bool) -> None:
+        """The room keeps a cancelled copy of a deleted booking. This copy
+        must not refuse a new booking for the same time.
+        """
+        book, read = self._room("res-cancel")
+
+        first = book("res-cancel-first", weekly=weekly)
+        assert "UID:res-cancel-first" in read()
+        first.delete()
+        assert "STATUS:CANCELLED" in read()
+
+        book("res-cancel-second")
+        assert "UID:res-cancel-second" in read()
+
+        # The cancelled copy must not hide the active booking.
+        book("res-cancel-third")
+        assert "UID:res-cancel-third" not in read()
+
+    @pytest.mark.parametrize("override_first", [False, True])
+    def test_resource_is_busy_with_a_partly_cancelled_series(
+        self, override_first: bool
+    ) -> None:
+        """A series with one cancelled occurrence still blocks the room, also
+        when the cancelled occurrence is first in the file.
+        """
+        book, read = self._room("res-partial")
+
+        self._cancel_second_week(
+            book("res-partial-series", weekly=True), override_first
+        )
+        assert read().count("STATUS:CANCELLED") == 1
+
+        book("res-partial-other")
+        assert "UID:res-partial-other" not in read()
+
+    def test_resource_accepts_the_cancellation_of_a_busy_occurrence(self) -> None:
+        """The room has another meeting on one date of a series. It must
+        accept the update that cancels this date.
+        """
+        book, read = self._room("res-busy-date")
+        book("res-busy-date-other", days_ahead=9)
+        series = book("res-busy-date-series", weekly=True)
+        assert "UID:res-busy-date-series" in read()
+
+        self._cancel_second_week(series)
+
+        assert read().count("STATUS:CANCELLED") == 1
 
     def test_cross_org_user_cannot_read_resource_calendar(self):
         """Granting same-org users read access to a resource calendar

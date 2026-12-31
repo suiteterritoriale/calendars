@@ -689,6 +689,94 @@ END:VCALENDAR"""
             server.shutdown()
             server.server_close()
 
+    @pytest.mark.parametrize("override_first", [False, True])
+    @pytest.mark.parametrize(
+        ("master", "override", "series_method"),
+        [
+            pytest.param("CONFIRMED", "CANCELLED", "REQUEST", id="one-date"),
+            pytest.param("CANCELLED", "CONFIRMED", "CANCEL", id="series"),
+        ],
+    )
+    def test_scheduling_callback_for_a_cancelled_component(
+        self, master: str, override: str, series_method: str, override_first: bool
+    ) -> None:
+        """One cancelled occurrence gives an update to the guests of the
+        series. A cancelled master cancels all. A guest of only the second
+        occurrence gets a cancellation in both cases. The order of the events
+        does not change who gets an update or a cancellation.
+        """
+        organizer = factories.UserFactory(email="one-cancelled@example.com")
+        service = CalendarService()
+        path = service.create_calendar(organizer, name="Test")
+        start = datetime.now(dt_tz.utc) + timedelta(days=2)
+
+        def put(ics: str) -> None:
+            # The caldav client refuses a file that starts with an override.
+            response = CalDAVHTTPClient().request(
+                "PUT",
+                organizer,
+                f"{path}one-cancelled.ics",
+                data=ics.encode(),
+                content_type="text/calendar",
+            )
+            assert response.status_code in (201, 204)
+
+        def event(start: datetime, guests: list[str], *lines: str) -> str:
+            return "\r\n".join(
+                [
+                    "BEGIN:VEVENT",
+                    "UID:one-cancelled",
+                    "DTSTAMP:20260101T000000Z",
+                    f"DTSTART:{start:%Y%m%dT%H%M%SZ}",
+                    "DURATION:PT1H",
+                    "SUMMARY:Weekly",
+                    f"ORGANIZER:mailto:{organizer.email}",
+                    *(f"ATTENDEE:mailto:{guest}@external.test" for guest in guests),
+                    *lines,
+                    "END:VEVENT\r\n",
+                ]
+            )
+
+        def series(master: str, override: str) -> str:
+            second = start + timedelta(weeks=1)
+            events = [
+                event(
+                    start, ["series"], "RRULE:FREQ=WEEKLY;COUNT=4", f"STATUS:{master}"
+                ),
+                event(
+                    second,
+                    ["series", "once"],
+                    f"RECURRENCE-ID:{second:%Y%m%dT%H%M%SZ}",
+                    f"STATUS:{override}",
+                ),
+            ]
+            if override_first:
+                events.reverse()
+            return (
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n"
+                + "".join(events)
+                + "END:VCALENDAR\r\n"
+            )
+
+        put(series("CONFIRMED", "CONFIRMED"))
+
+        server, _, callback_data = create_test_server()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            put(series(master, override))
+            _wait_for_callbacks(callback_data, expected_count=2)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        assert sorted(
+            (r["headers"]["X-LS-Recipient"], r["headers"]["X-LS-Method"])
+            for r in callback_data["requests"]
+        ) == [
+            ("mailto:once@external.test", "CANCEL"),
+            ("mailto:series@external.test", series_method),
+        ]
+
     def test_scheduling_callback_fires_cancel_when_deleting_event_with_attendee(  # pylint: disable=too-many-locals,too-many-statements
         self,
     ):
