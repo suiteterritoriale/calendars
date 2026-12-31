@@ -19,7 +19,8 @@
  *     scheduleLocalDelivery writes (priority 90 < 100).
  *   - declineInvitation can return false to short-circuit event
  *     propagation, preventing scheduleLocalDelivery from delivering
- *     a declined message at all.
+ *     a declined message at all. When the resource accepted the meeting
+ *     before, cancelBooking cancels its copy.
  *
  * $message->scheduleStatus does not prevent an email. HttpCallbackIMipPlugin
  * finds the resource addresses itself, and sends nothing to them.
@@ -208,11 +209,6 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
      */
     public function autoSchedule(Message $message)
     {
-        // Only handle REQUEST method (new invitations and updates)
-        if ($message->method !== 'REQUEST') {
-            return null;
-        }
-
         // Only handle messages to resource principals
         $recipientPrincipal = $this->resolveRecipientPrincipal($message->recipient);
         if (!$recipientPrincipal) {
@@ -221,6 +217,19 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
 
         $cutype = $recipientPrincipal['calendar_user_type'] ?? 'INDIVIDUAL';
         if (!in_array($cutype, ['ROOM', 'RESOURCE'], true)) {
+            return null;
+        }
+
+        // Only the organizer of a booking can change it.
+        $schedule = $this->server->getPlugin('caldav-schedule');
+        $booking = $schedule->storedEvent($message);
+        if ($booking && !$schedule->isFromOrganizer($message, $booking)) {
+            $this->declineInvitation($message, 'The event has another organizer');
+            return false;
+        }
+
+        // Only a REQUEST (new invitation or update) needs an answer
+        if ($message->method !== 'REQUEST') {
             return null;
         }
 
@@ -245,10 +254,6 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 $this->acceptInvitation($message);
                 return null;
 
-            case 'decline-always':
-                $this->declineInvitation($message, 'Resource is offline');
-                return false;
-
             case 'manual':
                 // Leave as NEEDS-ACTION for manual approval
                 // But still set scheduleStatus to prevent email delivery
@@ -257,55 +262,59 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
                 $message->scheduleStatus = '1.0;Pending manual approval';
                 return false;
 
+            case 'decline-always':
             case 'automatic':
             default:
-                if ($this->hasConflict($recipientPrincipal, $message)) {
-                    $this->declineInvitation($message, 'Resource is busy');
+                $isOffline = 'decline-always' === $mode;
+                try {
+                    $calendarId = $this->getResourceCalendarId($recipientPrincipal['uri']);
+                    $newTimes = $calendarId ? $this->newTimes($message->message, $booking) : [];
+                    $isBusy = !$isOffline && $newTimes && $this->isBusyAt($calendarId, $newTimes, $message->uid);
+                } catch (\Exception $e) {
+                    error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
+                    $this->declineInvitation($message, $isOffline ? 'Resource is offline' : 'Conflict check failed');
                     return false;
                 }
-                $this->acceptInvitation($message);
-                return null;
+                if (!$isOffline && !$isBusy) {
+                    $this->acceptInvitation($message);
+                    return null;
+                }
+                $this->declineInvitation($message, $isOffline ? 'Resource is offline' : 'Resource is busy');
+                // A change that needs no new time keeps the booking.
+                if ($booking && $newTimes) {
+                    $this->cancelBooking($booking, $message);
+                }
+                return false;
         }
     }
 
     /**
-     * Resolve the recipient email to a principal record.
+     * Resolve the recipient to a principal record.
      *
-     * @param string $recipient mailto: URI
+     * The delivery accepts more addresses than the plain email, so find the
+     * principal as the delivery does.
+     *
+     * @param string $recipient mailto: URI or principal URI
      * @return array|null Principal row or null
      */
     private function resolveRecipientPrincipal($recipient)
     {
-        $email = $this->extractEmail($recipient);
-        if (!$email) {
+        $uri = $this->server->getPlugin('acl')?->getPrincipalByUri($recipient);
+        if (!$uri) {
             return null;
         }
 
         try {
             $stmt = $this->pdo->prepare(
                 'SELECT id, uri, email, calendar_user_type, org_id'
-                . ' FROM principals WHERE email = ?'
+                . ' FROM principals WHERE uri = ?'
             );
-            $stmt->execute([strtolower($email)]);
+            $stmt->execute([$uri]);
             return $stmt->fetch(\PDO::FETCH_ASSOC) ?: null;
         } catch (\Exception $e) {
             error_log("[ResourceAutoSchedulePlugin] DB error: " . $e->getMessage());
             return null;
         }
-    }
-
-    /**
-     * Extract email from a mailto: URI.
-     *
-     * @param string $uri
-     * @return string|null
-     */
-    private function extractEmail($uri)
-    {
-        if (stripos($uri, 'mailto:') === 0) {
-            return strtolower(substr($uri, 7));
-        }
-        return null;
     }
 
     /**
@@ -331,35 +340,88 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
     }
 
     /**
-     * Check if the resource is busy on a date of the incoming event.
+     * Cancel the stored booking of a meeting that the resource declines.
      *
-     * One busy date is a conflict for the full series. The check ignores the
-     * dates that ended. It covers at least one year from the first date that
-     * needs the resource. When it fails, the resource counts as busy.
-     *
-     * @param array $principal
-     * @param Message $message
-     * @return bool
+     * The organizer sees that the resource declined, so the old time must not
+     * stay busy. If this method fails, the booking stays.
      */
-    private function hasConflict($principal, Message $message)
+    private function cancelBooking(VCalendar $booking, Message $declined): void
     {
-        if (!$message->message) {
-            return false;
-        }
-
-        $calendarId = $this->getResourceCalendarId($principal['uri']);
-        if (!$calendarId) {
-            return false; // No calendar = no conflicts
-        }
-
         try {
-            $times = $this->busyTimes($message->message, time());
+            $booking->METHOD = 'CANCEL';
+            foreach ($booking->select('VEVENT') as $vevent) {
+                $vevent->SEQUENCE = $declined->sequence;
+            }
 
-            return $times && $this->isBusyAt($calendarId, $times, $message->uid);
+            // A direct delivery sends no email and keeps the declined status
+            // of the original message.
+            $cancellation = clone $declined;
+            $cancellation->method = 'CANCEL';
+            $cancellation->message = $booking;
+            $this->server->getPlugin('caldav-schedule')->scheduleLocalDelivery($cancellation);
         } catch (\Exception $e) {
-            error_log("[ResourceAutoSchedulePlugin] Conflict check failed: " . $e->getMessage());
-            return true;
+            error_log("[ResourceAutoSchedulePlugin] Failed to cancel the booking: " . $e->getMessage());
         }
+    }
+
+    /**
+     * List the times of an event without the times of its stored booking.
+     *
+     * Two bookings can have the same time. A change that needs no other busy
+     * time must not lose one of them. Time in the past is not a new time.
+     *
+     * @return list<array{int, int}> start and end timestamps
+     */
+    private function newTimes(VCalendar $vcalendar, ?VCalendar $booking): array
+    {
+        $now = time();
+        $times = $this->busyTimes($vcalendar, $now);
+        if (!$times || !$booking) {
+            return $times;
+        }
+
+        // One more second includes a zero-length date at the last end.
+        $held = $this->merge($this->busyTimes($booking, $now, max(array_column($times, 1)) + 1));
+        $rest = [];
+        $first = 0;
+        foreach ($this->merge($times) as [$start, $end]) {
+            while (isset($held[$first]) && $held[$first][1] < $start) {
+                $first++;
+            }
+            $from = max($start, $now);
+            for ($i = $first; isset($held[$i]) && $held[$i][0] <= $end; $i++) {
+                if ($from < $held[$i][0]) {
+                    $rest[] = [$from, $held[$i][0]];
+                }
+                $from = max($from, $held[$i][1]);
+            }
+            // A zero-length time that the booking does not have stays too.
+            if ($from < $end || $i === $first) {
+                $rest[] = [$from, $end];
+            }
+        }
+        return $rest;
+    }
+
+    /**
+     * Sort the times and join those that overlap.
+     *
+     * @param list<array{int, int}> $times
+     * @return list<array{int, int}>
+     */
+    private function merge(array $times): array
+    {
+        sort($times);
+        $merged = [];
+        foreach ($times as [$start, $end]) {
+            $last = array_key_last($merged);
+            if ($last !== null && $start < $merged[$last][1]) {
+                $merged[$last][1] = max($merged[$last][1], $end);
+            } else {
+                $merged[] = [$start, $end];
+            }
+        }
+        return $merged;
     }
 
     /**
@@ -576,18 +638,12 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
             return;
         }
 
-        $recipientEmail = $this->extractEmail($message->recipient);
-        if (!$recipientEmail) {
-            return;
-        }
-
         foreach ($message->message->VEVENT as $vevent) {
             if (!isset($vevent->ATTENDEE)) {
                 continue;
             }
             foreach ($vevent->ATTENDEE as $attendee) {
-                $email = $this->extractEmail((string)$attendee);
-                if ($email === $recipientEmail) {
+                if ($attendee->getNormalizedValue() === $message->recipient) {
                     $attendee['PARTSTAT'] = $partstat;
                 }
             }

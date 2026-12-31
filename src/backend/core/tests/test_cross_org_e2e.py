@@ -13,7 +13,7 @@ import copy
 import re
 import threading
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
@@ -1631,10 +1631,14 @@ class TestResourceAutoSchedule:
             days_ahead: int = 2,
             weekly: bool = False,
             times: tuple[str, str] | None = None,
+            organizer: User | None = None,
         ) -> CalendarObjectResource:
-            """Book the room. ``times`` has the start and the end in Paris."""
+            """Book the room. ``times`` has the start and the end, in Paris or in
+            UTC with a final Z.
+            """
+            email = organizer.email if organizer else user.email
             ical = self._make_booking_ical(
-                uid, uid, user.email, resource["email"], days_ahead=days_ahead
+                uid, uid, email, resource["email"], days_ahead=days_ahead
             )
             if weekly:
                 ical = ical.replace(
@@ -1642,11 +1646,13 @@ class TestResourceAutoSchedule:
                 )
             if times:
                 for name, value in zip(("DTSTART", "DTEND"), times, strict=True):
-                    ical = re.sub(
-                        f"{name}[:;].*", f"{name};TZID=Europe/Paris:{value}\r", ical
-                    )
+                    zone = "" if value.endswith("Z") else ";TZID=Europe/Paris"
+                    ical = re.sub(f"{name}[:;].*", f"{name}{zone}:{value}\r", ical)
             for line in lines:
                 ical = ical.replace("END:VEVENT", f"{line}\r\nEND:VEVENT")
+            if organizer:
+                dav = CalDAVHTTPClient().get_dav_client(organizer)
+                return dav.principal().calendars()[0].save_event(ical)
             return calendar.save_event(ical)
 
         def read() -> str:
@@ -1937,6 +1943,111 @@ class TestResourceAutoSchedule:
             uid = f"res-extra-{day}"
             book(uid, times=(f"{year}{day}T100000", f"{year}{day}T110000"))
             assert (f"UID:{uid}" in read()) != busy, day
+
+    def _move(self, event: CalendarObjectResource, days: int) -> None:
+        """Move all the events of the file."""
+        calendar = icalendar.Calendar.from_ical(event.data)
+        for vevent in calendar.walk("VEVENT"):
+            for name in ("DTSTART", "DTEND"):
+                vevent[name].dt += timedelta(days=days)
+        self._put(event, calendar)
+        event.load()
+
+    @pytest.mark.parametrize("weekly", [False, True])
+    def test_resource_is_free_at_the_old_time_after_a_refused_move(
+        self, weekly: bool
+    ) -> None:
+        """The room refuses the new time and frees the old one. It accepts the
+        meeting again at a free time.
+        """
+        book, read = self._room("res-moved")
+        meeting = book("res-moved-meeting", weekly=weekly)
+        book("res-moved-busy", days_ahead=10 if weekly else 3)
+
+        self._move(meeting, 1)
+        assert read().count("STATUS:CANCELLED") == 1
+
+        other = book("res-moved-other")
+        assert "UID:res-moved-other" in read()
+
+        other.delete()
+        self._move(meeting, -1)
+        assert read().count("STATUS:CANCELLED") == 1
+        book("res-moved-last")
+        assert "UID:res-moved-last" not in read()
+
+    @pytest.mark.parametrize("minutes", [-60, -30, 0, 30])
+    def test_resource_keeps_a_double_booking_that_needs_no_busy_time(
+        self, minutes: int
+    ) -> None:
+        """A new title or another duration keeps the booking, also when another
+        meeting has the same time.
+        """
+        book, read = self._room("res-double")
+        # The room checks one year of the series, so it accepts both.
+        first = date.today() + timedelta(days=2)
+        later = first + timedelta(weeks=60)
+        meeting = book(
+            "res-double-meeting",
+            times=(f"{later:%Y%m%d}T100000", f"{later:%Y%m%d}T110000"),
+        )
+        book(
+            "res-double-series",
+            "RRULE:FREQ=WEEKLY",
+            times=(f"{first:%Y%m%d}T093000", f"{first:%Y%m%d}T110000"),
+        )
+        assert "UID:res-double-series" in read()
+
+        calendar = icalendar.Calendar.from_ical(meeting.data)
+        [event] = calendar.walk("VEVENT")
+        event["SUMMARY"] = "New title"
+        event["DTEND"].dt += timedelta(minutes=minutes)
+        self._put(meeting, calendar)
+        assert "SUMMARY:New title" in read()
+        assert "STATUS:CANCELLED" not in read()
+
+    def test_resource_keeps_a_current_booking_that_gets_an_earlier_start(self) -> None:
+        """The time that is added is in the past, so another meeting at that
+        time is not a conflict.
+        """
+        book, read = self._room("res-current")
+        now = datetime.now(UTC)
+        early, start, end = (
+            f"{now + timedelta(minutes=minutes):%Y%m%dT%H%M%SZ}"
+            for minutes in (-60, -30, 60)
+        )
+        book("res-current-before", times=(early, start))
+        book("res-current-meeting", times=(start, end))
+        assert "UID:res-current-before" in read()
+
+        book("res-current-meeting", times=(early, end))
+        assert read().count(f"DTSTART:{early}") == 2
+        assert "STATUS:CANCELLED" not in read()
+
+    @pytest.mark.parametrize("same_org", [False, True])
+    def test_resource_keeps_a_booking_when_it_refuses_another_organizer(
+        self, same_org: bool
+    ) -> None:
+        """Another user cannot free, replace or cancel a booking with an event
+        of the same UID.
+        """
+        book, read = self._room("res-same-uid")
+        book("res-same-uid-meeting")
+        book("res-same-uid-busy", days_ahead=3)
+        before = read()
+
+        org = (
+            Organization.objects.get(external_id="res-same-uid")
+            if same_org
+            else factories.OrganizationFactory(external_id="res-same-uid-other")
+        )
+        other, _, _ = _create_user_with_calendar(org, "other-res-same-uid")
+        event = book("res-same-uid-meeting", days_ahead=3, organizer=other)
+        assert read() == before
+        self._move(event, 1)
+        assert read() == before
+        event.delete()
+        assert read() == before
 
     def test_cross_org_user_cannot_read_resource_calendar(self):
         """Granting same-org users read access to a resource calendar

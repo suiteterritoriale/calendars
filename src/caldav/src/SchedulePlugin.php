@@ -20,6 +20,8 @@
  * attendee copy that the new organizer had. An attendee copy cannot move to a
  * calendar with another identity.
  *
+ * Only the organizer of a stored meeting can change it with a message.
+ *
  * An event can be in a calendar that is not its identity, for example after
  * a move by an older version or by another client. Then the plugin uses all
  * the addresses of the principal, as SabreDAV does.
@@ -172,6 +174,11 @@ class SchedulePlugin extends Plugin
      *   the mailbox home holds the event too.
      * - Else the mailbox home gets the message. Thus a new invitation goes
      *   into the mailbox calendar.
+     *
+     * A message for the meeting of another organizer changes nothing. It also
+     * sends no email.
+     *
+     * @return false|null false = stop propagation; null = continue
      */
     public function scheduleLocalDelivery(ITip\Message $iTipMessage)
     {
@@ -182,12 +189,18 @@ class SchedulePlugin extends Plugin
         }
 
         $collections = $aclPlugin->principalCollectionSet;
-        if (!$this->holdsEvent($iTipMessage)) {
+        $stored = $this->storedEvent($iTipMessage);
+        if (!$stored) {
             $aclPlugin->principalCollectionSet = array_values(
                 array_unique(['principals/mailboxes', ...$collections])
             );
         }
         try {
+            $stored ??= $this->storedEvent($iTipMessage);
+            if ($stored && !$this->isFromOrganizer($iTipMessage, $stored)) {
+                $iTipMessage->scheduleStatus = '3.8;The event has another organizer';
+                return false;
+            }
             parent::scheduleLocalDelivery($iTipMessage);
         } finally {
             $aclPlugin->principalCollectionSet = $collections;
@@ -195,15 +208,15 @@ class SchedulePlugin extends Plugin
     }
 
     /**
-     * Tells if the home of the recipient holds the UID. The lookup uses the
-     * current order of the principal collections.
+     * Reads the event with the UID of the message in the home of the recipient.
+     * The lookup uses the current order of the principal collections.
      */
-    private function holdsEvent(ITip\Message $iTipMessage): bool
+    public function storedEvent(ITip\Message $iTipMessage): ?VCalendar
     {
         $aclPlugin = $this->server->getPlugin('acl');
         $principalUri = $aclPlugin->getPrincipalByUri($iTipMessage->recipient);
         if (!$principalUri) {
-            return false;
+            return null;
         }
 
         // The ACL listener stops for the read of the home property only, as
@@ -216,15 +229,44 @@ class SchedulePlugin extends Plugin
             $this->server->on('propFind', [$aclPlugin, 'propFind'], 20);
         }
         if (!$home) {
-            return false;
+            return null;
         }
 
         try {
-            return (bool) $this->server->tree->getNodeForPath($home->getHref())
+            $homePath = $home->getHref();
+            $path = $this->server->tree->getNodeForPath($homePath)
                 ->getCalendarObjectByUID($iTipMessage->uid);
+            return $path ? Reader::read($this->server->tree->getNodeForPath($homePath . '/' . $path)->get()) : null;
         } catch (NotFound) {
-            return false;
+            return null;
         }
+    }
+
+    /**
+     * Tells if the message and the stored event have the same organizer.
+     *
+     * A reply goes to the organizer. The other messages come from the
+     * organizer. During a MOVE that changes the organizer, the recipients
+     * still have the previous one.
+     *
+     * A guest that was removed before the MOVE keeps a cancelled copy with the
+     * previous organizer. Thus an invitation can replace a cancelled copy.
+     */
+    public function isFromOrganizer(ITip\Message $iTipMessage, VCalendar $stored): bool
+    {
+        $organizer = strtolower('REPLY' === $iTipMessage->method ? $iTipMessage->recipient : $iTipMessage->sender);
+        $current = $this->getOrganizer($stored);
+        return $current === $organizer
+            || ('REQUEST' === $iTipMessage->method
+                && $current !== strtolower($iTipMessage->recipient)
+                && array_all(
+                    $stored->select('VEVENT'),
+                    fn ($vevent) => 'CANCELLED' === strtoupper((string) $vevent->STATUS)
+                ))
+            || ($this->transfer !== null
+                && $this->transfer['uid'] === $iTipMessage->uid
+                && $this->transfer['organizer'] === $organizer
+                && $this->transfer['previous'] === $current);
     }
 
     public function beforeUnbind($path)
@@ -378,7 +420,6 @@ class SchedulePlugin extends Plugin
     public function afterMove(string $source, string $destination): void
     {
         $transfer = $this->transfer;
-        $this->transfer = null;
         if ($transfer === null || $transfer['destination'] !== $destination) {
             return;
         }
