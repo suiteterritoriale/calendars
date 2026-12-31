@@ -2,7 +2,7 @@
  * Grid dates in the hour that occurs twice at the end of daylight saving
  * time. In New York, 01:00 to 02:00 occurs twice on 2026-11-01.
  */
-import { instantsFromGrid } from "../helpers/grid-dates";
+import { instantsFromGrid } from "../grid-dates";
 
 const originalTimezone = process.env.TZ;
 

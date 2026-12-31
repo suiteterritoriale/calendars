@@ -6,7 +6,7 @@ import { I18nextProvider } from "react-i18next";
 
 import type { IcsEvent } from "ts-ics";
 import type { CalDavCalendar } from "@/features/calendar/services/dav/types/caldav-service";
-import type { EventCalendarAdapter } from "@/features/calendar/services/dav/EventCalendarAdapter";
+import type { EventCalendarAdapter } from "@/features/calendar/services/event-calendar/EventCalendarAdapter";
 import { EventModal } from "../EventModal";
 
 const own = {

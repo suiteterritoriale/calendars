@@ -4,7 +4,7 @@
  */
 import { act, type ChangeEvent } from "react";
 
-import { EventCalendarAdapter } from "../../../../services/dav/EventCalendarAdapter";
+import { EventCalendarAdapter } from "../../../../services/event-calendar/EventCalendarAdapter";
 import { toOccurrenceInstant } from "../../../../services/dav/helpers/timezone";
 import { renderHook } from "../../../calendar-list/hooks/__tests__/render-hook";
 import { useEventForm } from "../useEventForm";

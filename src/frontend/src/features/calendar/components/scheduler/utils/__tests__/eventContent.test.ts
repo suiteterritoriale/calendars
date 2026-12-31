@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { EventCalendarEvent } from "../../../../services/dav/types/event-calendar";
+import type { EventCalendarEvent } from "../../../../services/event-calendar/types";
 import { createEventContent } from "../eventContent";
 
 const NO_TITLE = "(No title)";

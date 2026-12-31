@@ -5,7 +5,7 @@ import { SectionRow } from "./SectionRow";
 import { generateVisioRoomId } from "../utils/visio";
 import { CustomVisioLinkInput } from "./CustomVisioLinkInput";
 import { VisioLinkDisplay } from "./VisioLinkDisplay";
-import { sanitizeIcsUrl } from "../../../services/dav/EventCalendarAdapter";
+import { sanitizeIcsUrl } from "../../../services/event-calendar/EventCalendarAdapter";
 import { Meet } from "@gouvfr-lasuite/ui-components/icons";
 
 interface VideoConferenceSectionProps {

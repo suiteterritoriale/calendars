@@ -6,7 +6,7 @@ import type { Mock } from "vitest";
 import type { IcsEvent } from "ts-ics";
 
 import { CalDavService } from "../CalDavService";
-import { EventCalendarAdapter } from "../EventCalendarAdapter";
+import { EventCalendarAdapter } from "../../event-calendar/EventCalendarAdapter";
 import {
   generateIcs,
   hidesAttendees,

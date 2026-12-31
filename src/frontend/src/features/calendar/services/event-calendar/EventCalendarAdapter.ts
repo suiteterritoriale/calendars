@@ -29,10 +29,10 @@ import type {
   IcsDuration,
 } from "ts-ics";
 import { DEFAULT_EVENT_COLOR } from "@/features/calendar/constants";
-import type { CalDavCalendar, CalDavEvent } from "./types/caldav-service";
-import { instantsFromGrid, toLocalISOString, type EventInstants } from "./helpers/grid-dates";
-import { TimezoneConverter, type DateComponents } from "./helpers/timezone";
-import { hidesAttendees, meetingHidesAttendees, withHiddenAttendees } from "./helpers/ics";
+import type { CalDavCalendar, CalDavEvent } from "../dav/types/caldav-service";
+import { instantsFromGrid, toLocalISOString, type EventInstants } from "./grid-dates";
+import { TimezoneConverter, type DateComponents } from "../dav/helpers/timezone";
+import { hidesAttendees, meetingHidesAttendees, withHiddenAttendees } from "../dav/helpers/ics";
 import type {
   EventCalendarEvent,
   EventCalendarEventInput,
@@ -40,7 +40,7 @@ import type {
   EventCalendarDuration,
   CalDavToEventCalendarOptions,
   EventCalendarToCalDavOptions,
-} from "./types/event-calendar";
+} from "./types";
 
 // Extended attendee/organizer types for UI display (has displayName instead of name)
 type ExtendedAttendee = {

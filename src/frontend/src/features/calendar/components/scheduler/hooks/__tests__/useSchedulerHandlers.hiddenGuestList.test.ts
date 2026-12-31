@@ -6,7 +6,7 @@ import { act } from "react";
 import type { IcsEvent } from "ts-ics";
 import type { Mock } from "vitest";
 
-import { EventCalendarAdapter } from "../../../../services/dav/EventCalendarAdapter";
+import { EventCalendarAdapter } from "../../../../services/event-calendar/EventCalendarAdapter";
 import type { CalDavService } from "../../../../services/dav/CalDavService";
 import {
   hidesAttendees,
@@ -16,7 +16,7 @@ import {
 import type {
   EventCalendarEvent,
   EventCalendarEventDropInfo,
-} from "../../../../services/dav/types/event-calendar";
+} from "../../../../services/event-calendar/types";
 import { renderHook } from "../../../calendar-list/hooks/__tests__/render-hook";
 import type { EventModalState } from "../../types";
 import { useSchedulerHandlers } from "../useSchedulerHandlers";

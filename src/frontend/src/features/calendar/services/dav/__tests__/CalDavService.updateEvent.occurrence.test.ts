@@ -3,7 +3,7 @@
  * The write must change this occurrence only.
  */
 import { CalDavService } from "../CalDavService";
-import { EventCalendarAdapter } from "../EventCalendarAdapter";
+import { EventCalendarAdapter } from "../../event-calendar/EventCalendarAdapter";
 import type { IcsEvent } from "ts-ics";
 import { parseIcs } from "../helpers/ics";
 

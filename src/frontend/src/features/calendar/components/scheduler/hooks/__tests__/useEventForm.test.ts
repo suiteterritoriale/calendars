@@ -1,7 +1,7 @@
 import { act, useState } from "react";
 
 import type { ResourcePrincipal } from "@/features/resources/api/useResourcePrincipals";
-import type { EventCalendarAdapter } from "../../../../services/dav/EventCalendarAdapter";
+import type { EventCalendarAdapter } from "../../../../services/event-calendar/EventCalendarAdapter";
 import { renderHook } from "../../../calendar-list/hooks/__tests__/render-hook";
 import { useEventForm } from "../useEventForm";
 

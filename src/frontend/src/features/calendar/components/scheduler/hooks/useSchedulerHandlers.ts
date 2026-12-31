@@ -21,7 +21,7 @@ import {
   savedHidesAttendees,
   withHiddenAttendees,
 } from "../../../services/dav/helpers/ics";
-import { toLocalISOString } from "../../../services/dav/helpers/grid-dates";
+import { toLocalISOString } from "../../../services/event-calendar/grid-dates";
 import { toOccurrenceInstant, toWallClock } from "../../../services/dav/helpers/timezone";
 import { changeOrganizer } from "../utils/organizer";
 import { RSVP_BLOCKER_MESSAGE_KEYS } from "../utils/rsvp";
@@ -34,11 +34,11 @@ import type {
   EventCalendarEventDropInfo,
   EventCalendarEventResizeInfo,
   EventCalendarDateClickInfo,
-} from "../../../services/dav/types/event-calendar";
+} from "../../../services/event-calendar/types";
 import type {
   EventCalendarAdapter,
   CalDavExtendedProps,
-} from "../../../services/dav/EventCalendarAdapter";
+} from "../../../services/event-calendar/EventCalendarAdapter";
 import type { CalDavService } from "../../../services/dav/CalDavService";
 
 import type { CalDavEvent, CalDavResponse } from "../../../services/dav/types/caldav-service";

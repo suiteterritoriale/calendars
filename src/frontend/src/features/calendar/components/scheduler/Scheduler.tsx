@@ -33,8 +33,8 @@ import { useMobileNavigation } from "./hooks/useMobileNavigation";
 import { loadLastView, saveLastView } from "./utils/lastView";
 
 import type { CalDavCalendar } from "../../services/dav/types/caldav-service";
-import type { CalDavExtendedProps } from "../../services/dav/EventCalendarAdapter";
-import type { EventCalendarEvent } from "../../services/dav/types/event-calendar";
+import type { CalDavExtendedProps } from "../../services/event-calendar/EventCalendarAdapter";
+import type { EventCalendarEvent } from "../../services/event-calendar/types";
 
 import type { SchedulerProps, EventModalState, MobileListEvent } from "./types";
 import { getDefaultCalendar } from "@/features/calendar/utils/calendar-order";
