@@ -20,8 +20,11 @@
  * order of the events.
  *
  * A guest of only cancelled occurrences gets a cancellation. The other guests
- * get an update, and can reply. A guest of only some occurrences gets one
- * cancellation for each occurrence, with its own title and time.
+ * get an update, and can reply.
+ *
+ * SabreDAV writes a cancellation from the first event of the file, which can be
+ * unknown to the guest. This broker writes it from the events that the guest
+ * knows: the master, or each active occurrence of a guest without the master.
  *
  * When the meeting hides its guest list, each message to a guest lists
  * only this guest among the people (see HiddenGuestList). A change of this
@@ -51,9 +54,13 @@ class ITipBroker extends Broker
         $oldEventInfo = $this->withoutCancelledInvitations($oldEventInfo);
         $messages = [];
         foreach (parent::parseEventForOrganizer($calendar, $eventInfo, $oldEventInfo) as $message) {
-            // The guest knows the occurrences of the old version.
+            if ('CANCEL' !== $message->method) {
+                $messages[] = $message;
+                continue;
+            }
+            // The guest knows the events of the old version.
             $known = isset($oldEventInfo['attendees'][$message->recipient]) ? $oldEventInfo : $eventInfo;
-            array_push($messages, ...$this->splitCancellation($message, $known));
+            array_push($messages, ...$this->cancellations($message, $known, $eventInfo['instances']));
         }
         if (HiddenGuestList::isHidden($calendar)) {
             foreach ($messages as $message) {
@@ -103,34 +110,44 @@ class ITipBroker extends Broker
     }
 
     /**
-     * Make one cancellation for each active occurrence of the guest.
+     * Make one cancellation from the master, or one for each active occurrence
+     * when the guest is not invited to the master.
      *
-     * SabreDAV writes the title and the time of the first event of the file,
-     * and no RECURRENCE-ID. This is correct only for a guest of the master.
+     * The SEQUENCE is higher than the one that the guest has. If not, a client
+     * can ignore the cancellation.
      *
+     * @param array $known   event info of the version that the guest knows
+     * @param array $current events of the new version, by occurrence
      * @return list<Message>
      */
-    private function splitCancellation(Message $message, array $eventInfo): array
+    private function cancellations(Message $message, array $known, array $current): array
     {
-        $invited = $eventInfo['attendees'][$message->recipient]['instances'] ?? [];
-        if ('CANCEL' !== $message->method || !$invited || isset($invited['master'])) {
-            return [$message];
-        }
+        $invited = $known['attendees'][$message->recipient]['instances'];
+        $sources = isset($invited['master'])
+            ? ['master' => $known['instances']['master']]
+            : array_filter(
+                array_intersect_key($known['instances'], $invited),
+                fn ($vevent) => !$this->isCancelled($vevent)
+            );
 
         $messages = [];
-        foreach (array_intersect_key($eventInfo['instances'], $invited) as $occurrence) {
-            if ($this->isCancelled($occurrence)) {
-                continue;
-            }
-            $split = clone $message;
-            $split->message = clone $message->message;
+        foreach ($sources as $id => $source) {
+            $cancellation = clone $message;
+            $cancellation->message = clone $message->message;
+            $cancellation->sequence = max(
+                (int) (string) $source->SEQUENCE + 1,
+                (int) (string) ($current[$id]->SEQUENCE ?? 0)
+            );
+
+            $vevent = $cancellation->message->VEVENT;
+            $vevent->SEQUENCE = $cancellation->sequence;
             foreach (['SUMMARY', 'DTSTART', 'DTEND', 'DURATION', 'RECURRENCE-ID'] as $name) {
-                $split->message->VEVENT->remove($name);
-                foreach ($occurrence->select($name) as $property) {
-                    $split->message->VEVENT->add(clone $property);
+                $vevent->remove($name);
+                foreach ($source->select($name) as $property) {
+                    $vevent->add(clone $property);
                 }
             }
-            $messages[] = $split;
+            $messages[] = $cancellation;
         }
         return $messages;
     }
