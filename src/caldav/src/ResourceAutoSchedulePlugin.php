@@ -415,7 +415,8 @@ class ResourceAutoSchedulePlugin extends ServerPlugin
             return $times;
         }
 
-        $held = $this->busyTimes($booking, $now, max(array_column($times, 1)));
+        // One more second includes a zero-length date at the last end.
+        $held = $this->busyTimes($booking, $now, max(array_column($times, 1)) + 1);
         foreach ($held as [$heldStart, $heldEnd]) {
             // The keys remove the duplicates, which are many when the dates of
             // a series overlap.

@@ -1939,7 +1939,7 @@ class TestResourceAutoSchedule:
         book("res-moved-last")
         assert "UID:res-moved-last" not in read()
 
-    @pytest.mark.parametrize("minutes", [-30, 0, 30])
+    @pytest.mark.parametrize("minutes", [-60, -30, 0, 30])
     def test_resource_keeps_a_double_booking_that_needs_no_busy_time(
         self, minutes: int
     ) -> None:
@@ -1957,7 +1957,7 @@ class TestResourceAutoSchedule:
         book(
             "res-double-series",
             "RRULE:FREQ=WEEKLY",
-            times=(f"{first:%Y%m%d}T100000", f"{first:%Y%m%d}T110000"),
+            times=(f"{first:%Y%m%d}T093000", f"{first:%Y%m%d}T110000"),
         )
         assert "UID:res-double-series" in read()
 
