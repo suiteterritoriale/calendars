@@ -157,6 +157,24 @@ class SchedulePlugin extends Plugin
     }
 
     /**
+     * Overrides SabreDAV to write the answers of the resources in the event of
+     * the organizer. SabreDAV writes only a SCHEDULE-STATUS.
+     *
+     * Only the reply of a guest has addresses to ignore.
+     */
+    protected function processICalendarChange($oldObject, VCalendar $newObject, array $addresses, array $ignore = [], &$modified = false)
+    {
+        parent::processICalendarChange($oldObject, $newObject, $addresses, $ignore, $modified);
+
+        $resources = $this->server->getPlugin('resource-auto-schedule');
+        if ($ignore) {
+            $resources->writeAcceptances($newObject);
+            return;
+        }
+        $resources->writeAnswers($newObject, $oldObject);
+    }
+
+    /**
      * Overrides SabreDAV to deliver to a mailbox home.
      *
      * SabreDAV takes the first principal with the recipient address, and
@@ -404,6 +422,10 @@ class SchedulePlugin extends Plugin
             if ($message->recipient !== $previous) {
                 $this->deliver($message);
             }
+        }
+        if ($this->server->getPlugin('resource-auto-schedule')->writeAnswers($event)) {
+            $etag = $node->put($event->serialize());
+            $this->server->httpResponse->setHeader('ETag', $etag);
         }
         $event->destroy();
     }
