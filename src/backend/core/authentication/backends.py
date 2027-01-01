@@ -9,6 +9,7 @@ from lasuite.oidc_login.backends import (
     OIDCAuthenticationBackend as LaSuiteOIDCAuthenticationBackend,
 )
 
+from core.addresses import ascii_lower
 from core.entitlements import EntitlementsUnavailableError, get_user_entitlements
 from core.models import DuplicateEmailError, Organization
 
@@ -72,6 +73,14 @@ class OIDCAuthenticationBackend(LaSuiteOIDCAuthenticationBackend):
     This class overrides the default OIDC Authentication Backend to accommodate differences
     in the User and Identity models, and handles signed and/or encrypted UserInfo response.
     """
+
+    def get_userinfo(self, access_token, id_token, payload):
+        """Return the user info with the email in lowercase."""
+        user_info = super().get_userinfo(access_token, id_token, payload)
+        email = user_info.get("email")
+        if email:
+            user_info["email"] = ascii_lower(email)
+        return user_info
 
     def verify_claims(self, claims):
         """Require the configured org claim before the user is created or updated.
